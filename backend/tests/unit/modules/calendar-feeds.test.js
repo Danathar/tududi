@@ -572,6 +572,134 @@ describe('fetchFeed', () => {
         expect(config.maxContentLength).toBe(MAX_BYTES);
         expect(MAX_BYTES).toBeGreaterThanOrEqual(50 * 1024 * 1024);
     });
+
+    describe('answers and failures', () => {
+        const publicHost = () =>
+            jest
+                .spyOn(dns.promises, 'lookup')
+                .mockImplementation(async (host) =>
+                    host === 'lan.example'
+                        ? [{ address: '10.0.0.5', family: 4 }]
+                        : [{ address: '93.184.216.34', family: 4 }]
+                );
+        const redirectTo = (location) => ({
+            status: 302,
+            headers: location === undefined ? {} : { location },
+            data: '',
+        });
+
+        it('follows a redirect, resolving a relative location', async () => {
+            publicHost();
+            const get = jest
+                .spyOn(axios, 'get')
+                .mockResolvedValueOnce(redirectTo('/moved/cal.ics'))
+                .mockResolvedValueOnce({ status: 200, headers: {}, data: ICS });
+
+            await expect(
+                fetchFeed('https://calendar.example/cal.ics')
+            ).resolves.toContain('BEGIN:VCALENDAR');
+            expect(get.mock.calls.map((call) => call[0])).toEqual([
+                'https://calendar.example/cal.ics',
+                'https://calendar.example/moved/cal.ics',
+            ]);
+        });
+
+        it('checks every redirect hop against the private-address guard', async () => {
+            publicHost();
+            const get = jest
+                .spyOn(axios, 'get')
+                .mockResolvedValueOnce(
+                    redirectTo('https://lan.example/cal.ics')
+                )
+                .mockResolvedValue({ status: 200, headers: {}, data: ICS });
+
+            await expect(
+                fetchFeed('https://calendar.example/cal.ics')
+            ).rejects.toThrow('CALDAV_ALLOW_PRIVATE_HOSTS');
+            expect(get).toHaveBeenCalledTimes(1);
+        });
+
+        it('refuses a redirect with no location', async () => {
+            publicHost();
+            jest.spyOn(axios, 'get').mockResolvedValue(redirectTo(undefined));
+
+            await expect(
+                fetchFeed('https://calendar.example/cal.ics')
+            ).rejects.toThrow(
+                new FeedFetchError('The calendar redirected nowhere')
+            );
+        });
+
+        it('stops after five redirects', async () => {
+            publicHost();
+            const get = jest
+                .spyOn(axios, 'get')
+                .mockResolvedValue(redirectTo('/again.ics'));
+
+            await expect(
+                fetchFeed('https://calendar.example/cal.ics')
+            ).rejects.toThrow(
+                new FeedFetchError('The calendar redirected too many times')
+            );
+            expect(get).toHaveBeenCalledTimes(6);
+        });
+
+        it('names the HTTP status of an answer that is not a success', async () => {
+            publicHost();
+            jest.spyOn(axios, 'get').mockResolvedValue({
+                status: 404,
+                headers: {},
+                data: ICS,
+            });
+
+            await expect(
+                fetchFeed('https://calendar.example/cal.ics')
+            ).rejects.toThrow(
+                new FeedFetchError('The calendar answered with HTTP 404')
+            );
+        });
+
+        it('refuses an answer that is not a calendar', async () => {
+            publicHost();
+            jest.spyOn(axios, 'get').mockResolvedValue({
+                status: 200,
+                headers: {},
+                data: '<html>Sign in</html>',
+            });
+
+            await expect(
+                fetchFeed('https://calendar.example/cal.ics')
+            ).rejects.toThrow(
+                new FeedFetchError('That address did not return a calendar')
+            );
+        });
+
+        it.each([
+            [{ code: 'ECONNABORTED' }, 'The calendar took too long to respond'],
+            [{ code: 'ETIMEDOUT' }, 'The calendar took too long to respond'],
+            [
+                {
+                    code: 'ERR_BAD_RESPONSE',
+                    message: 'maxContentLength size of 52428800 exceeded',
+                },
+                'The calendar is larger than 50 MB',
+            ],
+            [
+                { code: 'ERR_BAD_RESPONSE', message: 'Request failed' },
+                'Could not reach the calendar',
+            ],
+            [{ code: 'ECONNRESET' }, 'Could not reach the calendar'],
+        ])('describes a failed download %o', async (fields, message) => {
+            publicHost();
+            jest.spyOn(axios, 'get').mockRejectedValue(
+                Object.assign(new Error(fields.message || 'failed'), fields)
+            );
+
+            await expect(
+                fetchFeed('https://calendar.example/cal.ics')
+            ).rejects.toThrow(new FeedFetchError(message));
+        });
+    });
 });
 
 describe('dropPastEvents', () => {
