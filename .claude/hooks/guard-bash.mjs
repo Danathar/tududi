@@ -752,6 +752,22 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
     }
     const sub = args[i];
     const rest = args.slice(i + 1);
+    // `git -C DIR diff -- x .env` is the `cd DIR && git diff` move written as an
+    // option: git runs outside this checkout, falls back to --no-index and
+    // prints both files. Other subcommands keep `-C` (`git -C ../wt push`).
+    if (sub === 'diff') {
+        for (let k = 0; k < i; k++) {
+            if (args[k] !== '-C') continue;
+            const left = directoryChangeLeaves('git -C', [args[k + 1] ?? ''], false);
+            if (left !== null) {
+                return blockLocal(
+                    `Blocked: \`${left} diff\` runs git outside this checkout, where it falls back to --no-index ` +
+                        'and prints files an in-tree operand check cannot see. It is the shell\'s `cd DIR && git diff`. ' +
+                        'Run git diff from the checkout and name the paths.'
+                );
+            }
+        }
+    }
     const env = { ...exported, ...inlineEnv };
 
     if (sub === 'push') {
@@ -1318,6 +1334,14 @@ function checkSegment(words, state) {
                 // environment, the settings env with it; git is refused below.
                 if (a === '-i' || a === '--ignore-environment' || a === '-') {
                     state = Object.assign(Object.create(state), { envCleared: true });
+                }
+                // `env -C DIR` / `--chdir=DIR` starts the command in DIR: the
+                // same move as `cd DIR &&`, so it is read the same way.
+                const chdirTarget =
+                    a === '-C' || a === '--chdir' ? (w[k + 1] ?? '') : a.startsWith('--chdir=') ? a.slice(8) : undefined;
+                if (chdirTarget !== undefined && state.leftCheckout === undefined) {
+                    const left = directoryChangeLeaves(`env ${a}`, [chdirTarget], false);
+                    if (left !== null) state = Object.assign(Object.create(state), { leftCheckout: left });
                 }
                 if (['-u', '--unset', '-C', '--chdir', '-a', '--argv0'].includes(a)) {
                     k++;
