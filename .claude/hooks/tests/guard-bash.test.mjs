@@ -569,6 +569,14 @@ const blockedLocal = [
     ['git diff -O.env HEAD', '-O'],
     ['git log --orderfile=.env -p', 'orderfile'],
     ['bash -c "git log --output=x"', 'writes a file'],
+    // Inside (( )) a # is a base or an error, never a comment, and << is a left
+    // shift, never a here-document, so bash runs what follows (shared corpus rows
+    // comment-hash-in-arithmetic and heredoc-arithmetic-shift).
+    ['((#)); git log --output=x -1', 'writes a file'],
+    ["(( y = 1 <<E ))\necho 'x\nE\n' ; git log --output=x -1", 'writes a file'],
+    // A # in a backtick substitution or after a blank inside ${...} is no comment.
+    ['echo `true #`; git log --output=x -1', 'writes a file'],
+    ['x=1; echo ${x# #}; git log --output=cosign.pub -1', 'writes a file'],
     // git: environment and config that run programs.
     ['GIT_EXTERNAL_DIFF=./evil.sh git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
     ['GIT_PAGER=./evil.sh git log', 'GIT_PAGER'],
