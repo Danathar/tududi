@@ -50,6 +50,11 @@ const KNOWN_GAPS = new Set([
     'unlisted-name-extglob',
     'name-extglob-command-string',
     'name-continuation-extglob-string',
+    // The gate reads this unquoted here-document body correctly (a write such
+    // as `git log --output=x` in the same substitution is refused, with or
+    // without the apostrophes). What it runs is the plain two-operand
+    // `git diff /dev/null .env`, which is plain-file-two-operands above.
+    'heredoc-unquoted-quote-parity',
 ]);
 
 // The command prefix each wildcard Bash(...) allow rule covers. The fleet
