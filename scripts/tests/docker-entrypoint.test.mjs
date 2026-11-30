@@ -129,7 +129,7 @@ const STARTUP = (user, group) => [
     `chown -R ${user}:${group} /app/backend /app/scripts`,
     `chown -R ${user}:${group} /app/uploads /app/backups`,
     'chmod 770 /app/backend/certs /app/uploads',
-    `su-exec ${user} dumb-init -- /app/backend/cmd/start.sh`,
+    `su-exec ${user}:${group} dumb-init -- /app/backend/cmd/start.sh`,
 ];
 
 test('with no PUID/PGID it keeps app:app and starts the server as app', () => {
