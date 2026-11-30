@@ -34,6 +34,7 @@ a model:
   and `e2e/.env.example`; real `.env` files are ignored by `.gitignore`.
 - `TUDUDI_SESSION_SECRET`, `TUDUDI_USER_PASSWORD`, and the SMTP password
   (`EMAIL_SMTP_PASSWORD`) from `backend/.env.example`.
+- `TUDUDI_ENCRYPTION_KEY`, which encrypts secrets stored in the database.
 - OIDC client secrets and `TUDUDI_OIDC_SECRET_ENCRYPTION_KEY`
   (see [docs/10-oidc-sso.md](../10-oidc-sso.md)).
 - LLM provider keys, including the `apiKey` the AI assistant stores
