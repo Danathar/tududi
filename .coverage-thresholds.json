@@ -15,8 +15,8 @@
         },
         "frontend": {
             "summary": "coverage-frontend/coverage-summary.json",
-            "measured": { "lines": 45.94, "statements": 45.57, "functions": 37.6, "branches": 35.62 },
-            "floor": { "lines": 41, "statements": 42, "functions": 33, "branches": 31 }
+            "measured": { "lines": 46.66, "statements": 46.29, "functions": 38.4, "branches": 36.66 },
+            "floor": { "lines": 43, "statements": 42, "functions": 35, "branches": 33 }
         }
     }
 }
