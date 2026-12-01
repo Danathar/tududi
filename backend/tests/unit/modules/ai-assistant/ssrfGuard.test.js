@@ -8,6 +8,9 @@ const { createTestUser } = require('../../../helpers/testUtils');
 const aiAssistantService = require('../../../../modules/ai-assistant/service');
 const secretCipher = require('../../../../shared/crypto/secretCipher');
 const { getConfig } = require('../../../../config/config');
+const {
+    PRIVATE_ADDRESS_MESSAGE,
+} = require('../../../../modules/caldav/services/safe-request');
 
 // A user-configured ai_base_url drives a server-side outbound request
 // (getOpenAIClient in modules/ai-assistant/service.js), so it must be
@@ -117,6 +120,71 @@ describe('AI Assistant - SSRF guard on user-configured base URL', () => {
                 baseURL: 'https://llm.home.example.com/v1',
             })
         );
+    });
+
+    // The pre-check resolves DNS once. A rebinding host answers it with a
+    // public address and the connection with a private one, so the socket
+    // itself must refuse (dns.lookup is what the connection resolves with).
+    async function getUserFetch(email) {
+        jest.spyOn(dns.promises, 'lookup').mockResolvedValue([
+            { address: '93.184.216.34', family: 4 },
+        ]);
+        mockCreate.mockResolvedValue({
+            choices: [{ message: { content: '{"insight":"ok"}' } }],
+            model: 'test-model',
+            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        });
+        const user = await createTestUser({
+            email,
+            ai_api_key: secretCipher.encrypt('user-key'),
+            ai_base_url: 'https://rebind.example.com/v1',
+        });
+        await aiAssistantService.generateProjectInsights(
+            { projectName: 'Website redesign' },
+            user.id
+        );
+        return OpenAI.mock.calls[0][0].fetch;
+    }
+
+    it('refuses the connection when the host answers a private address after the pre-check (DNS rebinding)', async () => {
+        const safeFetch = await getUserFetch('ssrf-rebind@example.com');
+        const socketLookup = jest
+            .spyOn(dns, 'lookup')
+            .mockImplementation((hostname, options, callback) =>
+                callback(null, [{ address: '127.0.0.1', family: 4 }])
+            );
+
+        await expect(
+            safeFetch('https://rebind.example.com/v1/chat/completions', {
+                method: 'POST',
+                body: '{}',
+            })
+        ).rejects.toMatchObject({ message: PRIVATE_ADDRESS_MESSAGE });
+
+        expect(socketLookup).toHaveBeenCalled();
+    });
+
+    it('still refuses a link-local answer at connect time when private hosts are allowed', async () => {
+        const config = getConfig();
+        const safeFetch = await getUserFetch('ssrf-rebind-ll@example.com');
+        jest.spyOn(dns, 'lookup').mockImplementation(
+            (hostname, options, callback) =>
+                callback(null, [{ address: '169.254.169.254', family: 4 }])
+        );
+        config.caldav.allowPrivateHosts = true;
+
+        try {
+            await expect(
+                safeFetch('https://rebind.example.com/v1/chat/completions', {
+                    method: 'POST',
+                    body: '{}',
+                })
+            ).rejects.toMatchObject({
+                message: expect.stringContaining('link-local'),
+            });
+        } finally {
+            config.caldav.allowPrivateHosts = false;
+        }
     });
 
     it('still allows an operator-configured .env base URL pointing at localhost', async () => {

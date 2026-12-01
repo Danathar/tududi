@@ -1,6 +1,9 @@
 'use strict';
 const entitlements = require('../../services/entitlementsService');
 
+const http = require('http');
+const https = require('https');
+const { Readable } = require('stream');
 const OpenAI = require('openai');
 const moment = require('moment-timezone');
 const { User, Goal, Project, Area } = require('../../models');
@@ -9,6 +12,7 @@ const { AppError, ValidationError } = require('../../shared/errors');
 const { logError } = require('../../services/logService');
 const secretCipher = require('../../shared/crypto/secretCipher');
 const { assertSafeAiBaseUrl } = require('./baseUrlGuard');
+const { guardedLookup } = require('../caldav/services/safe-request');
 
 const PRIORITY_LABELS = { 0: 'low', 1: 'medium', 2: 'high' };
 const STATUS_LABELS = {
@@ -83,16 +87,76 @@ async function isAIConfigured(userId) {
 // outbound request (SSRF), unlike an operator's own LLM_BASE_URL in .env
 // (trusted config -- it's how the documented local-Ollama setup reaches
 // http://localhost:11434 on purpose), so only the former is guarded.
-// Re-checked here, not just at save time in users/validation.js, to close
-// the DNS-rebinding gap between when the URL was saved and when it's
-// actually connected to; refusing to follow redirects closes the same gap
-// for a redirect target, since a chat-completions endpoint has no
+// The check below only resolves DNS once; re-checking before the request
+// cannot stop a host that answers with a public address for the check and a
+// private one for the connection (DNS rebinding). So the connection itself
+// is pinned: the request goes through agents whose socket lookup is
+// guardedLookup, the same guard CalDAV and calendar feeds use, which refuses
+// private and link-local addresses at connect time and follows
+// CALDAV_ALLOW_PRIVATE_HOSTS like assertSafeAiBaseUrl does. Node's global
+// fetch has no lookup hook, so the request is made with http/https and
+// wrapped back into a fetch Response. Refusing to follow redirects closes the
+// same gap for a redirect target, since a chat-completions endpoint has no
 // legitimate reason to issue one.
+const httpAgent = new http.Agent({ lookup: guardedLookup });
+const httpsAgent = new https.Agent({ lookup: guardedLookup });
+
+function pinnedFetch(url, init = {}) {
+    return new Promise((resolve, reject) => {
+        const target = new URL(typeof url === 'string' ? url : url.href);
+        const isHttps = target.protocol === 'https:';
+        const headers = Object.fromEntries(new Headers(init.headers));
+        const body = init.body;
+        if (
+            body != null &&
+            typeof body !== 'string' &&
+            !(body instanceof Uint8Array)
+        ) {
+            reject(
+                new TypeError('Unsupported request body for the AI assistant.')
+            );
+            return;
+        }
+        const req = (isHttps ? https : http).request(
+            target,
+            {
+                method: init.method || 'GET',
+                headers: { 'accept-encoding': 'identity', ...headers },
+                agent: isHttps ? httpsAgent : httpAgent,
+                signal: init.signal || undefined,
+            },
+            (res) => {
+                const responseHeaders = new Headers();
+                for (const [name, value] of Object.entries(res.headers)) {
+                    for (const item of [].concat(value)) {
+                        responseHeaders.append(name, item);
+                    }
+                }
+                const noBody = [204, 205, 304].includes(res.statusCode);
+                if (noBody) res.resume();
+                resolve(
+                    new Response(noBody ? null : Readable.toWeb(res), {
+                        status: res.statusCode,
+                        statusText: res.statusMessage,
+                        headers: responseHeaders,
+                    })
+                );
+            }
+        );
+        req.on('error', reject);
+        req.end(body ?? undefined);
+    });
+}
+
 function createSsrfSafeFetch() {
     return async (url, init) => {
         await assertSafeAiBaseUrl(url);
-        const response = await fetch(url, { ...init, redirect: 'manual' });
+        const response = await pinnedFetch(url, {
+            ...init,
+            redirect: 'manual',
+        });
         if (response.status >= 300 && response.status < 400) {
+            await response.body?.cancel();
             throw new AppError(
                 'The configured AI base URL redirected, which is not allowed.',
                 502,
