@@ -290,6 +290,15 @@ function writeReport() {
     writeFileSync('reports/mutation/' + project + '.json', JSON.stringify({ schemaVersion: '2', files }));
 }
 if (project === process.env.FAKE_HANG) {
+    if (process.env.FAKE_EVENT) {
+        // One mutant finished before the hang, as event-recorder writes it.
+        mkdirSync(process.env.MUTATION_EVENTS, { recursive: true });
+        writeFileSync(process.env.MUTATION_EVENTS + '/00002-onMutantTested.json', JSON.stringify({
+            id: '7', fileName: process.cwd() + '/' + FILES[project],
+            mutatorName: 'AssignmentExpression', replacement: 'b = 0', status: 'Survived',
+            location: { start: { line: 2, column: 7 }, end: { line: 2, column: 12 } },
+        }));
+    }
     for (const sig of ['SIGTERM', 'SIGINT']) {
         process.on(sig, () => {
             appendFileSync('signals.log', sig + '\\n');
@@ -656,6 +665,24 @@ test('a budget stop with nothing new to report exits 0 and says so, without an a
         );
         assert.match(r.stdout, /No new surviving mutants in the runs that finished \(0 accepted in the ledger\)\./);
         assert.doesNotMatch(r.stdout, /::warning::/);
+        await assertGone(pidIn(dir, 'child.pid'), 'the child process of the stopped Stryker run');
+    } finally {
+        cleanup(dir);
+    }
+});
+
+test('at the budget the mutants the stopped suite finished are still reported', linuxOnly, async () => {
+    const dir = strykerRepo();
+    try {
+        const r = strykerRun(dir, '0.03', { FAKE_HANG: 'backend', FAKE_EVENT: '1' });
+        // Before this the stopped suite's finished mutants were dropped, so this exited 0.
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.deepEqual(starts(dir), ['backend']);
+        assert.match(
+            r.stdout,
+            /no result: backend was stopped part way and only the 1 mutant\(s\) it finished are counted; frontend not run\n/
+        );
+        assert.match(r.stdout, /backend\/services\/a\.js:2:7 AssignmentExpression \(Survived\): `b = 3` -> `b = 0`/);
         await assertGone(pidIn(dir, 'child.pid'), 'the child process of the stopped Stryker run');
     } finally {
         cleanup(dir);

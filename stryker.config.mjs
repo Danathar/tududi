@@ -90,9 +90,13 @@ export default {
         ...(testCommand ? [] : ['/docs']),
         '/reports',
     ],
-    reporters: ['clear-text', 'progress', 'json'],
+    // event-recorder writes one file per tested mutant as it finishes, so a
+    // run the time budget stops still leaves the mutants it tested;
+    // mutation-check.mjs reads them from MUTATION_EVENTS.
+    reporters: ['clear-text', 'progress', 'json', 'event-recorder'],
     // One report per suite; mutation-check.mjs reads it by the suite's name.
     jsonReporter: { fileName: `reports/mutation/${process.env.MUTATION_PROJECT ?? project}.json` },
+    eventReporter: { baseDir: process.env.MUTATION_EVENTS ?? 'reports/mutation/events' },
     // mutation-check.mjs decides the result from the report and the survivors
     // ledger, so Stryker's own score threshold never fails the run.
     thresholds: { high: 80, low: 60, break: null },
