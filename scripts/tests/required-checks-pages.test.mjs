@@ -154,6 +154,20 @@ test('the required checks run on every pull request to main', () => {
     }
 });
 
+test('the two required-check jobs carry a time limit', () => {
+    // Without one, GitHub's 360-minute default lets a hung job hold a merge.
+    assert.ok(
+        jobLines('agent-tooling.yml', 'node-tests').includes(
+            '    timeout-minutes: 10'
+        )
+    );
+    assert.ok(
+        jobLines('policy-check.yml', 'policy-check').includes(
+            '    timeout-minutes: 5'
+        )
+    );
+});
+
 test('agent-tooling runs what the ruleset bullet says it runs', () => {
     const text = rulesetBullet(/^- \*\*\w+ required checks:/);
     const job = jobLines('agent-tooling.yml', 'node-tests').join('\n');
