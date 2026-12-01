@@ -20,6 +20,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- The AI assistant's connection to a base URL you set is now pinned to an
+  address checked at connect time, so a web address that answers with a
+  public address first and an internal one next can no longer steer the
+  server into its own network.
 - A subscribed calendar whose current and repeating events alone come to
   more than 5 MB is now refused with a clear message. Feeds of up to 50 MB
   are still read when most of their size is old events, but one feed can no
