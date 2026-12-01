@@ -22,7 +22,7 @@ COPY package.json package-lock.json ./
 # Install all dependencies (frontend and backend)
 RUN npm config set fetch-retries 5 && \
     npm config set fetch-retry-mintimeout 20000 && \
-    npm install --no-audit --no-fund
+    npm ci --no-audit --no-fund
 
 # Copy source code
 COPY . ./
@@ -87,7 +87,7 @@ COPY --chown=app:app package.json package-lock.json /app/
 
 # Install production dependencies only. A failed install must fail the
 # build: only the size cleanup below is allowed to fail.
-RUN npm install --omit=dev --no-audit --no-fund && \
+RUN npm ci --omit=dev --no-audit --no-fund && \
     npm cache clean --force && \
     ln -s /app/node_modules /app/backend/node_modules && \
     # Remove unnecessary files from node_modules to reduce size
