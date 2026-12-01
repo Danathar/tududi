@@ -28,7 +28,9 @@
 // even though the job is advisory. At the budget the Stryker run in progress
 // is stopped with its whole process group (SIGTERM, then SIGKILL after a
 // grace period), the suites after it are not started, and a notice says the
-// result is incomplete. Without the option there is no limit.
+// result is incomplete. The mutants the stopped suite finished are still
+// checked, read from the files Stryker's event-recorder reporter writes as
+// each mutant finishes. Without the option there is no limit.
 import { Buffer } from 'node:buffer';
 import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { constants } from 'node:os';
@@ -381,13 +383,56 @@ export function changedTestsNotice(tests) {
 }
 
 /**
+ * A Stryker JSON report built from the `*-onMutantTested.json` files that
+ * Stryker's event-recorder reporter writes as each mutant finishes, for a run
+ * the time budget stopped before Stryker wrote its own report. Each event is
+ * the mutant as the report schema has it (1-based location, absolute
+ * fileName). A file the kill left half written is skipped.
+ * @param {string} dir the event-recorder directory
+ * @param {string} root repository root, to read the mutated sources
+ * @returns {{report: object, tested: number}}
+ */
+export function partialReport(dir, root = process.cwd()) {
+    const files = {};
+    let tested = 0;
+    if (!existsSync(dir)) return { report: { files }, tested };
+    for (const name of readdirSync(dir).sort()) {
+        if (!name.endsWith('-onMutantTested.json')) continue;
+        let m;
+        try {
+            m = JSON.parse(readFileSync(resolve(dir, name), 'utf8'));
+        } catch {
+            continue;
+        }
+        const key = isAbsolute(m.fileName) ? relative(root, m.fileName) : m.fileName;
+        if (!files[key]) files[key] = { source: readFileSync(resolve(root, key), 'utf8'), mutants: [] };
+        files[key].mutants.push({
+            id: m.id,
+            mutatorName: m.mutatorName,
+            replacement: m.replacement,
+            status: m.status,
+            location: m.location,
+        });
+        tested++;
+    }
+    return { report: { files }, tested };
+}
+
+/**
  * The one-line notice for a run that hit its time budget.
- * @param {{minutes: number, cut: string|null, skipped: string[]}} stopped the
- *   budget, the suite stopped part way (if any) and the suites never started
+ * @param {{minutes: number, cut: string|null, tested?: number, skipped: string[]}} stopped
+ *   the budget, the suite stopped part way (if any) with the number of its
+ *   mutants that finished, and the suites never started
  */
 export function budgetNotice(stopped) {
     const left = [];
-    if (stopped.cut) left.push(`${stopped.cut} was stopped part way and none of its mutants are counted`);
+    if (stopped.cut) {
+        left.push(
+            stopped.tested
+                ? `${stopped.cut} was stopped part way and only the ${stopped.tested} mutant(s) it finished are counted`
+                : `${stopped.cut} was stopped part way and none of its mutants are counted`
+        );
+    }
     if (stopped.skipped.length) left.push(`${stopped.skipped.join(', ')} not run`);
     return (
         `mutation check incomplete — time budget (${stopped.minutes} min) reached, no result` +
@@ -467,18 +512,22 @@ const KILL_GRACE_MS = 5000;
  * included, if it is still running when the limit is up.
  * @param {string[]|null} [jestTests] the Jest test files to run, by default
  *   jestTestsFor; null runs the tests related to the mutated files
- * @returns {Promise<{report: object, cut: boolean, outOfMemory?: boolean}>}
- *   `cut` when the limit stopped it, `outOfMemory` when it failed after its
- *   test runner ran out of memory; none of its mutants are counted then
+ * @returns {Promise<{report: object, cut: boolean, tested?: number, outOfMemory?: boolean}>}
+ *   `cut` when the limit stopped it, the report then holding only the
+ *   `tested` mutants that finished before the stop; `outOfMemory` when it
+ *   failed after its test runner ran out of memory, none of its mutants
+ *   counted then
  */
 async function runStryker(root, project, mutate, limitMs = null, jestTests = jestTestsFor(project, mutate)) {
     const bin = resolve(root, 'node_modules/@stryker-mutator/core/bin/stryker.js');
     if (!existsSync(bin)) fail(`StrykerJS is not installed (${bin}); run npm install`);
     const report = resolve(root, `reports/mutation/${project}.json`);
+    const events = `reports/mutation/${project}-events`;
     rmSync(report, { force: true });
+    rmSync(resolve(root, events), { recursive: true, force: true });
     console.log(`\n== ${project}: mutating ${mutate.length} range(s)`);
     for (const m of mutate) console.log(`   ${m}`);
-    const env = { ...process.env, MUTATION_PROJECT: project };
+    const env = { ...process.env, MUTATION_PROJECT: project, MUTATION_EVENTS: events };
     if (JEST_SUITES.has(project) && project.startsWith('backend')) env.NODE_ENV = 'test';
     const scriptTests = existsSync(resolve(root, 'scripts/tests'))
         ? readdirSync(resolve(root, 'scripts/tests'))
@@ -567,8 +616,12 @@ async function runStryker(root, project, mutate, limitMs = null, jestTests = jes
         console.error(`mutation-check: stopped by ${interrupted}`);
         process.exit(128 + constants.signals[interrupted]);
     }
-    // Stryker writes its report at the end, so a run that was cut off has none.
-    if (cut) return { report: { files: {} }, cut };
+    // Stryker writes its report at the end, so a run that was cut off has
+    // none; the mutants it finished are in the event-recorder files.
+    if (cut) {
+        const partial = partialReport(resolve(root, events), root);
+        return { report: partial.report, cut, tested: partial.tested };
+    }
     // A suite too big for one test runner process says nothing about the
     // change; report it as incomplete, like a run the budget stopped.
     if (status !== 0 && outOfMemory) return { report: { files: {} }, cut, outOfMemory };
@@ -657,7 +710,7 @@ async function main(argv) {
             } else if (result.outOfMemory) outOfMemory.push(project);
             if (project === 'backend-changed' && !result.outOfMemory && !result.cut) changedTests = backendTests;
             if (result.cut) {
-                stopped = { minutes: opts.budgetMinutes, cut: project, skipped: [...queue] };
+                stopped = { minutes: opts.budgetMinutes, cut: project, tested: result.tested, skipped: [...queue] };
                 break;
             }
         }
