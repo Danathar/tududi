@@ -103,7 +103,11 @@ run cover most of the backend integration suite, about 10 minutes on CI.
   what is left of the budget), and the log, a
   `::warning::` annotation and the step summary say the result is incomplete.
   The check then exits `0`, unless a suite that finished before the budget
-  found a new survivor (`1`, as usual). A green check with that warning means
+  found a new survivor (`1`, as usual). The mutants the stopped suite finished
+  before the stop count too: Stryker writes its JSON report only at the end,
+  so they are read from the files its built-in `event-recorder` reporter
+  writes as each mutant finishes (`reports/mutation/<suite>-events/`), and the
+  notice says how many were counted. A green check with that warning means
   "no result", not "no survivors".
 - Without `--budget-minutes` there is no limit, which is how a local run works
   unless you pass it.

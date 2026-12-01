@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -16,6 +18,7 @@ import {
     mutateRanges,
     originalText,
     parseDiff,
+    partialReport,
     projectFor,
     summarize,
     survivors,
@@ -408,6 +411,13 @@ test('stryker.config.mjs runs only the listed backend test files for backend-cha
     assert.equal(c.jsonReporter.fileName, 'reports/mutation/backend-changed.json');
 });
 
+test('stryker.config.mjs records each tested mutant where mutation-check.mjs reads it', () => {
+    const c = strykerConfig({ MUTATION_PROJECT: 'backend', MUTATION_EVENTS: 'reports/mutation/backend-events' });
+    assert.ok(c.reporters.includes('event-recorder'), c.reporters.join(','));
+    assert.ok(c.reporters.includes('json'), c.reporters.join(','));
+    assert.equal(c.eventReporter.baseDir, 'reports/mutation/backend-events');
+});
+
 test('stryker.config.mjs keeps related-test selection for the backend and frontend suites', () => {
     for (const [project, configFile] of [
         ['backend', 'backend/jest.config.js'],
@@ -495,6 +505,65 @@ test('survivors of an empty or file-less report is empty', () => {
     assert.deepEqual(survivors({}), []);
 });
 
+// ------------------------------------------------------------ partial results of a stopped suite
+
+// One event-recorder file per finished mutant, as Stryker writes them:
+// absolute fileName, 1-based lines and columns as in the report schema.
+const AT = { start: { line: 2, column: 12 }, end: { line: 2, column: 17 } };
+const event = (root, status, extra = {}) => ({
+    id: `${status}-1`,
+    fileName: path.join(root, 'backend/services/a.js'),
+    mutatorName: 'EqualityOperator',
+    replacement: 'x >= 0',
+    status,
+    location: AT,
+    ...extra,
+});
+
+function eventDir() {
+    const root = mkdtempSync(path.join(tmpdir(), 'mutation-events-'));
+    mkdirSync(path.join(root, 'backend/services'), { recursive: true });
+    writeFileSync(path.join(root, 'backend/services/a.js'), 'function f(x) {\n    return x > 0;\n}\n');
+    return root;
+}
+
+test('partialReport turns event-recorder files into a report survivors can read', () => {
+    const root = eventDir();
+    try {
+        const events = path.join(root, 'events');
+        mkdirSync(events);
+        const put = (name, body) =>
+            writeFileSync(path.join(events, name), typeof body === 'string' ? body : JSON.stringify(body));
+        put('00000-onDryRunCompleted.json', '{}');
+        put('00001-onMutationTestingPlanReady.json', '{}');
+        put('00002-onMutantTested.json', event(root, 'Survived'));
+        put('00003-onMutantTested.json', event(root, 'Killed', { replacement: 'x < 0' }));
+        put('00004-onMutantTested.json', event(root, 'NoCoverage', { replacement: 'true' }));
+        // The stop can leave the last file half written.
+        put('00005-onMutantTested.json', '{"id":"5","fileN');
+        const { report, tested } = partialReport(events, root);
+        assert.equal(tested, 3);
+        assert.deepEqual(Object.keys(report.files), ['backend/services/a.js']);
+        assert.deepEqual(survivors(report, root).map(formatSurvivor), [
+            'backend/services/a.js:2:12 EqualityOperator (Survived): `x > 0` -> `x >= 0`',
+            'backend/services/a.js:2:12 EqualityOperator (NoCoverage): `x > 0` -> `true`',
+        ]);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('partialReport of a missing or empty event directory is empty', () => {
+    const root = eventDir();
+    try {
+        assert.deepEqual(partialReport(path.join(root, 'none'), root), { report: { files: {} }, tested: 0 });
+        mkdirSync(path.join(root, 'events'));
+        assert.deepEqual(partialReport(path.join(root, 'events'), root), { report: { files: {} }, tested: 0 });
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 const SURVIVOR = {
     file: 'backend/services/a.js',
     line: 2,
@@ -570,6 +639,11 @@ test('budgetNotice names the budget, the suite stopped part way and the suites n
         budgetNotice({ minutes: 50, cut: 'backend', skipped: ['frontend'] }),
         'mutation check incomplete — time budget (50 min) reached, no result: ' +
             'backend was stopped part way and none of its mutants are counted; frontend not run'
+    );
+    assert.equal(
+        budgetNotice({ minutes: 50, cut: 'backend', tested: 141, skipped: [] }),
+        'mutation check incomplete — time budget (50 min) reached, no result: ' +
+            'backend was stopped part way and only the 141 mutant(s) it finished are counted'
     );
     assert.equal(
         budgetNotice({ minutes: 0.5, cut: null, skipped: ['backend', 'frontend'] }),
