@@ -7,6 +7,12 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Added
 
+- Telegram bot tokens and remote calendar (CalDAV) passwords are now
+  encrypted at rest with the same key as every other stored secret. Values
+  saved earlier are encrypted on the next start, and older CalDAV passwords
+  still read. `npm run secrets:rotate` (with `--dry-run` to preview) moves
+  every stored secret to the current key so an old key can be retired; see
+  `docs/32-encryption-keys.md`.
 - Notes opens on a table of every note instead of jumping into the latest
   one. Sort by title, project, tags, updated or created; move, resize and
   hide columns; search titles and content; and filter by several tags and
