@@ -671,6 +671,9 @@ async function startServer() {
         // Stop here if the encryption key can't read the secrets stored
         // under the previous one (see shared/crypto/keyCanary.js).
         await checkEncryptionKeyOnStart();
+        await require('./services/secretRotation').encryptPlainSecretsOnStart(
+            sequelize
+        );
 
         // Initialize email service
         initializeEmailService();

@@ -70,6 +70,16 @@
 ## Owner's standing decisions
   prose: narrative: a standing ruling on which owner questions agents decide themselves
 
+[docs/32-encryption-keys.md]
+## Which key is used
+  prose: unchecked: names the variables backend/shared/crypto/secretCipher.js reads and the order it tries them; no test reads the page
+## The startup check
+  prose: unchecked: states the check value's setting name and the refusal message from backend/shared/crypto/keyCanary.js; no test reads the page
+## Rotating the key, or moving off the session secret
+  prose: unchecked: names the secrets:rotate script in package.json and what backend/services/secretRotation.js does; no test reads the page
+## Backups and other instances
+  prose: narrative: what to carry over when moving or restoring an instance
+
 [docs/agent-boundaries.md]
 ## By tier
   joined: scripts/tests/agent-boundary-lists.test.mjs
