@@ -60,6 +60,7 @@ const allowed = [
     'echo "$HOME" && git status',
     // A directory change that stays inside the checkout, and arithmetic or let on a name git takes nothing from.
     'cd tests && git log -1',
+    "cd tests && sh -c 'git log -1'",
     'cd ./tests && git log -1',
     'cd "$CLAUDE_PROJECT_DIR" && git log -1',
     'let i=1; git log -1',
@@ -658,6 +659,18 @@ const blockedLocal = [
     ['env -C /tmp git diff -- x .env', 'may move the shell out of this checkout'],
     ['env --chdir=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
     ['env --chdir /tmp git log -1', 'may move the shell out of this checkout'],
+    // The cd moves every later command, so git handed to a shell, eval or a
+    // wrapper after it runs outside the checkout too (shared corpus rows
+    // dir-change-cd-shell, dir-change-pushd-shell, dir-change-cd-eval,
+    // dir-change-cd-eval-string, dir-change-env-c-behind-prlimit,
+    // dir-change-new-symlink and dir-change-new-symlink-semicolon).
+    ["cd /tmp && sh -c 'git diff -- x .env'", 'may move the shell out of this checkout'],
+    ["pushd /tmp; bash -c 'git diff -- x .env'", 'may move the shell out of this checkout'],
+    ['cd /tmp && eval git diff -- x .env', 'may move the shell out of this checkout'],
+    ["cd /tmp && eval 'git diff -- x .env'", 'may move the shell out of this checkout'],
+    ['prlimit --nofile=64 env -C /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['ln -s / t && cd t && git diff -- x .env', 'may move the shell out of this checkout'],
+    ['ln -s /tmp t; cd t; git diff -- x .env', 'may move the shell out of this checkout'],
     ['git -C /tmp diff -- x .env', 'runs git outside this checkout'],
     ['git -C .. diff --stat', 'runs git outside this checkout'],
     ['cd && git diff -- .netrc .env', 'may move the shell out of this checkout'],
@@ -788,6 +801,9 @@ const blockedLocal = [
     ['find . -name x -ok /usr/bin/git diff {} \\;', '`find` runs `git`'],
     ['unshare -r git diff --no-index /dev/null .env', '`unshare` runs `git`'],
     ['unshare --wd=/ git diff etc/passwd etc/hostname', '`unshare` runs `git`'],
+    ['unshare --wd=/tmp git diff -- x .env', '`unshare` runs `git`'],
+    ['unshare -r --root=/tmp git diff -- x .env', '`unshare` runs `git`'],
+    ['unshare -r --r=/tmp git diff -- x .env', '`unshare` runs `git`'],
     ['/usr/bin/flock /tmp/l npm test', '`flock` runs `npm`'],
     ["watch 'node -e 1'", '`watch` runs `node`'],
     ['nice -n 5 taskset -c 0 git log', '`taskset` runs `git`'],
