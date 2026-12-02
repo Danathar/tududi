@@ -38,8 +38,9 @@ describe('Telegram chat ownership with an encrypted bot token', () => {
 
     beforeEach(() => {
         withKeys({ TUDUDI_SESSION_SECRET: 'session' });
-        requestSpy = jest.spyOn(https, 'request').mockImplementation(
-            (url, options, callback) => {
+        requestSpy = jest
+            .spyOn(https, 'request')
+            .mockImplementation((url, options, callback) => {
                 const res = {
                     on: (event, handler) => {
                         if (event === 'data')
@@ -51,8 +52,7 @@ describe('Telegram chat ownership with an encrypted bot token', () => {
                 callback(res);
                 const req = { on: () => req, write: () => {}, end: () => {} };
                 return req;
-            }
-        );
+            });
         jest.spyOn(console, 'log').mockImplementation(() => {});
     });
 
