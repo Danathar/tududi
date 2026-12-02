@@ -159,6 +159,24 @@ describe('CalDAV Encryption Service', () => {
         });
     });
 
+    describe('legacyDecrypt with a malformed payload', () => {
+        it.each(['iv', 'encrypted', 'authTag'])(
+            'rejects a payload missing %s',
+            (field) => {
+                const payload = {
+                    iv: '00'.repeat(16),
+                    encrypted: '00',
+                    authTag: '00'.repeat(16),
+                };
+                delete payload[field];
+
+                expect(() => legacyDecrypt(JSON.stringify(payload))).toThrow(
+                    'Invalid encrypted data format'
+                );
+            }
+        );
+    });
+
     describe('with no key outside the test environment', () => {
         it('says which variables to set', () => {
             withKeys({
