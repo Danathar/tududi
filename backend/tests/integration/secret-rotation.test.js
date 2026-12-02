@@ -90,6 +90,18 @@ describe('Telegram bot token at rest', () => {
         expect((await User.findByPk(user.id)).telegram_bot_token).toBe(TOKEN);
     });
 
+    it('reads as null when the stored token was written under another key', async () => {
+        withKeys({ TUDUDI_SESSION_SECRET: 'somewhere else' });
+        const foreign = secretCipher.encrypt(TOKEN);
+        withKeys({ TUDUDI_SESSION_SECRET: 'session' });
+        const user = await createTestUser({
+            email: `tg-foreign_${Date.now()}@example.com`,
+        });
+        await setRaw(user.id, 'telegram_bot_token', foreign);
+
+        expect((await User.findByPk(user.id)).telegram_bot_token).toBeNull();
+    });
+
     it('stays plain on a server with no key', async () => {
         withKeys({});
         const user = await createTestUser({
@@ -254,5 +266,120 @@ describe('secret rotation', () => {
             .password_encrypted;
         expect(stored).toMatch(/^enc:v1:/);
         expect(caldavCipher.decrypt(stored)).toBe('dav-password');
+    });
+
+    it('counts a CalDAV password in the older format that cannot be opened as unreadable', async () => {
+        const broken = JSON.stringify({
+            iv: '00'.repeat(16),
+            encrypted: '00',
+            authTag: '00'.repeat(16),
+        });
+        expect(caldavCipher.isLegacyEncrypted(broken)).toBe(true);
+        const calendar = await CalDAVCalendar.create({
+            uid: `rotate-broken-${Date.now()}`,
+            user_id: user.id,
+            name: 'Cal',
+            enabled: true,
+            sync_direction: 'bidirectional',
+            sync_interval_minutes: 15,
+            conflict_resolution: 'last_write_wins',
+        });
+        const remote = await CalDAVRemoteCalendar.create({
+            user_id: user.id,
+            local_calendar_id: calendar.id,
+            name: 'Remote',
+            server_url: 'https://caldav.example.com',
+            calendar_path: '/calendars/test/broken/',
+            username: 'u',
+            password_encrypted: broken,
+            auth_type: 'basic',
+            enabled: true,
+            sync_direction: 'bidirectional',
+        });
+
+        const report = await rotateSecrets(sequelize);
+
+        expect(
+            report.columns['caldav_remote_calendars.password_encrypted']
+                .unreadable
+        ).toBe(1);
+        expect(report.unreadable).toBeGreaterThanOrEqual(1);
+        expect(report.canaryMoved).toBe(false);
+        expect(
+            (await CalDAVRemoteCalendar.findByPk(remote.id)).password_encrypted
+        ).toBe(broken);
+    });
+
+    it('skips a settings row that is not valid JSON', async () => {
+        await Setting.update(
+            { value: 'not json' },
+            { where: { key: 'oidc_config' } }
+        );
+
+        const report = await rotateSecrets(sequelize);
+
+        expect(report.columns['settings.oidc_config']).toBeUndefined();
+        expect(
+            (await Setting.findOne({ where: { key: 'oidc_config' } })).value
+        ).toBe('not json');
+    });
+
+    it('skips an OIDC settings row with no providers', async () => {
+        const noProviders = JSON.stringify({ enabled: false });
+        await Setting.update(
+            { value: noProviders },
+            { where: { key: 'oidc_config' } }
+        );
+
+        const report = await rotateSecrets(sequelize);
+
+        expect(report.columns['settings.oidc_config']).toBeUndefined();
+        expect(
+            (await Setting.findOne({ where: { key: 'oidc_config' } })).value
+        ).toBe(noProviders);
+    });
+
+    it('keeps the SQL it runs out of the log', async () => {
+        withKeys({
+            TUDUDI_SESSION_SECRET: 'session',
+            TUDUDI_ENCRYPTION_KEY: 'new key',
+        });
+        const query = jest.spyOn(sequelize, 'query');
+
+        const report = await rotateSecrets(sequelize);
+
+        // The settings rows were rewritten, so the settings UPDATE ran.
+        expect(report.columns['settings.vapid_keys'].reencrypted).toBe(1);
+        const updates = query.mock.calls.filter(([sql]) =>
+            /^UPDATE settings/.test(sql)
+        );
+        expect(updates.length).toBeGreaterThan(0);
+        query.mock.calls.forEach(([, options]) =>
+            expect(options.logging).toBe(false)
+        );
+    });
+
+    it('refuses to run with no key set', async () => {
+        withKeys({});
+
+        await expect(rotateSecrets(sequelize)).rejects.toThrow(
+            'No encryption key is set: set TUDUDI_ENCRYPTION_KEY (or TUDUDI_SESSION_SECRET)'
+        );
+    });
+
+    it('logs and carries on when the startup pass fails', async () => {
+        const error = new Error('database went away');
+        jest.spyOn(sequelize, 'query').mockRejectedValue(error);
+        const logged = jest
+            .spyOn(console, 'error')
+            .mockImplementation(() => {});
+
+        const report = await encryptPlainSecretsOnStart(sequelize);
+
+        expect(report).toBeNull();
+        expect(logged).toHaveBeenCalledWith(
+            'Encryption: could not encrypt stored secrets:',
+            error
+        );
     });
 });

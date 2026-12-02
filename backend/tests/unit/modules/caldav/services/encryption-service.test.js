@@ -3,6 +3,7 @@ const {
     decrypt,
     isEncrypted,
     isLegacyEncrypted,
+    legacyDecrypt,
 } = require('../../../../../modules/caldav/services/encryption-service');
 
 const KEY_VARS = [
@@ -155,6 +156,25 @@ describe('CalDAV Encryption Service', () => {
 
             expect(isLegacyEncrypted(legacy)).toBe(true);
             expect(decrypt(legacy)).toBe('old-password');
+        });
+    });
+
+    describe('with no key outside the test environment', () => {
+        it('says which variables to set', () => {
+            withKeys({
+                NODE_ENV: 'production',
+                ENCRYPTION_KEY: '',
+                SECRET_KEY: '',
+            });
+            const legacy = JSON.stringify({
+                iv: '00'.repeat(16),
+                encrypted: '00',
+                authTag: '00'.repeat(16),
+            });
+
+            expect(() => legacyDecrypt(legacy)).toThrow(
+                'No encryption key found. Set TUDUDI_ENCRYPTION_KEY (or TUDUDI_SESSION_SECRET)'
+            );
         });
     });
 });

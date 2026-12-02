@@ -34,12 +34,14 @@ const COLUMNS = [
 // Secrets inside JSON rows of the settings table.
 const SETTING_FIELDS = {
     oidc_config: (config) =>
-        (config.providers || []).map((provider) => ({
-            get: () => provider.clientSecret,
-            set: (value) => {
-                provider.clientSecret = value;
-            },
-        })),
+        Array.isArray(config.providers)
+            ? config.providers.map((provider) => ({
+                  get: () => provider.clientSecret,
+                  set: (value) => {
+                      provider.clientSecret = value;
+                  },
+              }))
+            : [],
     vapid_keys: (keys) => [
         {
             get: () => keys.privateKey,
