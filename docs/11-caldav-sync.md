@@ -672,8 +672,9 @@ CalDAV endpoints are rate-limited:
 ## Environment Variables
 
 ```bash
-# Encryption key (32 characters minimum)
-ENCRYPTION_KEY=your-256-bit-encryption-key
+# Encryption key (32 characters minimum). New passwords use this shared key;
+# see docs/32-encryption-keys.md. ENCRYPTION_KEY only still decrypts older values.
+TUDUDI_ENCRYPTION_KEY=your-256-bit-encryption-key
 
 # Sync defaults
 CALDAV_DEFAULT_SYNC_INTERVAL=15              # Minutes

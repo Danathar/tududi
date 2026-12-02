@@ -1,4 +1,5 @@
 const https = require('https');
+const { Op } = require('sequelize');
 const { User, InboxItem } = require('../../models');
 const { getConfig } = require('../../config/config');
 
@@ -409,15 +410,21 @@ const processMessage = async (user, update) => {
 
     // Update chat ID if needed and send welcome message for new users
     if (!user.telegram_chat_id) {
-        // Ensure no other user with the same bot token already owns this chat
-        const existingOwner = await User.findOne({
+        // Ensure no other user with the same bot token already owns this chat.
+        // The token is encrypted at rest with a random IV, so it cannot be
+        // matched in SQL; look up by chat and compare the decrypted token.
+        const chatOwners = await User.findAll({
             where: {
-                telegram_bot_token: user.telegram_bot_token,
                 telegram_chat_id: chatId,
+                id: { [Op.ne]: user.id },
             },
         });
+        const existingOwner = chatOwners.find(
+            (candidate) =>
+                candidate.telegram_bot_token === user.telegram_bot_token
+        );
 
-        if (existingOwner && existingOwner.id !== user.id) {
+        if (existingOwner) {
             // Another user already owns this chat for this token; ignore
             return;
         }
