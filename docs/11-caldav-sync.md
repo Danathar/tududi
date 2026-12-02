@@ -247,10 +247,10 @@ take effect.
 
 ### Quick Setup
 
-**Set an encryption key** (used to encrypt remote calendar passwords):
+**Set an encryption key** (used to encrypt remote calendar passwords). Remote calendar passwords use `TUDUDI_ENCRYPTION_KEY` (or `TUDUDI_SESSION_SECRET`) like every other stored secret; see [Encryption keys](32-encryption-keys.md):
 
 ```bash
-ENCRYPTION_KEY=$(openssl rand -hex 32)
+TUDUDI_ENCRYPTION_KEY=$(openssl rand -hex 32)
 
 # Optional: Configure defaults
 CALDAV_DEFAULT_SYNC_INTERVAL=15              # Minutes between syncs
@@ -275,12 +275,13 @@ npm start              # For standalone
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `CALDAV_PROJECTS_AS_CALENDARS` | No | `false` | Serve one CalDAV calendar **per project** (plus a "(No Project)" calendar) instead of a single combined `tasks/` calendar. With it on, clients such as Apple Reminders show one list per project. A project shared with you shows up as a calendar with all its tasks (read-only for a read-only share). |
-| `ENCRYPTION_KEY` | Recommended | `SECRET_KEY` | AES-256-GCM encryption key for passwords |
+| `TUDUDI_ENCRYPTION_KEY` | Recommended | `TUDUDI_SESSION_SECRET` | Key that encrypts remote calendar passwords, shared with every other stored secret. See [Encryption keys](32-encryption-keys.md). |
+| `ENCRYPTION_KEY` | No | `SECRET_KEY` | Only needed to read passwords saved by older versions; they move to the shared key on startup. |
 | `CALDAV_ALLOW_PRIVATE_HOSTS` | No | `false` | Allow remote calendars (CalDAV and read-only iCal feeds) on private, loopback or LAN addresses, and plain `http`. By default a remote calendar must use HTTPS and resolve to a public address (checked before every sync and on every redirect). |
 | `CALDAV_DEFAULT_SYNC_INTERVAL` | No | `15` | Default sync interval in minutes |
 | `CALDAV_REQUEST_TIMEOUT` | No | `30000` | Request timeout in milliseconds |
 
-**Important:** The `ENCRYPTION_KEY` should be a secure random string (32 bytes). If not set, falls back to `SECRET_KEY`.
+**Important:** `TUDUDI_ENCRYPTION_KEY` should be a secure random string (32 bytes). If it is not set, `TUDUDI_SESSION_SECRET` is used. `ENCRYPTION_KEY` is only needed to read passwords saved by older versions; on an instance with only `ENCRYPTION_KEY` or `SECRET_KEY` set, new passwords are still written in the older format. See [Encryption keys](32-encryption-keys.md).
 
 **Conflict Resolution Strategies** (set per calendar, not by an environment variable):
 - `last_write_wins`: Most recent change wins (default, recommended)
@@ -652,7 +653,7 @@ Tududi supports CalDAV recurring tasks via RRULE (RFC 5545):
 
 ### Password Storage
 
-Remote calendar passwords are encrypted with AES-256-GCM before storage. Encryption key is derived from `ENCRYPTION_KEY` or `SECRET_KEY` environment variable.
+Remote calendar passwords are encrypted with AES-256-GCM before storage. New passwords are encrypted with `TUDUDI_ENCRYPTION_KEY` (or `TUDUDI_SESSION_SECRET`), the same key as every other stored secret. Passwords saved by older versions are read with `ENCRYPTION_KEY` or `SECRET_KEY` and move to the shared key on startup. See [Encryption keys](32-encryption-keys.md).
 
 **Best Practice:** Use app-specific passwords instead of main account passwords when available (e.g., Nextcloud app passwords).
 

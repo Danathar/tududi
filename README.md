@@ -198,7 +198,7 @@ Tududi supports the industry-standard CalDAV protocol, enabling seamless task sy
 
 ```bash
 docker run \
-  -e ENCRYPTION_KEY=$(openssl rand -hex 32) \
+  -e TUDUDI_ENCRYPTION_KEY=$(openssl rand -hex 32) \
   ...
 ```
 

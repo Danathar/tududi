@@ -12,7 +12,7 @@ All of it goes through `backend/shared/crypto/secretCipher.js` (AES-256-GCM, val
 | `TUDUDI_OIDC_SECRET_ENCRYPTION_KEY` | Older name, still honoured. Same value as `TUDUDI_ENCRYPTION_KEY` means the same key. |
 | `TUDUDI_SESSION_SECRET` | Used only when neither of the above is set. |
 
-New values are encrypted with the first key in the table that is set. Reading tries every key that is set, so a value written under an older key keeps working as long as that variable stays set. Without any of the three, secrets are stored as they are (Telegram tokens, CalDAV passwords) or cannot be saved (webhooks, feeds, two-factor and the rest refuse with a message).
+New values are encrypted with the first key in the table that is set. Reading tries every key that is set, so a value written under an older key keeps working as long as that variable stays set. Without any of the three, Telegram tokens are stored as they are, CalDAV passwords use `ENCRYPTION_KEY` (or `SECRET_KEY`) in the older format or cannot be saved, and webhooks, feeds, two-factor and the rest refuse with a message.
 
 ## The startup check
 

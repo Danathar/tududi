@@ -102,6 +102,31 @@ describe('Telegram bot token at rest', () => {
         expect((await User.findByPk(user.id)).telegram_bot_token).toBeNull();
     });
 
+    it('stores no token when the token is cleared with a key set', async () => {
+        withKeys({ TUDUDI_SESSION_SECRET: 'session' });
+        const user = await createTestUser({
+            email: `tg-clear_${Date.now()}@example.com`,
+        });
+        await user.update({ telegram_bot_token: TOKEN });
+
+        await user.update({ telegram_bot_token: null });
+
+        expect((await rawUser(user.id)).telegram_bot_token).toBeNull();
+        expect((await User.findByPk(user.id)).telegram_bot_token).toBeNull();
+    });
+
+    it('stores a value that is already encrypted as given', async () => {
+        withKeys({ TUDUDI_SESSION_SECRET: 'session' });
+        const user = await createTestUser({
+            email: `tg-enc_${Date.now()}@example.com`,
+        });
+        const encrypted = secretCipher.encrypt(TOKEN);
+        await user.update({ telegram_bot_token: encrypted });
+
+        expect((await rawUser(user.id)).telegram_bot_token).toBe(encrypted);
+        expect((await User.findByPk(user.id)).telegram_bot_token).toBe(TOKEN);
+    });
+
     it('stays plain on a server with no key', async () => {
         withKeys({});
         const user = await createTestUser({
