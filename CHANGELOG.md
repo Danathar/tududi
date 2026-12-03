@@ -26,6 +26,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- A Telegram bot token entered in the form of an encrypted stored secret is
+  now encrypted like any other token instead of being kept as given, so the
+  profile can no longer be used to read back the plain value of a secret
+  copied out of a database dump or backup.
 - The AI assistant's connection to a base URL you set is now pinned to an
   address checked at connect time, so a web address that answers with a
   public address first and an internal one next can no longer steer the
