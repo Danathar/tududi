@@ -96,6 +96,13 @@ module.exports = (sequelize) => {
             // shared/crypto/secretCipher). Reads always give the plain token,
             // so callers never see the stored form; rows written before
             // encryption are plain and read as they are.
+            //
+            // A value that already looks encrypted is encrypted again, never
+            // kept as given: the getter would decrypt it, and every stored
+            // secret shares this format and key, so a user could paste one
+            // copied from a database dump or backup and read it back plain
+            // in their profile. The app itself only ever assigns plain tokens
+            // (reads go through the getter; key rotation edits raw rows).
             telegram_bot_token: {
                 type: DataTypes.STRING,
                 allowNull: true,
@@ -110,9 +117,7 @@ module.exports = (sequelize) => {
                 set(value) {
                     this.setDataValue(
                         'telegram_bot_token',
-                        value &&
-                            !secretCipher.isEncrypted(value) &&
-                            secretCipher.hasKeyMaterial()
+                        value && secretCipher.hasKeyMaterial()
                             ? secretCipher.encrypt(value)
                             : value
                     );
