@@ -27,3 +27,10 @@ test('Dockerfile installs dependencies from the lock file only', () => {
     assert.deepEqual(text.match(UNLOCKED) ?? [], []);
     assert.equal(text.match(/\bnpm ci\b/g)?.length, 2);
 });
+
+test('ci.yml installs dependencies from the lock file only', () => {
+    const text = commands('.github/workflows/ci.yml');
+
+    assert.deepEqual(text.match(UNLOCKED) ?? [], []);
+    assert.equal(text.match(/\bnpm ci\b/g)?.length, 3);
+});
