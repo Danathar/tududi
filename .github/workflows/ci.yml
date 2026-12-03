@@ -35,7 +35,7 @@ jobs:
         cache: 'npm'
 
     - name: Install dependencies
-      run: npm install
+      run: npm ci
 
     - name: Build frontend
       run: npm run build
@@ -68,7 +68,7 @@ jobs:
         cache: 'npm'
 
     - name: Install dependencies
-      run: npm install
+      run: npm ci
 
     - name: Run linting
       run: npm run lint
@@ -116,7 +116,7 @@ jobs:
         cache: 'npm'
 
     - name: Install dependencies
-      run: npm install
+      run: npm ci
 
     # The backend suites need PostgreSQL, started as in test-postgres.
     - name: Start PostgreSQL
@@ -130,7 +130,7 @@ jobs:
     - name: Mutate the lines this PR changes
       env:
         BASE_REF: ${{ github.base_ref }}
-      # 50 of the job's 60 minutes, leaving the rest for checkout, npm install
+      # 50 of the job's 60 minutes, leaving the rest for checkout, npm ci
       # and stopping Stryker. At the budget the check exits 0 with an
       # "incomplete" warning instead of running into the job timeout.
       run: node scripts/mutation-check.mjs --base "origin/$BASE_REF" --budget-minutes 50
