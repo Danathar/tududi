@@ -115,7 +115,7 @@ describe('Telegram bot token at rest', () => {
         expect((await User.findByPk(user.id)).telegram_bot_token).toBeNull();
     });
 
-    it('stores a value that is already encrypted as given', async () => {
+    it('encrypts a value that already looks encrypted instead of keeping it', async () => {
         withKeys({ TUDUDI_SESSION_SECRET: 'session' });
         const user = await createTestUser({
             email: `tg-enc_${Date.now()}@example.com`,
@@ -123,8 +123,13 @@ describe('Telegram bot token at rest', () => {
         const encrypted = secretCipher.encrypt(TOKEN);
         await user.update({ telegram_bot_token: encrypted });
 
-        expect((await rawUser(user.id)).telegram_bot_token).toBe(encrypted);
-        expect((await User.findByPk(user.id)).telegram_bot_token).toBe(TOKEN);
+        const stored = (await rawUser(user.id)).telegram_bot_token;
+        expect(stored).not.toBe(encrypted);
+        expect(secretCipher.decrypt(stored)).toBe(encrypted);
+        // Read back as the text that was given, never decrypted a second time.
+        expect((await User.findByPk(user.id)).telegram_bot_token).toBe(
+            encrypted
+        );
     });
 
     it('stays plain on a server with no key', async () => {
