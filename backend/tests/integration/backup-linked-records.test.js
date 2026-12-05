@@ -27,6 +27,7 @@ const {
     importUserData,
 } = require('../../services/userDataTransfer');
 const { createTestUser } = require('../helpers/testUtils');
+const { uid: generateUid } = require('../../utils/uid');
 const { eraseUserAccount } = require('../../services/accountErasureService');
 
 const KEY_ENV = 'TUDUDI_OIDC_SECRET_ENCRYPTION_KEY';
@@ -142,6 +143,11 @@ async function seedAccount() {
     return { user, area, goal, project, paint, tiles, alex, comment };
 }
 
+async function removeFeedsAndWebhooks(userId) {
+    await CalendarFeed.destroy({ where: { user_id: userId } });
+    await Webhook.destroy({ where: { user_id: userId } });
+}
+
 describe('Backup of comments, plans, feeds, webhooks and orders', () => {
     const savedKey = process.env[KEY_ENV];
     let seeded;
@@ -231,8 +237,9 @@ describe('Backup of comments, plans, feeds, webhooks and orders', () => {
         expect(stats.comments).toEqual({ created: 2, skipped: 0 });
         expect(stats.task_relations).toEqual({ created: 1, skipped: 0 });
         expect(stats.daily_plans).toEqual({ created: 1, skipped: 0 });
-        expect(stats.calendar_feeds).toEqual({ created: 1, skipped: 0 });
-        expect(stats.webhooks).toEqual({ created: 1, skipped: 0 });
+        // Feeds and webhooks belong to the exporting account only.
+        expect(stats.calendar_feeds).toEqual({ created: 0, skipped: 1 });
+        expect(stats.webhooks).toEqual({ created: 0, skipped: 1 });
         expect(stats.orders).toEqual({ created: 6, skipped: 0 });
 
         const paint = await Task.findOne({
@@ -290,19 +297,6 @@ describe('Backup of comments, plans, feeds, webhooks and orders', () => {
             [paint.id, 90],
         ]);
 
-        const feed = await CalendarFeed.findOne({
-            where: { user_id: target.id },
-        });
-        expect(secretCipher.decrypt(feed.url_encrypted)).toBe(
-            'https://cal.example.com/a.ics'
-        );
-        const webhook = await Webhook.findOne({
-            where: { user_id: target.id },
-        });
-        expect(secretCipher.decrypt(webhook.secret)).toBe('whsec_test');
-        expect(webhook.events).toEqual(['task.completed']);
-        expect(webhook.summary_hour).toBe(7);
-
         const scopes = (
             await UserTaskOrder.findAll({ where: { user_id: target.id } })
         ).map((o) => [o.task_id, o.scope, o.position]);
@@ -333,10 +327,10 @@ describe('Backup of comments, plans, feeds, webhooks and orders', () => {
         ]);
     });
 
-    it('keeps the dates of comments, relations and calendar feeds', async () => {
+    it('keeps the dates of comments and relations', async () => {
         const old = new Date('2025-03-04T05:06:07.000Z');
         const changed = new Date('2025-04-05T06:07:08.000Z');
-        for (const table of ['comments', 'task_relations', 'calendar_feeds']) {
+        for (const table of ['comments', 'task_relations']) {
             await sequelize.query(
                 `UPDATE ${table} SET created_at = :old, updated_at = :changed`,
                 { replacements: { old, changed } }
@@ -351,9 +345,8 @@ describe('Backup of comments, plans, feeds, webhooks and orders', () => {
         const rows = [
             ...(await Comment.findAll({ where: { user_id: target.id } })),
             await TaskRelation.findOne({ where: { source_task_id: paint.id } }),
-            await CalendarFeed.findOne({ where: { user_id: target.id } }),
         ];
-        expect(rows).toHaveLength(4);
+        expect(rows).toHaveLength(3);
         for (const row of rows) {
             expect(new Date(row.created_at).toISOString()).toBe(
                 old.toISOString()
@@ -436,6 +429,148 @@ describe('Backup of comments, plans, feeds, webhooks and orders', () => {
         ).toBe(1);
     });
 
+    it('restores feeds and webhooks into the account that exported them', async () => {
+        const old = new Date('2025-03-04T05:06:07.000Z');
+        const changed = new Date('2025-04-05T06:07:08.000Z');
+        await sequelize.query(
+            'UPDATE calendar_feeds SET created_at = :old, updated_at = :changed',
+            { replacements: { old, changed } }
+        );
+        const backup = await exportUserData(seeded.user.id);
+        expect(backup.data.calendar_feeds[0].signed_for.uid).toBe(
+            seeded.user.uid
+        );
+        await removeFeedsAndWebhooks(seeded.user.id);
+
+        const stats = await importUserData(seeded.user.id, backup);
+
+        expect(stats.calendar_feeds).toEqual({ created: 1, skipped: 0 });
+        expect(stats.webhooks).toEqual({ created: 1, skipped: 0 });
+        const feed = await CalendarFeed.findOne({
+            where: { user_id: seeded.user.id },
+        });
+        expect(secretCipher.decrypt(feed.url_encrypted)).toBe(
+            'https://cal.example.com/a.ics'
+        );
+        expect(new Date(feed.created_at).toISOString()).toBe(old.toISOString());
+        expect(new Date(feed.updated_at).toISOString()).toBe(
+            changed.toISOString()
+        );
+        const webhook = await Webhook.findOne({
+            where: { user_id: seeded.user.id },
+        });
+        expect(secretCipher.decrypt(webhook.url)).toBe(
+            'https://hooks.example.com/x'
+        );
+        expect(secretCipher.decrypt(webhook.secret)).toBe('whsec_test');
+        expect(webhook.events).toEqual(['task.completed']);
+        expect(webhook.summary_hour).toBe(7);
+    });
+
+    it('restores them on another instance into the account with the same email', async () => {
+        const backup = await exportUserData(seeded.user.id);
+        await removeFeedsAndWebhooks(seeded.user.id);
+        // Created again on a fresh instance: a new uid, the same email.
+        await User.update(
+            { uid: generateUid() },
+            { where: { id: seeded.user.id }, hooks: false }
+        );
+
+        const stats = await importUserData(seeded.user.id, backup);
+
+        expect(stats.calendar_feeds).toEqual({ created: 1, skipped: 0 });
+        expect(stats.webhooks).toEqual({ created: 1, skipped: 0 });
+    });
+
+    it("does not restore another account's feeds or webhooks into a different account", async () => {
+        const backup = await exportUserData(seeded.user.id);
+
+        // As exported, and with the signer rewritten to the target account.
+        const forged = JSON.parse(JSON.stringify(backup));
+        for (const row of [
+            ...forged.data.calendar_feeds,
+            ...forged.data.webhooks,
+        ]) {
+            row.signed_for = { uid: target.uid, email: target.email };
+        }
+
+        // The target's own export, with the other account's encrypted values
+        // copied over its own (as from a database dump).
+        await CalendarFeed.create({
+            user_id: target.id,
+            name: 'Mine',
+            url_encrypted: secretCipher.encrypt(
+                'https://cal.example.com/b.ics'
+            ),
+            url_host: 'cal.example.com',
+        });
+        await Webhook.create({
+            user_id: target.id,
+            name: 'Mine',
+            url: secretCipher.encrypt('https://hooks.example.com/mine'),
+            secret: secretCipher.encrypt('whsec_mine'),
+            events: ['task.completed'],
+        });
+        const own = await exportUserData(target.id);
+        await removeFeedsAndWebhooks(target.id);
+        const [victimFeed] = backup.data.calendar_feeds;
+        const [victimHook] = backup.data.webhooks;
+        own.data.calendar_feeds[0].url_encrypted = victimFeed.url_encrypted;
+        own.data.webhooks[0].url = victimHook.url;
+        own.data.webhooks[0].secret = victimHook.secret;
+
+        // The other account's webhook secret offered as a feed address.
+        const swapped = JSON.parse(JSON.stringify(own));
+        swapped.data.calendar_feeds[0].url_encrypted = victimHook.secret;
+
+        for (const file of [backup, forged, own, swapped]) {
+            const stats = await importUserData(target.id, file);
+            expect(stats.calendar_feeds.created).toBe(0);
+            expect(stats.webhooks.created).toBe(0);
+        }
+        expect(
+            await CalendarFeed.count({ where: { user_id: target.id } })
+        ).toBe(0);
+        expect(await Webhook.count({ where: { user_id: target.id } })).toBe(0);
+    });
+
+    it('skips feeds and webhooks from a backup made before they were signed', async () => {
+        const backup = await exportUserData(seeded.user.id);
+        await removeFeedsAndWebhooks(seeded.user.id);
+        for (const row of [
+            ...backup.data.calendar_feeds,
+            ...backup.data.webhooks,
+        ]) {
+            delete row.signed_for;
+            delete row.signature;
+        }
+
+        const stats = await importUserData(seeded.user.id, backup);
+
+        expect(stats.calendar_feeds).toEqual({ created: 0, skipped: 1 });
+        expect(stats.webhooks).toEqual({ created: 0, skipped: 1 });
+    });
+
+    it.each([
+        ['no signature', () => undefined],
+        ['a signature with the wrong prefix', (signature) => `x${signature}`],
+    ])('skips signed feeds and webhooks with %s', async (_, damage) => {
+        const backup = await exportUserData(seeded.user.id);
+        await removeFeedsAndWebhooks(seeded.user.id);
+        for (const row of [
+            ...backup.data.calendar_feeds,
+            ...backup.data.webhooks,
+        ]) {
+            expect(row.signed_for.uid).toBe(seeded.user.uid);
+            row.signature = damage(row.signature);
+        }
+
+        const stats = await importUserData(seeded.user.id, backup);
+
+        expect(stats.calendar_feeds).toEqual({ created: 0, skipped: 1 });
+        expect(stats.webhooks).toEqual({ created: 0, skipped: 1 });
+    });
+
     it('skips feeds and webhooks this instance cannot decrypt', async () => {
         const backup = await exportUserData(seeded.user.id);
         process.env[KEY_ENV] = 'a-different-instance-key';
@@ -465,6 +600,7 @@ describe('Backup of comments, plans, feeds, webhooks and orders', () => {
 
     it('stops at the limits on feeds and webhooks per account', async () => {
         const backup = await exportUserData(seeded.user.id);
+        await removeFeedsAndWebhooks(seeded.user.id);
         const [feed] = backup.data.calendar_feeds;
         const [webhook] = backup.data.webhooks;
         const copies = (row, prefix, total) =>
@@ -475,14 +611,16 @@ describe('Backup of comments, plans, feeds, webhooks and orders', () => {
         backup.data.calendar_feeds = copies(feed, 'feedcopy', 12);
         backup.data.webhooks = copies(webhook, 'hookcopy', 12);
 
-        const stats = await importUserData(target.id, backup);
+        const stats = await importUserData(seeded.user.id, backup);
 
         expect(stats.calendar_feeds).toEqual({ created: 10, skipped: 2 });
         expect(stats.webhooks).toEqual({ created: 10, skipped: 2 });
         expect(
-            await CalendarFeed.count({ where: { user_id: target.id } })
+            await CalendarFeed.count({ where: { user_id: seeded.user.id } })
         ).toBe(10);
-        expect(await Webhook.count({ where: { user_id: target.id } })).toBe(10);
+        expect(
+            await Webhook.count({ where: { user_id: seeded.user.id } })
+        ).toBe(10);
     });
 
     it('still imports a backup made before these records were exported', async () => {
@@ -573,6 +711,13 @@ describe('Instance backup of records across accounts', () => {
             user_id: member.id,
             event_type: 'comment_added',
         });
+        await Webhook.create({
+            user_id: member.id,
+            name: 'Member hook',
+            url: secretCipher.encrypt('https://hooks.example.com/member'),
+            secret: secretCipher.encrypt('whsec_member'),
+            events: ['task.completed'],
+        });
 
         const backup = await exportUserData(admin.id);
         const freshAdmin = await createTestUser({
@@ -617,5 +762,10 @@ describe('Instance backup of records across accounts', () => {
         });
         expect(event.task_id).toBe(restoredTask.id);
         expect(event.event_type).toBe('comment_added');
+        // The member's webhook goes back to the member, matched by uid.
+        const hook = await Webhook.findOne({
+            where: { user_id: restoredMember.id },
+        });
+        expect(secretCipher.decrypt(hook.secret)).toBe('whsec_member');
     });
 });

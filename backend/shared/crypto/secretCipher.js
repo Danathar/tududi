@@ -22,6 +22,8 @@ const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // recommended nonce size for GCM
 const VERSION = 'v1';
 const HKDF_INFO = Buffer.from('tududi-secret-cipher');
+const SIGN_INFO = Buffer.from('tududi-export-signature');
+const SIGN_VERSION = 'sig1';
 
 const SOURCES = {
     ENCRYPTION_KEY: 'TUDUDI_ENCRYPTION_KEY',
@@ -145,11 +147,56 @@ function decrypt(value) {
     return decryptWithSource(value).plaintext;
 }
 
+// Signing keys are derived from the same key material, so whoever can read
+// a secret here can also check its signature, and nobody without the key can
+// make one.
+function signingKey(key) {
+    return Buffer.from(
+        crypto.hkdfSync('sha256', key, Buffer.alloc(0), SIGN_INFO, 32)
+    );
+}
+
+function hmac(key, parts) {
+    return crypto
+        .createHmac('sha256', signingKey(key))
+        .update(JSON.stringify(parts))
+        .digest('base64');
+}
+
+// Signs a list of strings (or nulls) with the current key. Used to bind
+// encrypted values in an export to the account they were exported from.
+function sign(parts) {
+    const [current] = candidateKeys();
+    if (!current) {
+        throw new Error(
+            'No key material available: set TUDUDI_ENCRYPTION_KEY or TUDUDI_SESSION_SECRET'
+        );
+    }
+    return `${SIGN_VERSION}:${hmac(current.key, parts)}`;
+}
+
+// True when signature was made by sign(parts) under any configured key.
+function verify(parts, signature) {
+    if (typeof signature !== 'string') return false;
+    const prefix = `${SIGN_VERSION}:`;
+    if (!signature.startsWith(prefix)) return false;
+    const given = Buffer.from(signature.slice(prefix.length), 'utf8');
+    return candidateKeys().some(({ key }) => {
+        const expected = Buffer.from(hmac(key, parts), 'utf8');
+        return (
+            expected.length === given.length &&
+            crypto.timingSafeEqual(expected, given)
+        );
+    });
+}
+
 module.exports = {
     encrypt,
     decrypt,
     decryptWithSource,
     isEncrypted,
+    sign,
+    verify,
     hasKeyMaterial,
     keySource,
 };

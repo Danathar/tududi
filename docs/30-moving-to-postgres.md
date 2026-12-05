@@ -44,7 +44,7 @@ TUDUDI_USER_PASSWORD=your-secure-password
 
 Using the same admin email matters: the import maps the exporting admin's own data and contact card onto the account that imports it.
 
-Keep the same `TUDUDI_SESSION_SECRET` (and `TUDUDI_ENCRYPTION_KEY` or `TUDUDI_OIDC_SECRET_ENCRYPTION_KEY` if you set one). Calendar feed addresses and webhook secrets stay encrypted in the backup, and only an instance with the same key can read them. With a different key those two are skipped and you add them again.
+Keep the same `TUDUDI_SESSION_SECRET` (and `TUDUDI_ENCRYPTION_KEY` or `TUDUDI_OIDC_SECRET_ENCRYPTION_KEY` if you set one). A 1.x export restores without its calendar feeds and webhooks, even with the same key: 2.0 only restores them from a signed export, and 1.x does not sign. Add them again after the import, before you remove the old 1.x data. The app shows only the host of each saved address, so get the full address from the calendar provider or the receiving service. A webhook added again gets a new signing secret, which the receiving service needs. See [32-encryption-keys.md](32-encryption-keys.md).
 
 **5. Deal with the old SQLite volume.** Either remove the `./tududi_db:/app/db` line from the compose file, or leave it mounted and set:
 
@@ -67,7 +67,7 @@ The database starts empty and tududi creates the schema. Wait for `Server runnin
 
 **8. Check.** Sign in as another user, open a shared project, look at a few tasks with attachments and a recurring task. Then take a first database backup (see [backups.md](backups.md)).
 
-When everything looks right you can delete the old `tududi_db` folder and drop `TUDUDI_ALLOW_DIALECT_SWITCH` from `.env`.
+When everything looks right and you have added your calendar feeds and webhooks again, you can delete the old `tududi_db` folder and drop `TUDUDI_ALLOW_DIALECT_SWITCH` from `.env`.
 
 ---
 
@@ -82,15 +82,13 @@ When everything looks right you can delete the old `tududi_db` folder and drop `
 - Comments and reactions
 - Task relations
 - Daily plans and their items
-- Calendar feeds
-- Webhooks (their configuration, not past deliveries)
 - Custom ordering of tasks, projects, areas and goals
 
 Every row gets a new numeric id; references between rows are kept through uids. A 1.x export has no uid for a link from one account's item to another account's item, such as a task someone added to a project shared with them. The import rebuilds that link from the backup when the backup's shares give that person access to the item, or to the project or area that holds it. Otherwise the item comes across outside it.
 
 Rows keep their original created and updated dates, finished projects keep their completion date, and tasks keep their due time. A subtask whose parent was deleted before the backup comes across as a top-level task.
 
-Daily plans, comment edits, task relations and calendar feeds keep their dates only when the backup comes from 1.15.2 or later; an older backup gives them the import time.
+Daily plans, comment edits and task relations keep their dates only when the backup comes from 1.15.2 or later; an older backup gives them the import time.
 
 ## What You Set Up Again
 
@@ -100,7 +98,7 @@ Daily plans, comment edits, task relations and calendar feeds keep their dates o
 - **CalDAV sync.** Reconnect clients and remote calendars.
 - **Push notifications.** Each device allows notifications again.
 - **Sessions.** Everyone signs in again.
-- **Calendar feeds and webhooks**, if the new install uses a different `TUDUDI_SESSION_SECRET`.
+- **Calendar feeds and webhooks.** Add them again before you delete the old 1.x data; the 1.x export does not restore them.
 - **Logs and history**, such as the sign-in audit log, the email log and webhook deliveries, start empty.
 
 ---

@@ -37,4 +37,6 @@ If the run reports unreadable values, those were written under a key that is not
 
 ## Backups and other instances
 
-Database dumps hold the secrets encrypted, so a restore needs the same key. Per-user JSON exports keep calendar feed addresses and webhook secrets encrypted as well; an instance without a matching key skips them on import (see [30-moving-to-postgres.md](30-moving-to-postgres.md)). Keep a copy of the key with the backups' own password, not next to the backups.
+Database dumps hold the secrets encrypted, so a restore needs the same key. Per-user JSON exports keep calendar feed addresses and webhook secrets encrypted as well; an instance without a matching key skips them on import (see [30-moving-to-postgres.md](30-moving-to-postgres.md)).
+
+Exports also sign those encrypted feed and webhook values, with a key derived from the encryption key, together with the account that exported them. A restore only brings them back into that same account: the one with the same account id, or, on another instance where the account was created again, the one with the same email address. Restoring someone else's export, or an export edited to carry values copied from elsewhere, skips its feeds and webhooks. Exports made before this signing was added restore without their calendar feeds and webhooks; add those again by hand. Signatures follow the key: after `npm run secrets:rotate` and removing the old key, older exports restore without their feeds and webhooks too. Keep a copy of the key with the backups' own password, not next to the backups.
