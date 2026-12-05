@@ -382,7 +382,7 @@ async function exportOwnData(userId, { acrossAccounts = false } = {}) {
                         : null,
                 linked_user_id: undefined,
             })),
-            ...(await exportLinkedRecords(userId)),
+            ...(await exportLinkedRecords(userId, user)),
         },
     };
 }
@@ -420,12 +420,68 @@ const settingsObject = (value) => {
     return parsed && typeof parsed === 'object' ? parsed : undefined;
 };
 
+// Encrypted calendar addresses and webhook settings are signed with a key
+// derived from this instance's encryption key, over the kind of record, the
+// exporting account and the encrypted values. Without that, anyone holding a
+// copy of another account's encrypted values (a database dump, a server
+// backup or someone else's export) could restore them into their own account
+// and have the app decrypt and use them.
+//
+// The account is identified by its uid, or by its email so that restoring
+// onto a fresh instance (where the account was created again and has a new
+// uid) still works, as restoreAccounts matches accounts the same way.
+const normalEmail = (email) =>
+    typeof email === 'string' && email.trim()
+        ? email.trim().toLowerCase()
+        : null;
+
+const signatureParts = (kind, account, values) => [
+    'tududi-export-binding/v1',
+    kind,
+    account.uid || null,
+    normalEmail(account.email),
+    ...values.map((v) => (v == null ? null : String(v))),
+];
+
+const signedFor = (owner, kind, values) => {
+    const account = { uid: owner.uid, email: normalEmail(owner.email) };
+    return {
+        signed_for: account,
+        signature: secretCipher.sign(signatureParts(kind, account, values)),
+    };
+};
+
+// Whether a row's signature holds and names the account it is restored into.
+// Rows from exports made before signing carry none and are refused.
+const signedForAccount = (row, kind, values, receiver) => {
+    const account = row?.signed_for;
+    if (!account || typeof account !== 'object' || !receiver) return false;
+    const signer = {
+        uid: typeof account.uid === 'string' ? account.uid : null,
+        email: normalEmail(account.email),
+    };
+    const sameAccount =
+        (signer.uid && signer.uid === receiver.uid) ||
+        (signer.email && signer.email === normalEmail(receiver.email));
+    if (!sameAccount) return false;
+    try {
+        return secretCipher.verify(
+            signatureParts(kind, signer, values),
+            row.signature
+        );
+    } catch (_) {
+        return false;
+    }
+};
+
 // Records that point at tasks, projects, areas and goals which can belong to
 // another account (a comment on a shared task, a plan item for a task shared
 // with this user). They reference those by uid and are restored once every
 // account's own rows exist. Calendar addresses and webhook urls and secrets
-// stay encrypted with this instance's key.
-async function exportLinkedRecords(userId) {
+// stay encrypted with this instance's key, and are signed together with the
+// exporting account (see signedFor) so a restore only gives them back to that
+// account.
+async function exportLinkedRecords(userId, owner) {
     const ownTaskIds = (
         await Task.findAll({
             where: { user_id: userId },
@@ -559,6 +615,7 @@ async function exportLinkedRecords(userId) {
             show_on_calendar: f.show_on_calendar,
             created_at: f.created_at,
             updated_at: f.updated_at,
+            ...signedFor(owner, 'calendar_feed', [f.url_encrypted]),
         })),
         webhooks: webhooks.map((w) => ({
             uid: w.uid,
@@ -568,6 +625,7 @@ async function exportLinkedRecords(userId) {
             events: jsonColumn(w.events, []),
             summary_hour: w.summary_hour,
             enabled: w.enabled,
+            ...signedFor(owner, 'webhook', [w.url, w.secret]),
         })),
         task_orders: taskOrders
             .filter((o) => taskUid[o.task_id])
@@ -1697,7 +1755,8 @@ const LINKED_STAT_KEYS = [
 // A stored secret only comes across when this instance's key can read it,
 // otherwise the restored feed or webhook could never be used. decrypt() hands
 // back anything unencrypted as it is, and an export never holds plain text,
-// so that is refused here.
+// so that is refused here. Being readable is not enough on its own: the row
+// must also be signed for the receiving account (signedForAccount).
 const readableHere = (...values) => {
     try {
         for (const value of values) {
@@ -1843,6 +1902,10 @@ async function restoreLinkedRecords(entries, renames, personUids, stats) {
         }
 
         for (const { userId, data } of entries) {
+            const receiver = await User.findByPk(userId, {
+                attributes: ['uid', 'email'],
+                transaction,
+            });
             for (const r of data.comment_reactions || []) {
                 const commentId = commentIds[r.comment_uid];
                 if (!commentId) continue;
@@ -1929,7 +1992,13 @@ async function restoreLinkedRecords(entries, renames, personUids, stats) {
                 if (
                     claim.existing ||
                     feedCount >= MAX_FEEDS_PER_USER ||
-                    !readableHere(f.url_encrypted)
+                    !readableHere(f.url_encrypted) ||
+                    !signedForAccount(
+                        f,
+                        'calendar_feed',
+                        [f.url_encrypted],
+                        receiver
+                    )
                 ) {
                     count('calendar_feeds', false);
                     continue;
@@ -1960,7 +2029,8 @@ async function restoreLinkedRecords(entries, renames, personUids, stats) {
                 if (
                     claim.existing ||
                     webhookCount >= MAX_WEBHOOKS ||
-                    !readableHere(w.url, w.secret)
+                    !readableHere(w.url, w.secret) ||
+                    !signedForAccount(w, 'webhook', [w.url, w.secret], receiver)
                 ) {
                     count('webhooks', false);
                     continue;

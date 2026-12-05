@@ -26,6 +26,12 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Restoring a backup no longer accepts another account's encrypted calendar
+  feed addresses or webhook settings. Exports now sign these values for the
+  account that made them, and a restore only brings them back into that
+  account (matched by account id, or by email on another instance). Exports
+  made before this change restore without their calendar feeds and webhooks;
+  add them again by hand. See `docs/32-encryption-keys.md`.
 - A Telegram bot token entered in the form of an encrypted stored secret is
   now encrypted like any other token instead of being kept as given, so the
   profile can no longer be used to read back the plain value of a secret
