@@ -17,6 +17,8 @@ function run(command, toolName = 'Bash') {
 }
 
 const allowed = [
+    // Nothing this hook checks stands behind flatpak-spawn, so there is nothing to refuse.
+    'flatpak-spawn --host ls',
     'gh pr view 3',
     'gh pr list --state open',
     'gh issue view 21 --json title',
@@ -837,6 +839,21 @@ const blockedLocal = [
     ['setarch x86_64 git diff --no-index /dev/null .env', '`setarch` runs a command'],
     ['prlimit git diff --no-index /dev/null .env', '`prlimit` runs a command'],
     ['nsenter -t 1 git diff --no-index /dev/null .env', '`nsenter` runs a command'],
+    // These start the command in a folder or environment of their own, so git
+    // behind them is read as git after leaving the checkout, whatever the options.
+    ['systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519', 'may move the shell out of this checkout'],
+    ['systemd-run --user -P --setenv=HOME=/tmp git diff', 'may move the shell out of this checkout'],
+    ['flatpak-spawn --host --directory=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['flatpak-spawn --host --env=HOME=/tmp git log -1', 'may move the shell out of this checkout'],
+    ['flatpak-spawn --host --clear-env git log -1', 'may move the shell out of this checkout'],
+    ['flatpak-spawn --host env -C /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['bwrap --bind / / --chdir /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['bwrap --dev-bind / / --chdir=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['nsenter --wd=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    // The home folder is outside the checkout, spelled with or without braces.
+    ['git diff -- "$HOME/.bashrc" README.md', 'under the home folder'],
+    ['git diff ${HOME}/.bashrc README.md', 'under the home folder'],
+    ['git diff -- ~/.bashrc ~/.profile', 'under the home folder'],
     ['busybox git diff --no-index /dev/null .env', '`busybox` runs a command'],
     ['GIT_EXTERNAL_DIFF=x setarch x86_64 git diff', '`setarch` runs a command'],
     ['setarch x86_64 npm test -- --require ./x.js', '`setarch` runs a command'],

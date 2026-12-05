@@ -85,6 +85,12 @@
 //     script -c, nsenter, setpriv, busybox, ...), a checked command it would
 //     run that is refused on its own, and more than 8 checked commands behind
 //     one program.
+//   - git, node or npm behind systemd-run, flatpak-spawn, bwrap or nsenter, and
+//     git, node or npm in a session whose shell directory (the payload's
+//     `cwd`) is outside the checkout: they run outside it, like the shell's
+//     spelling of `git -C DIR` after a `cd`.
+//   - a git operand that starts with $HOME, ${HOME} or ~: a file outside the
+//     checkout, read by git as a plain file.
 //   - a script a shell would run that is refused on its own: a `-c` string,
 //     fish's -c/--command/-C/--init-command strings, and, for a shell with no
 //     script operand, the heredoc, here-string or echo/printf text fed to it
@@ -120,7 +126,7 @@
 // and the refusal of any git option that starts with `--out`, `--no-ind` or
 // `--orde` (see checkGitFileOptions()).
 
-import { basename, join, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
@@ -200,6 +206,12 @@ const OPAQUE_WRAPPERS = new Set(['flock', 'watch', 'taskset', 'chrt', 'unshare',
 // names a checked command, and every command string, is checked as though it
 // stood alone, which refuses at least as much as stepping over them.
 const READ_AS_UNLISTED = new Set(['nsenter', 'setpriv', 'chroot', 'busybox']);
+// Programs that start the command behind them in a folder and environment of
+// their own choosing (`systemd-run --user` in the home folder, `flatpak-spawn
+// --directory=` / `--env=`, `bwrap --chdir`, `nsenter --wd`), whatever options
+// they are given. A checked command behind one is read as one that runs after
+// leaving the checkout (see checkUnlistedProgram()).
+const LEAVES_CHECKOUT = new Set(['systemd-run', 'flatpak-spawn', 'bwrap', 'nsenter']);
 // Wrappers that are looked through to the command they run (env, nice,
 // timeout, xargs, sudo, time, ...).
 const STEPPED_OVER = new Set([...WRAPPERS].filter((w) => !OPAQUE_WRAPPERS.has(w) && !READ_AS_UNLISTED.has(w)));
@@ -700,6 +712,25 @@ function blockSettingsEnvOverwrite(what) {
     );
 }
 
+// A git operand that starts with the home folder, spelled `$HOME`, `${HOME}` or `~`
+// (also as the value of a long option, `--file=$HOME/x`).
+const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME\}?|~)(?:\/|$)/;
+
+/**
+ * The refusal for a git operand that names a file under the home folder, or
+ * null. The shell expands it before git runs, it is outside the checkout, and
+ * git reads a file outside a repository as a plain file
+ * (`git diff -- "$HOME/.bashrc" README.md`).
+ */
+function checkHomeOperand(args) {
+    const operand = args.find((a) => HOME_OPERAND.test(a));
+    if (operand === undefined) return null;
+    return blockLocal(
+        `Blocked: \`git ... ${operand}\` names a file under the home folder, outside this checkout; the shell expands it ` +
+            'before git runs, and git reads a file outside a repository as a plain file. Name files inside the checkout.'
+    );
+}
+
 function checkGit(args, inlineEnv = {}, exported = {}) {
     // Walk global options to find the subcommand, vetting `-c key=value`.
     let i = 0;
@@ -1179,6 +1210,9 @@ function opaqueWrapperCommand(w) {
 function checkUnlistedProgram(w, inlineEnv, state) {
     const cmd = w[0];
     if (ARGUMENT_ONLY_PROGRAMS.has(cmd)) return null;
+    if (LEAVES_CHECKOUT.has(basename(cmd)) && state.leftCheckout === undefined) {
+        state = Object.assign(Object.create(state), { leftCheckout: basename(cmd) });
+    }
     const env = Object.entries(inlineEnv).map(([name, value]) => `${name}=${value}`);
     let checked = 0;
     for (let n = 1; n < w.length; n++) {
@@ -1512,7 +1546,8 @@ function checkSegment(words, state) {
         return checkGh(args, envRepo);
     }
     if (cmd === 'git') {
-        const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {}) ?? blockAfterDirectoryChange(cmd, state);
+        const refusal =
+            checkGit(args, inlineEnv, state.exportedEnv ?? {}) ?? checkHomeOperand(args) ?? blockAfterDirectoryChange(cmd, state);
         if (refusal || !state.envCleared) return refusal;
         return blockLocal(
             'Blocked: `env -i` (`--ignore-environment`, a lone `-`) and `exec -c` run git without the GIT_CONFIG_* ' +
@@ -1588,6 +1623,25 @@ export function checkCommand(command, state = {}) {
 // ---------------------------------------------------------------------------
 
 /**
+ * The state a command starts in. Claude Code keeps the shell's directory
+ * between Bash calls and reports it as the payload's `cwd`, so an earlier
+ * call's `cd` outside the checkout counts as one in this command line: git
+ * there runs outside any repository and every operand check below reads paths
+ * against the checkout. A directory that cannot be read counts as outside.
+ */
+export function startState(cwd) {
+    if (typeof cwd !== 'string' || cwd === '') return {};
+    try {
+        const root = realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+        const dir = realpathSync(resolve(root, cwd));
+        if (dir === root || dir.startsWith(root + sep)) return {};
+    } catch {
+        // Cannot tell: fall through and treat it as outside.
+    }
+    return { leftCheckout: "an earlier call's cd" };
+}
+
+/**
  * Decide on one hook invocation. Returns the exit code and stderr text.
  * Claude Code only blocks on exit 2; any other non-zero code (such as the 1 Node
  * uses for an uncaught exception) lets the command run, so every failure path
@@ -1607,7 +1661,7 @@ export function decide(raw, check = checkCommand, budgetMs = BUDGET_MS) {
         if (typeof command !== 'string' || !command.trim()) return { code: 0, stderr: '' };
 
         startBudget(budgetMs);
-        const result = check(command);
+        const result = check(command, startState(payload?.cwd));
         if (result) return { code: 2, stderr: `guard-bash: ${result.reason}\n` };
         return { code: 0, stderr: '' };
     } catch (err) {
