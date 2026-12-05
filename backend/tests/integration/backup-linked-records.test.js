@@ -551,6 +551,26 @@ describe('Backup of comments, plans, feeds, webhooks and orders', () => {
         expect(stats.webhooks).toEqual({ created: 0, skipped: 1 });
     });
 
+    it.each([
+        ['no signature', () => undefined],
+        ['a signature with the wrong prefix', (signature) => `x${signature}`],
+    ])('skips signed feeds and webhooks with %s', async (_, damage) => {
+        const backup = await exportUserData(seeded.user.id);
+        await removeFeedsAndWebhooks(seeded.user.id);
+        for (const row of [
+            ...backup.data.calendar_feeds,
+            ...backup.data.webhooks,
+        ]) {
+            expect(row.signed_for.uid).toBe(seeded.user.uid);
+            row.signature = damage(row.signature);
+        }
+
+        const stats = await importUserData(seeded.user.id, backup);
+
+        expect(stats.calendar_feeds).toEqual({ created: 0, skipped: 1 });
+        expect(stats.webhooks).toEqual({ created: 0, skipped: 1 });
+    });
+
     it('skips feeds and webhooks this instance cannot decrypt', async () => {
         const backup = await exportUserData(seeded.user.id);
         process.env[KEY_ENV] = 'a-different-instance-key';
