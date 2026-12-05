@@ -85,6 +85,16 @@
 //     script -c, nsenter, setpriv, busybox, ...), a checked command it would
 //     run that is refused on its own, and more than 8 checked commands behind
 //     one program.
+//   - git, node or npm behind systemd-run, flatpak-spawn, bwrap, nsenter,
+//     run0, chroot, machinectl or firejail (also behind another
+//     program: `prlimit bwrap ... git`), behind `sudo -i`/`-D`/`-R`, and
+//     git, node or npm in a session whose shell directory (the payload's
+//     `cwd`) is outside the checkout: they run outside it, like the shell's
+//     spelling of `git -C DIR` after a `cd`.
+//   - a git operand that starts with $HOME, ${HOME}, ${HOME:-...}, ~ or ~name:
+//     a file outside the checkout, read by git as a plain file. The text after
+//     -m, -S, -G, -e, --grep, --author, --committer and --message, and the
+//     `git grep` pattern, is text, not a file, and is not checked.
 //   - a script a shell would run that is refused on its own: a `-c` string,
 //     fish's -c/--command/-C/--init-command strings, and, for a shell with no
 //     script operand, the heredoc, here-string or echo/printf text fed to it
@@ -120,13 +130,13 @@
 // and the refusal of any git option that starts with `--out`, `--no-ind` or
 // `--orde` (see checkGitFileOptions()).
 
-import { basename, join, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
-    ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, CHDIR, commandNameReader, commandStrings, COMMAND_STRING_SEPARATORS,
+    ARGUMENT_ONLY_PROGRAMS, braceForms, BUDGET_MS, CHDIR, commandNameReader, commandStrings, COMMAND_STRING_SEPARATORS,
     EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, fishScripts, GIT_EXEC_OPTION,
     EXTGLOB_OPEN, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, isAssignment,
     KEYWORDS, MAX_UNLISTED_INNER, NOOP_PROGRAMS, OverBudget, PROGRAM_ENV, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, SHELLS,
@@ -200,6 +210,14 @@ const OPAQUE_WRAPPERS = new Set(['flock', 'watch', 'taskset', 'chrt', 'unshare',
 // names a checked command, and every command string, is checked as though it
 // stood alone, which refuses at least as much as stepping over them.
 const READ_AS_UNLISTED = new Set(['nsenter', 'setpriv', 'chroot', 'busybox']);
+// Programs that start the command behind them in a folder and environment of
+// their own choosing (`systemd-run --user` in the home folder, `flatpak-spawn
+// --directory=` / `--env=`, `bwrap --chdir`, `nsenter --wd`), whatever options
+// they are given. A checked command behind one is read as one that runs after
+// leaving the checkout (see checkUnlistedProgram()).
+const LEAVES_CHECKOUT = new Set([
+    'systemd-run', 'flatpak-spawn', 'bwrap', 'nsenter', 'run0', 'chroot', 'machinectl', 'firejail',
+]);
 // Wrappers that are looked through to the command they run (env, nice,
 // timeout, xargs, sudo, time, ...).
 const STEPPED_OVER = new Set([...WRAPPERS].filter((w) => !OPAQUE_WRAPPERS.has(w) && !READ_AS_UNLISTED.has(w)));
@@ -227,6 +245,32 @@ const SUDO_GETOPT = {
         'command-timeout', 'other-user', 'user',
     ],
 };
+
+/**
+ * The sudo option that starts the command in another folder (`-i`/`--login`
+ * in the target user's home, `-D`/`--chdir`, `-R`/`--chroot`) among w[1..idx),
+ * or null.
+ */
+function sudoLeaves(w, idx) {
+    for (let k = 1; k < idx; k++) {
+        const a = w[k];
+        if (isAssignment(a) || !a.startsWith('-') || a === '-' || a === '--') continue;
+        if (a.startsWith('--')) {
+            const name = a.slice(2).split('=')[0];
+            const hit = ['login', 'chdir', 'chroot'].find((l) => name.length > 0 && l.startsWith(name));
+            if (hit) return `sudo --${hit}`;
+            continue;
+        }
+        for (let j = 1; j < a.length; j++) {
+            if ('iDR'.includes(a[j])) return `sudo -${a[j]}`;
+            if (SUDO_GETOPT.optional.includes(a[j]) || SUDO_GETOPT.value.includes(a[j])) {
+                if (SUDO_GETOPT.value.includes(a[j]) && j + 1 === a.length) k++;
+                break;
+            }
+        }
+    }
+    return null;
+}
 
 /** Index of the command sudo runs, past its options, their values and NAME=value words, or -1. */
 function sudoTarget(w) {
@@ -593,9 +637,10 @@ function checkPrCreate(args) {
 // program or read config from elsewhere (EXEC_GIT_CONFIG) come from the shared
 // reader. This guard also refuses the keys below, which it refused before it
 // adopted the shared reader and the shared list does not name
-// (core.excludesfile, core.worktree, difftool.*, mergetool.*, ssh.*, sendemail.*).
+// (core.excludesfile, core.worktree, difftool.*, mergetool.*, ssh.*, sendemail.*,
+// blame.ignoreRevsFile, which prints the file's lines in errors).
 const LOCAL_EXEC_GIT_CONFIG =
-    /^(core\.(pager|editor|fsmonitor|hookspath|askpass|gitproxy|attributesfile|excludesfile|worktree)$|pager\.|diff\.|difftool\.|merge\.|mergetool\.|filter\.|alias\.|include\.|includeif\.|gpg\.|ssh\.|sequence\.editor$|interactive\.difffilter$|uploadpack\.|protocol\.|sendemail\.)/i;
+    /^(core\.(pager|editor|fsmonitor|hookspath|askpass|gitproxy|attributesfile|excludesfile|worktree)$|pager\.|diff\.|difftool\.|merge\.|mergetool\.|filter\.|alias\.|include\.|includeif\.|gpg\.|ssh\.|sequence\.editor$|interactive\.difffilter$|blame\.ignorerevsfile$|uploadpack\.|protocol\.|sendemail\.)/i;
 const runsProgram = (key) => EXEC_GIT_CONFIG.test(key) || LOCAL_EXEC_GIT_CONFIG.test(key);
 
 // GIT_* variables that only set identity, locking or pathspec behaviour.
@@ -622,6 +667,21 @@ function checkGitEnv(env) {
 
 // Value-taking short options of the diff/log family; a cluster's value starts at them.
 const GIT_SHORT_VALUED = 'SGIlnUMCBXL';
+// The same for subcommands where some of those letters are plain flags:
+// `git grep -n`/`-l` and `git blame -l`/`-n` take no value, so a bundle goes on
+// past them (`git grep -nOprog`, `git blame -lS FILE`).
+const GIT_SHORT_VALUED_BY_SUB = new Map([
+    ['grep', 'ABCefm'],
+    ['blame', 'LMC'],
+    ['annotate', 'LMC'],
+]);
+// blame/annotate options whose value is a file git reads and prints lines of
+// (`--contents .env` shows them as the file's lines, `--ignore-revs-file .env`
+// in its errors). The prefixes git accepts: `--con` (`--co` is ambiguous), and
+// `--ignore-revs` (`--ignore-rev` is another option). Only the conventional
+// revisions file is allowed by name.
+const GIT_BLAME_FILE_OPTION = /^--(?:con(?:t(?:e(?:n(?:t(?:s)?)?)?)?)?|ignore-revs(?:-(?:f(?:i(?:l(?:e)?)?)?)?)?)(?:=|$)/;
+const BLAME_IGNORE_REVS_FILE = '.git-blame-ignore-revs';
 // Subcommands whose -o names an output file or directory.
 const GIT_O_WRITES = new Set(['format-patch', 'archive', 'bugreport', 'diagnose']);
 
@@ -647,25 +707,49 @@ function runsUploadPack(sub, a) {
  * (`--outpu{t,t}=FILE`).
  */
 function checkGitFileOptions(sub, rest) {
-    for (const a of rest) {
-        if (a === '--') break;
-        if (/^--out/.test(a)) return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` writes a file at a chosen path.`);
-        if (/^--no-ind/.test(a)) return blockLocal(`Blocked: \`git ${sub} --no-index\` reads files outside the repository's history (e.g. .env).`);
-        if (/^--orde/.test(a)) return blockLocal(`Blocked: \`git ${sub} --orderfile\` reads an arbitrary file.`);
-        if (/^--upload-pack/.test(a) || runsUploadPack(sub, a)) {
-            return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` runs a chosen program (--upload-pack, --exec, clone/ls-remote -u).`);
+    for (const [idx, word] of rest.entries()) {
+        if (word === '--') break;
+        // bash expands braces before git sees the word (`--no-i{ndex,ndex}`),
+        // so every form is checked; too many forms to list is refused.
+        const forms = braceForms(word);
+        if (!forms) return blockLocal(`Blocked: \`git ${sub}\` has an option with too many brace expansions to check.`);
+        for (const a of forms) {
+            const refusal = checkGitFileOption(sub, rest, idx, a);
+            if (refusal) return refusal;
         }
-        if (REFUSED_GIT_OPTION.test(a)) {
-            return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` writes a file, reads outside the repository or runs a program.`);
+    }
+    return null;
+}
+
+/** checkGitFileOptions for one form `a` of the argument at rest[idx]. */
+function checkGitFileOption(sub, rest, idx, a) {
+    const shortValued = GIT_SHORT_VALUED_BY_SUB.get(sub) ?? GIT_SHORT_VALUED;
+    const blameFile = (sub === 'blame' || sub === 'annotate') && a.match(GIT_BLAME_FILE_OPTION);
+    if (blameFile) {
+        const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : rest[idx + 1];
+        if (!(a.startsWith('--ignore') && value === BLAME_IGNORE_REVS_FILE)) {
+            return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` reads a chosen file and prints its lines.`);
         }
-        if (/^-[^-]/.test(a)) {
-            if (GIT_O_WRITES.has(sub) && a.includes('o')) {
-                return blockLocal(`Blocked: \`git ${sub} -o\` writes files at a chosen path.`);
+    }
+    if (/^--out/.test(a)) return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` writes a file at a chosen path.`);
+    if (/^--no-ind/.test(a)) return blockLocal(`Blocked: \`git ${sub} --no-index\` reads files outside the repository's history (e.g. .env).`);
+    if (/^--orde/.test(a)) return blockLocal(`Blocked: \`git ${sub} --orderfile\` reads an arbitrary file.`);
+    if (/^--upload-pack/.test(a) || runsUploadPack(sub, a)) {
+        return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` runs a chosen program (--upload-pack, --exec, clone/ls-remote -u).`);
+    }
+    if (REFUSED_GIT_OPTION.test(a)) {
+        return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` writes a file, reads outside the repository or runs a program.`);
+    }
+    if (/^-[^-]/.test(a)) {
+        if (GIT_O_WRITES.has(sub) && a.includes('o')) {
+            return blockLocal(`Blocked: \`git ${sub} -o\` writes files at a chosen path.`);
+        }
+        for (const ch of a.slice(1)) {
+            if (ch === 'S' && (sub === 'blame' || sub === 'annotate')) {
+                return blockLocal(`Blocked: \`git ${sub} -S\` reads a chosen file and prints its lines in errors.`);
             }
-            for (const ch of a.slice(1)) {
-                if (ch === 'O') return blockLocal(`Blocked: \`git ${sub} -O\` reads a chosen file (--orderfile) or runs a program (grep --open-files-in-pager).`);
-                if (GIT_SHORT_VALUED.includes(ch)) break;
-            }
+            if (ch === 'O') return blockLocal(`Blocked: \`git ${sub} -O\` reads a chosen file (--orderfile) or runs a program (grep --open-files-in-pager).`);
+            if (shortValued.includes(ch)) break;
         }
     }
     return null;
@@ -697,6 +781,117 @@ function blockSettingsEnvOverwrite(what) {
         `Blocked: \`${what}\` overwrites the GIT_CONFIG_* settings env in .claude/settings.json that stops a ` +
             'committed repository folder from running a program; the variable stays exported, so git reads the ' +
             'new value. Leave it set.'
+    );
+}
+
+// A git operand that starts with the home folder, spelled `$HOME`, `${HOME}` or `~`
+// (also as the value of a long option, `--file=$HOME/x`).
+// `~name` is that user's home (the current user's own name included), and
+// `${HOME:-/}` and the other `${HOME<operator>...}` forms expand to it too.
+const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$HOME|\$\{HOME(?:[:#%/^,@+=?-][^}]*)?\}|~[\w.-]*)(?:\/|$)/;
+// Long options whose value git reads as text to match or print, never as a
+// file: `git log --author="$HOME"` names no file (#640).
+const TEXT_VALUED_OPTION = /^--(?:author|committer|grep|message|format|pretty)=/;
+// The same options spelled with their value as the next word, plus the short
+// ones: `git commit -m "~/.config ..."`, `git log -S '$HOME'`. Only for the
+// subcommands where the option takes text: elsewhere the same letter is a
+// flag (`git diff -m`) or another option's value (`git diff --line-prefix -m
+// ~/x`), and the word after it is an operand. The short letters also end a
+// bundle (`git commit -am`, `git log -nS`). `git diff -S`/`-G` are left out:
+// a diff can read a file outside the checkout.
+const TEXT_VALUED_BEFORE = new Map([
+    ['commit', { short: 'm', long: ['--message', '--author'] }],
+    ['merge', { short: 'm', long: ['--message'] }],
+    ['tag', { short: 'm', long: ['--message'] }],
+    ['notes', { short: 'm', long: ['--message'] }],
+    ['stash', { short: 'm', long: ['--message'] }],
+    ['grep', { short: 'e', long: [] }],
+    ...['log', 'show', 'whatchanged', 'shortlog', 'rev-list'].map((sub) => [
+        sub,
+        { short: 'SG', long: ['--grep', '--author', '--committer'] },
+    ]),
+]);
+
+/** Whether `a` is an option of `git sub` whose value, the next word, is text. */
+function takesTextNext(sub, a) {
+    const t = TEXT_VALUED_BEFORE.get(sub);
+    if (!t) return false;
+    if (t.long.includes(a)) return true;
+    return /^-[a-zA-Z]+$/.test(a) && t.short.includes(a[a.length - 1]);
+}
+// git grep's long options whose number is the next word: that word is not the pattern.
+const GREP_VALUE_NEXT = [
+    '--max-depth', '--threads', '--context', '--after-context', '--before-context', '--max-count',
+];
+
+/**
+ * The form of `word` that names a file under the home folder, or undefined.
+ * bash expands braces first (`{$HOME,x}/.bashrc`), so every form is read; a
+ * word with too many forms to read is returned as it is.
+ */
+function homeForm(word) {
+    const forms = braceForms(word);
+    if (!forms) return word;
+    return forms.find((f) => HOME_OPERAND.test(f) && !TEXT_VALUED_OPTION.test(f));
+}
+// git's global options whose value is the next word (see checkGit()).
+const GIT_GLOBAL_WITH_VALUE = ['-C', '-c', '--namespace', '--config-env', '--attr-source'];
+
+/**
+ * The refusal for a git operand that names a file under the home folder, or
+ * null. The shell expands it before git runs, it is outside the checkout, and
+ * git reads a file outside a repository as a plain file
+ * (`git diff -- "$HOME/.bashrc" README.md`).
+ */
+function checkHomeOperand(args) {
+    let i = 0;
+    while (i < args.length && args[i].startsWith('-')) i += GIT_GLOBAL_WITH_VALUE.includes(args[i]) ? 2 : 1;
+    // `git grep PATTERN`: the first operand is the pattern unless -e or -f gives it.
+    let grepPattern = -1;
+    if (args[i] === 'grep') {
+        for (let k = i + 1; k < args.length; k++) {
+            if (args[k] === '--') break;
+            // Any short bundle with e or f gives the pattern (`-ne PAT`, `-nf FILE`).
+            // git grep has no long option for either.
+            if (['--and', '--or', '--not'].includes(args[k]) || /^-[^-]*[ef]/.test(args[k])) break;
+            // An option whose value is the next word (`-A 3`, `--max-depth 2`).
+            if (GREP_VALUE_NEXT.includes(args[k]) || /^-[a-zA-Z]*[ABCm]$/.test(args[k])) {
+                k++;
+                continue;
+            }
+            if (!args[k].startsWith('-')) {
+                grepPattern = k;
+                break;
+            }
+        }
+    }
+    let operand;
+    for (let k = i; k < args.length; k++) {
+        const a = args[k];
+        if (a === '--') {
+            operand = args.slice(k + 1).map(homeForm).find((x) => x !== undefined);
+            break;
+        }
+        if (k === grepPattern) continue;
+        // `git grep -nf$HOME/x`: the pattern file attached to an f bundle.
+        const grepFile = args[i] === 'grep' ? /^-[^-e]*f(.+)$/.exec(a) : null;
+        if (grepFile && homeForm(grepFile[1]) !== undefined) {
+            operand = homeForm(grepFile[1]);
+            break;
+        }
+        if (takesTextNext(args[i], a)) {
+            k++;
+            continue;
+        }
+        if (homeForm(a) !== undefined) {
+            operand = homeForm(a);
+            break;
+        }
+    }
+    if (operand === undefined) return null;
+    return blockLocal(
+        `Blocked: \`git ... ${operand}\` names a file under the home folder, outside this checkout; the shell expands it ` +
+            'before git runs, and git reads a file outside a repository as a plain file. Name files inside the checkout.'
     );
 }
 
@@ -1176,6 +1371,28 @@ function opaqueWrapperCommand(w) {
  * value that reads as a checked command (`uname -- git diff --no-index a b`)
  * is refused too.
  */
+/**
+ * The state for a command at w[n] behind a program: one that has left the
+ * checkout when any word ahead of it names a program in LEAVES_CHECKOUT, the
+ * outer program or one it runs (`prlimit systemd-run --user git ...`).
+ */
+function leavingState(w, n, state) {
+    if (state.leftCheckout !== undefined) return state;
+    for (let k = 0; k < n; k++) {
+        const name = basename(unquoted(w[k]));
+        if (LEAVES_CHECKOUT.has(name)) return Object.assign(Object.create(state), { leftCheckout: name });
+        // A sudo ahead of it that changes folder (`prlimit sudo -i git ...`),
+        // read as when sudo stands first; only its options before w[n] count.
+        if (name === 'sudo') {
+            const sub = w.slice(k);
+            const target = sudoTarget(sub);
+            const left = sudoLeaves(sub, target === -1 ? n - k : Math.min(target, n - k));
+            if (left !== null) return Object.assign(Object.create(state), { leftCheckout: left });
+        }
+    }
+    return state;
+}
+
 function checkUnlistedProgram(w, inlineEnv, state) {
     const cmd = w[0];
     if (ARGUMENT_ONLY_PROGRAMS.has(cmd)) return null;
@@ -1198,7 +1415,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
             }
             let start = n;
             while (start > 1 && isAssignment(w[start - 1])) start--;
-            refusal = checkSegment([...env, ...w.slice(start, n), word, ...w.slice(n + 1)], state);
+            refusal = checkSegment([...env, ...w.slice(start, n), word, ...w.slice(n + 1)], leavingState(w, n, state));
         }
         if (!refusal) {
             for (const text of commandStrings(w[n])) {
@@ -1208,7 +1425,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
                 // checked command.
                 for (const candidate of new Set([text, unquoted(text)])) {
                     if (checkedNameIn(candidate) === null) continue;
-                    refusal = checkCommand(candidate, state);
+                    refusal = checkCommand(candidate, leavingState(w, n, state));
                     if (refusal) break;
                 }
                 if (refusal) break;
@@ -1230,6 +1447,10 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 // Segment / command analysis
 // ---------------------------------------------------------------------------
 
+// What startState() records when the session's shell directory is already
+// outside the checkout.
+const EARLIER_CD = "an earlier call's cd";
+
 /** The refusal for a checked command that runs after a `cd` that may have left the checkout, or null. */
 function blockAfterDirectoryChange(cmd, state) {
     if (state.leftCheckout === undefined) return null;
@@ -1237,9 +1458,12 @@ function blockAfterDirectoryChange(cmd, state) {
         `Blocked: \`${state.leftCheckout}\` may move the shell out of this checkout before \`${cmd}\` runs, and every ` +
             'operand check here resolves paths against the checkout: `cd /some/dir && git diff -- a.env b` passed ' +
             'as two in-tree operands, then git ran outside any repository, fell back to --no-index on its own ' +
-            'and printed both files. It is the shell\'s spelling of `git -C DIR`. A cd to the project root ' +
-            '(`cd "$CLAUDE_PROJECT_DIR"`) or into a literal relative path inside the checkout (`cd tests`) is ' +
-            'not refused; otherwise run the command from the checkout and name the paths.'
+            'and printed both files. It is the shell\'s spelling of `git -C DIR`. ' +
+            (state.leftCheckout === EARLIER_CD
+                ? 'The shell is already outside the checkout: run `cd "$CLAUDE_PROJECT_DIR"` as a Bash call of its ' +
+                  'own first, then run this command.'
+                : 'A cd to the project root (`cd "$CLAUDE_PROJECT_DIR"`) or into a literal relative path inside the ' +
+                  'checkout (`cd tests`) is not refused; otherwise run the command from the checkout and name the paths.')
     );
 }
 
@@ -1383,6 +1607,10 @@ function checkSegment(words, state) {
         // only of wildcards in the wrapper's command position (`nice * diff`)
         // is refused above.
         const idx = cmd === 'sudo' ? sudoTarget(w) : wrapperTarget(w);
+        if (cmd === 'sudo' && idx !== -1 && state.leftCheckout === undefined) {
+            const left = sudoLeaves(w, idx);
+            if (left !== null) state = Object.assign(Object.create(state), { leftCheckout: left });
+        }
         for (const x of w.slice(1, idx === -1 ? w.length : idx)) if (isAssignment(x)) assign(x);
         if (idx === -1) return checkCodeEnv(Object.keys(inlineEnv));
         // Any xargs on the way to the real command counts, so an outer wrapper
@@ -1512,7 +1740,8 @@ function checkSegment(words, state) {
         return checkGh(args, envRepo);
     }
     if (cmd === 'git') {
-        const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {}) ?? blockAfterDirectoryChange(cmd, state);
+        const refusal =
+            checkGit(args, inlineEnv, state.exportedEnv ?? {}) ?? checkHomeOperand(args) ?? blockAfterDirectoryChange(cmd, state);
         if (refusal || !state.envCleared) return refusal;
         return blockLocal(
             'Blocked: `env -i` (`--ignore-environment`, a lone `-`) and `exec -c` run git without the GIT_CONFIG_* ' +
@@ -1588,6 +1817,25 @@ export function checkCommand(command, state = {}) {
 // ---------------------------------------------------------------------------
 
 /**
+ * The state a command starts in. Claude Code keeps the shell's directory
+ * between Bash calls and reports it as the payload's `cwd`, so an earlier
+ * call's `cd` outside the checkout counts as one in this command line: git
+ * there runs outside any repository and every operand check below reads paths
+ * against the checkout. A directory that cannot be read counts as outside.
+ */
+export function startState(cwd) {
+    if (typeof cwd !== 'string' || cwd === '') return {};
+    try {
+        const root = realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+        const dir = realpathSync(resolve(root, cwd));
+        if (dir === root || dir.startsWith(root + sep)) return {};
+    } catch {
+        // Cannot tell: fall through and treat it as outside.
+    }
+    return { leftCheckout: EARLIER_CD };
+}
+
+/**
  * Decide on one hook invocation. Returns the exit code and stderr text.
  * Claude Code only blocks on exit 2; any other non-zero code (such as the 1 Node
  * uses for an uncaught exception) lets the command run, so every failure path
@@ -1607,7 +1855,7 @@ export function decide(raw, check = checkCommand, budgetMs = BUDGET_MS) {
         if (typeof command !== 'string' || !command.trim()) return { code: 0, stderr: '' };
 
         startBudget(budgetMs);
-        const result = check(command);
+        const result = check(command, startState(payload?.cwd));
         if (result) return { code: 2, stderr: `guard-bash: ${result.reason}\n` };
         return { code: 0, stderr: '' };
     } catch (err) {

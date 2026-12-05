@@ -17,6 +17,8 @@ function run(command, toolName = 'Bash') {
 }
 
 const allowed = [
+    // Nothing this hook checks stands behind flatpak-spawn, so there is nothing to refuse.
+    'flatpak-spawn --host ls',
     'gh pr view 3',
     'gh pr list --state open',
     'gh issue view 21 --json title',
@@ -70,6 +72,39 @@ const allowed = [
     'declare i=1; git log -1',
     'TZ=UTC; git log -1',
     'git log --author="$HOME" -1',
+    'git log --grep=~ -1',
+    // Search patterns and messages are text, not files, in any spelling.
+    "git grep -n '$HOME' -- scripts",
+    // No long git grep option gives the pattern: the first operand still is.
+    "git grep --fixed-strings '$HOME' -- scripts",
+    "git grep --full-name -n '$HOME' -- scripts",
+    // An option's number is not the pattern: the pattern is still text.
+    'git grep -A 3 "$HOME" -- src',
+    'git grep --max-depth 2 -nB 1 "$HOME" -- src',
+    "git log -S '$HOME' --oneline",
+    'git log --author "$HOME" -1',
+    'git log --grep "~/.config" -1',
+    'git commit -m "~/.config is now honoured"',
+    // A short option that takes text also ends a bundle.
+    'git commit -am "~/.config x"',
+    'git log -nS "~" --oneline',
+    'git grep -ne ~/x',
+    // `~` inside a revision is not the home folder.
+    'git diff HEAD~1 -- README.md',
+    // sudo without -i, -D or -R stays where it is.
+    'sudo -u root git log -1',
+    'sudo --user=root git log -1',
+    'sudo -u root -- git log -1',
+    'sudo --preserve-env git log -1',
+    // toolbox run keeps the caller's folder: only the git command is checked.
+    'toolbox run git status',
+    // The conventional blame revisions file, and value-taking letters that end a bundle.
+    'git blame --ignore-revs-file .git-blame-ignore-revs README.md',
+    'git blame --ignore-revs-file=.git-blame-ignore-revs README.md',
+    'git blame --ignore-rev HEAD README.md',
+    'git blame -L 1,5 -ln README.md',
+    'git grep -eO x',
+    'git log -nO x',
     // Only the exact names are refused: a longer name that starts or ends
     // with HOME, or a declaration that assigns nothing, is ordinary work.
     'HOMEBREW_NO_AUTO_UPDATE=1 git status',
@@ -837,6 +872,72 @@ const blockedLocal = [
     ['setarch x86_64 git diff --no-index /dev/null .env', '`setarch` runs a command'],
     ['prlimit git diff --no-index /dev/null .env', '`prlimit` runs a command'],
     ['nsenter -t 1 git diff --no-index /dev/null .env', '`nsenter` runs a command'],
+    // These start the command in a folder or environment of their own, so git
+    // behind them is read as git after leaving the checkout, whatever the options.
+    ['systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519', 'may move the shell out of this checkout'],
+    ['systemd-run --user -P --setenv=HOME=/tmp git diff', 'may move the shell out of this checkout'],
+    ['flatpak-spawn --host --directory=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['flatpak-spawn --host --env=HOME=/tmp git log -1', 'may move the shell out of this checkout'],
+    ['flatpak-spawn --host --clear-env git log -1', 'may move the shell out of this checkout'],
+    ['flatpak-spawn --host env -C /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['bwrap --bind / / --chdir /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['bwrap --dev-bind / / --chdir=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['nsenter --wd=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    // Behind another program, or behind a sudo that changes folder.
+    ['prlimit systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519', 'may move the shell out of this checkout'],
+    ['setarch x86_64 bwrap --bind / / --chdir /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['setpriv --no-new-privs flatpak-spawn --host --directory=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['strace -f -o log bwrap --bind / / --chdir /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['sudo -i git diff -- .bashrc .ssh/id_ed25519', 'may move the shell out of this checkout'],
+    ['sudo -D / git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
+    ['sudo --login git log -1', 'may move the shell out of this checkout'],
+    // A folder-changing sudo behind another program.
+    ['prlimit sudo -i git diff -- .bashrc x', 'may move the shell out of this checkout'],
+    ['strace -f sudo -D / git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
+    ['setpriv --no-new-privs sudo --chdir=/ git log -1', 'may move the shell out of this checkout'],
+    ['run0 --chdir=/ git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
+    ['chroot / git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
+    ['machinectl shell .host /usr/bin/git diff -- .bashrc x', 'may move the shell out of this checkout'],
+    ['firejail --private-cwd git diff -- x .env', 'may move the shell out of this checkout'],
+    // The home folder is outside the checkout, spelled with or without braces.
+    ['git diff -- ~root/.bashrc README.md', 'under the home folder'],
+    ['git diff -- "${HOME:-/}/.bashrc" README.md', 'under the home folder'],
+    ['git log -1 -- ~/.bashrc', 'under the home folder'],
+    ['git diff -- "$HOME/.bashrc" README.md', 'under the home folder'],
+    ['git diff ${HOME}/.bashrc README.md', 'under the home folder'],
+    ['git diff -- ~/.bashrc ~/.profile', 'under the home folder'],
+    // bash expands braces before git runs, so a brace form can be the home folder.
+    ['git diff -- {$HOME,x}/.bashrc README.md', 'under the home folder'],
+    ['git diff -- {~,x}/.bashrc README.md', 'under the home folder'],
+    ['git blame --ignore-revs-file=$HOME/revs README.md', 'reads a chosen file'],
+    // -m is text only where it gives a message; here it is --line-prefix's value.
+    ['git diff --line-prefix -m ~/secret README.md', 'under the home folder'],
+    ['git diff -S ~/secret README.md', 'under the home folder'],
+    // A grep pattern file, in a bundle, attached or as a long option.
+    ['git grep -nf ~/secret', 'under the home folder'],
+    ['git grep -nf$HOME/secret', 'under the home folder'],
+    // blame -S reads a revisions file and prints its lines in errors.
+    ['git blame -S .env README.md', 'reads a chosen file'],
+    ['git annotate -wS .env README.md', 'reads a chosen file'],
+    // blame -l/-n and grep -n/-l are flags: the bundle goes on past them.
+    ['git blame -lS .env README.md', 'reads a chosen file'],
+    ['git blame -nS .env README.md', 'reads a chosen file'],
+    ['git blame -slS .env README.md', 'reads a chosen file'],
+    ['git annotate -nS .env README.md', 'reads a chosen file'],
+    ['git grep -nOwc hello', 'runs a program'],
+    ['git grep -lOecho hello', 'runs a program'],
+    // blame options that read a file and print its lines.
+    ['git blame --ignore-revs-file .env README.md', 'reads a chosen file'],
+    ['git blame --ignore-revs=.env README.md', 'reads a chosen file'],
+    ['git annotate --ignore-revs-file=.env README.md', 'reads a chosen file'],
+    ['git blame --contents .env README.md', 'reads a chosen file'],
+    // git accepts --con for --contents (only --co is ambiguous).
+    ['git blame --con .env README.md', 'reads a chosen file'],
+    // bash expands braces before git reads the option name.
+    ['git blame --cont{ents,ents}=.env README.md', 'reads a chosen file'],
+    ['git blame --ignore-revs{-file,-file}=.env README.md', 'reads a chosen file'],
+    ['git diff --no-i{ndex,ndex} /dev/null .env', 'outside the repository'],
+    ['git -c blame.ignoreRevsFile=.env blame README.md', 'read other files'],
     ['busybox git diff --no-index /dev/null .env', '`busybox` runs a command'],
     ['GIT_EXTERNAL_DIFF=x setarch x86_64 git diff', '`setarch` runs a command'],
     ['setarch x86_64 npm test -- --require ./x.js', '`setarch` runs a command'],
@@ -985,6 +1086,19 @@ test('a command still being read past the budget is refused, not left to the hoo
     assert.match(r.stderr, /could not finish checking the command within/);
     // The budget is reset after each decision.
     assert.equal(decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } })).code, 0);
+});
+
+test('outside the checkout, the refusal says to cd back in a call of its own, and that call is allowed', () => {
+    const dir = mkdtempSync(join('/var/tmp', 'guard-bash-cwd-'));
+    try {
+        const ask = (command) => decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: dir }));
+        const r = ask('cd "$CLAUDE_PROJECT_DIR" && git status');
+        assert.equal(r.code, 2);
+        assert.match(r.stderr, /run `cd "\$CLAUDE_PROJECT_DIR"` as a Bash call of its own first/);
+        assert.equal(ask('cd "$CLAUDE_PROJECT_DIR"').code, 0);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test('hook still blocks when invoked through a symlinked path', () => {
