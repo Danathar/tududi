@@ -29,7 +29,11 @@ jest.mock('react-router-dom', () => ({
 
 jest.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (_key: string, fallback?: string) => fallback ?? _key,
+        // Counts are filled in for the blocker strings only.
+        t: (key: string, fallback?: string, options?: { count?: unknown }) =>
+            key.startsWith('relations.')
+                ? (fallback ?? key).replace('{{count}}', String(options?.count))
+                : (fallback ?? key),
     }),
     initReactI18next: { type: '3rdParty', init: () => {} },
 }));
@@ -145,7 +149,7 @@ jest.mock('../../Shared/MarkdownRenderer', () => ({
 // focused on row layout + expansion. The stub only picks a status.
 jest.mock('../TaskStatusControl', () => ({
     __esModule: true,
-    default: ({ task, onTaskUpdate }: any) => (
+    default: ({ task, onTaskUpdate, onToggleCompletion }: any) => (
         <div data-testid="status-control">
             {['in_progress', 'done'].map((status) => (
                 <button
@@ -154,6 +158,13 @@ jest.mock('../TaskStatusControl', () => ({
                     onClick={() => onTaskUpdate?.({ ...task, status })}
                 />
             ))}
+            {onToggleCompletion && (
+                <button
+                    type="button"
+                    aria-label={`complete ${task.name}`}
+                    onClick={() => onToggleCompletion()}
+                />
+            )}
         </div>
     ),
 }));
@@ -631,6 +642,267 @@ describe('TaskRow', () => {
                 )
             );
             expect(onTaskUpdate).not.toHaveBeenCalled();
+        });
+    });
+
+    it('does not ask about open blockers after the blocking subtasks are completed (#2083)', async () => {
+        const subtask = baseTask({
+            id: 2,
+            uid: 'sub-1',
+            name: 'Book hotel',
+            status: 'not_started',
+        });
+        const parent = baseTask({
+            is_blocked: true,
+            blocked_by_count: 1,
+            subtasks: [subtask],
+        });
+        const updateTaskMock = tasksService.updateTask as jest.Mock;
+        updateTaskMock.mockReset();
+        updateTaskMock.mockResolvedValue({ ...subtask, status: 'done' });
+        const toggleMock = tasksService.toggleTaskCompletion as jest.Mock;
+        toggleMock.mockReset();
+        toggleMock.mockResolvedValue({
+            ...parent,
+            status: 'done',
+            is_blocked: false,
+            blocked_by_count: 0,
+        });
+        const fetchMock = tasksService.fetchTaskByUid as jest.Mock;
+        fetchMock.mockReset();
+        fetchMock.mockResolvedValue({
+            ...parent,
+            is_blocked: false,
+            blocked_by_count: 0,
+        });
+
+        renderRow(parent);
+        expect(screen.getByTestId('task-blocked-badge')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTitle('Show subtasks'));
+        const donePicks = await screen.findAllByLabelText('pick done');
+        fireEvent.click(donePicks[donePicks.length - 1]);
+
+        await waitFor(() =>
+            expect(updateTaskMock).toHaveBeenCalledWith('sub-1', {
+                status: 'done',
+            })
+        );
+        // The list row must drop the stale blocker count before the parent
+        // is completed, otherwise the confirmation still fires.
+        await waitFor(() =>
+            expect(screen.queryByTestId('task-blocked-badge')).toBeNull()
+        );
+
+        fireEvent.click(
+            screen.getByRole('button', { name: 'complete Buy tickets' })
+        );
+
+        await waitFor(() =>
+            expect(toggleMock).toHaveBeenCalledWith(
+                'task-1',
+                expect.objectContaining({ uid: 'task-1' })
+            )
+        );
+        expect(screen.queryByText('Task is blocked')).not.toBeInTheDocument();
+        expect(
+            screen.queryByText(/Complete it anyway/)
+        ).not.toBeInTheDocument();
+    });
+
+    it('still asks before completing a task the server says is blocked', async () => {
+        const parent = baseTask({
+            is_blocked: true,
+            blocked_by_count: 1,
+        });
+        const fetchMock = tasksService.fetchTaskByUid as jest.Mock;
+        fetchMock.mockReset();
+        fetchMock.mockResolvedValue(parent);
+        const toggleMock = tasksService.toggleTaskCompletion as jest.Mock;
+        toggleMock.mockReset();
+
+        renderRow(parent);
+        fireEvent.click(
+            screen.getByRole('button', { name: 'complete Buy tickets' })
+        );
+
+        expect(await screen.findByText('Task is blocked')).toBeInTheDocument();
+        expect(screen.getByText(/Complete it anyway/)).toBeInTheDocument();
+        expect(toggleMock).not.toHaveBeenCalled();
+    });
+
+    describe('checking blockers again before completing (#744)', () => {
+        const fetchMock = tasksService.fetchTaskByUid as jest.Mock;
+        const toggleMock = tasksService.toggleTaskCompletion as jest.Mock;
+        const updateTaskMock = tasksService.updateTask as jest.Mock;
+        beforeEach(() => {
+            fetchMock.mockReset();
+            toggleMock.mockReset();
+            updateTaskMock.mockReset();
+        });
+
+        it('shows the live blocker count in the badge and the confirmation', async () => {
+            const parent = baseTask({ is_blocked: true, blocked_by_count: 1 });
+            fetchMock.mockResolvedValue({ ...parent, blocked_by_count: 2 });
+
+            renderRow(parent);
+            fireEvent.click(
+                screen.getByRole('button', { name: 'complete Buy tickets' })
+            );
+
+            expect(
+                await screen.findByText(
+                    'This task is blocked by 2 open task(s). Complete it anyway?'
+                )
+            ).toBeInTheDocument();
+            expect(screen.getByTestId('task-blocked-badge')).toHaveAttribute(
+                'title',
+                'Blocked by 2 open task(s)'
+            );
+        });
+
+        it('completes without asking when the server no longer counts a blocker', async () => {
+            const parent = baseTask({ is_blocked: true, blocked_by_count: 1 });
+            fetchMock.mockResolvedValue({
+                ...parent,
+                is_blocked: false,
+                blocked_by_count: 0,
+            });
+            toggleMock.mockResolvedValue({ ...parent, status: 'done' });
+
+            renderRow(parent);
+            fireEvent.click(
+                screen.getByRole('button', { name: 'complete Buy tickets' })
+            );
+
+            await waitFor(() => expect(toggleMock).toHaveBeenCalled());
+            expect(fetchMock).toHaveBeenCalledWith('task-1');
+            expect(
+                screen.queryByText('Task is blocked')
+            ).not.toBeInTheDocument();
+        });
+
+        it('still asks when the blocker check fails, and logs the failure', async () => {
+            const errorSpy = jest
+                .spyOn(console, 'error')
+                .mockImplementation(() => {});
+            fetchMock.mockRejectedValue(new Error('offline'));
+
+            renderRow(baseTask({ is_blocked: true, blocked_by_count: 1 }));
+            fireEvent.click(
+                screen.getByRole('button', { name: 'complete Buy tickets' })
+            );
+
+            expect(
+                await screen.findByText('Task is blocked')
+            ).toBeInTheDocument();
+            expect(toggleMock).not.toHaveBeenCalled();
+            expect(errorSpy).toHaveBeenCalledWith(
+                'Error refreshing blocked state:',
+                expect.any(Error)
+            );
+            errorSpy.mockRestore();
+        });
+
+        it('asks without fetching when the task has no uid', async () => {
+            renderRow(
+                baseTask({
+                    uid: undefined,
+                    is_blocked: true,
+                    blocked_by_count: 1,
+                })
+            );
+            fireEvent.click(
+                screen.getByRole('button', { name: 'complete Buy tickets' })
+            );
+
+            expect(
+                await screen.findByText('Task is blocked')
+            ).toBeInTheDocument();
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it('checks the task the row shows now after it is given another task', async () => {
+            fetchMock.mockResolvedValue(
+                baseTask({
+                    id: 3,
+                    uid: 'task-2',
+                    is_blocked: true,
+                    blocked_by_count: 1,
+                })
+            );
+            const { rerender } = renderRow(baseTask());
+            rerender(
+                <TaskRowExpansionProvider>
+                    <TaskRow
+                        task={baseTask({ id: 3, uid: 'task-2' })}
+                        projects={[]}
+                        onTaskUpdate={jest.fn().mockResolvedValue(undefined)}
+                        onTaskDelete={jest.fn()}
+                    />
+                </TaskRowExpansionProvider>
+            );
+
+            window.dispatchEvent(
+                new CustomEvent(tasksService.TASK_RELATIONS_CHANGED_EVENT, {
+                    detail: { taskUids: ['task-2'] },
+                })
+            );
+
+            expect(
+                await screen.findByTestId('task-blocked-badge')
+            ).toBeInTheDocument();
+            expect(fetchMock).toHaveBeenCalledWith('task-2');
+            expect(fetchMock).not.toHaveBeenCalledWith('task-1');
+        });
+
+        it('checks blockers again when the changed subtask is not the first one', async () => {
+            const first = baseTask({
+                id: 2,
+                uid: 'sub-1',
+                name: 'Book hotel',
+                status: 'done',
+            });
+            const second = baseTask({
+                id: 3,
+                uid: 'sub-2',
+                name: 'Pack bags',
+                status: 'not_started',
+            });
+            updateTaskMock.mockResolvedValue({ ...second, status: 'done' });
+            fetchMock.mockResolvedValue(baseTask());
+
+            renderRow(baseTask({ subtasks: [first, second] }));
+            fireEvent.click(screen.getByTitle('Show subtasks'));
+            const donePicks = await screen.findAllByLabelText('pick done');
+            fireEvent.click(donePicks[donePicks.length - 1]);
+
+            await waitFor(() =>
+                expect(fetchMock).toHaveBeenCalledWith('task-1')
+            );
+        });
+
+        it('does not check blockers when a subtask is saved with the same status', async () => {
+            const subtask = baseTask({
+                id: 2,
+                uid: 'sub-1',
+                name: 'Book hotel',
+                status: 'in_progress',
+            });
+            updateTaskMock.mockResolvedValue(subtask);
+
+            renderRow(baseTask({ subtasks: [subtask] }));
+            fireEvent.click(screen.getByTitle('Show subtasks'));
+            const picks = await screen.findAllByLabelText('pick in_progress');
+            fireEvent.click(picks[picks.length - 1]);
+
+            await waitFor(() =>
+                expect(updateTaskMock).toHaveBeenCalledWith('sub-1', {
+                    status: 'in_progress',
+                })
+            );
+            await act(async () => {});
+            expect(fetchMock).not.toHaveBeenCalled();
         });
     });
 

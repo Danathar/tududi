@@ -217,6 +217,13 @@
             "original": "''",
             "replacement": "\"Stryker was here!\"",
             "reason": "Unreachable fallback: when the quoted group (match[2]) did not match, the alternation's other branch `[^\\s\"@]+` matched, so match[3] is always a non-empty string and the `|| ''` is never taken. It is kept so a future pattern change cannot make trimTrailingPunctuation receive undefined."
+        },
+        {
+            "file": "frontend/components/Task/TaskRow/index.tsx",
+            "mutator": "ConditionalExpression",
+            "original": "!fresh",
+            "replacement": "false",
+            "reason": "Equivalent: with no task returned, reading fresh.is_blocked throws inside the same try, the catch returns null, and the caller falls back to the row's own flag exactly as the early return does"
         }
     ]
 }
