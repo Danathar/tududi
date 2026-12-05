@@ -136,7 +136,7 @@ import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
-    ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, CHDIR, commandNameReader, commandStrings, COMMAND_STRING_SEPARATORS,
+    ARGUMENT_ONLY_PROGRAMS, braceForms, BUDGET_MS, CHDIR, commandNameReader, commandStrings, COMMAND_STRING_SEPARATORS,
     EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, fishScripts, GIT_EXEC_OPTION,
     EXTGLOB_OPEN, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, isAssignment,
     KEYWORDS, MAX_UNLISTED_INNER, NOOP_PROGRAMS, OverBudget, PROGRAM_ENV, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, SHELLS,
@@ -677,10 +677,10 @@ const GIT_SHORT_VALUED_BY_SUB = new Map([
 ]);
 // blame/annotate options whose value is a file git reads and prints lines of
 // (`--contents .env` shows them as the file's lines, `--ignore-revs-file .env`
-// in its errors). The prefixes git accepts: `--cont`, and `--ignore-revs`
-// (`--ignore-rev` is another option). Only the conventional revisions file is
-// allowed by name.
-const GIT_BLAME_FILE_OPTION = /^--(?:cont(?:e(?:n(?:t(?:s)?)?)?)?|ignore-revs(?:-(?:f(?:i(?:l(?:e)?)?)?)?)?)(?:=|$)/;
+// in its errors). The prefixes git accepts: `--con` (`--co` is ambiguous), and
+// `--ignore-revs` (`--ignore-rev` is another option). Only the conventional
+// revisions file is allowed by name.
+const GIT_BLAME_FILE_OPTION = /^--(?:con(?:t(?:e(?:n(?:t(?:s)?)?)?)?)?|ignore-revs(?:-(?:f(?:i(?:l(?:e)?)?)?)?)?)(?:=|$)/;
 const BLAME_IGNORE_REVS_FILE = '.git-blame-ignore-revs';
 // Subcommands whose -o names an output file or directory.
 const GIT_O_WRITES = new Set(['format-patch', 'archive', 'bugreport', 'diagnose']);
@@ -707,36 +707,49 @@ function runsUploadPack(sub, a) {
  * (`--outpu{t,t}=FILE`).
  */
 function checkGitFileOptions(sub, rest) {
+    for (const [idx, word] of rest.entries()) {
+        if (word === '--') break;
+        // bash expands braces before git sees the word (`--no-i{ndex,ndex}`),
+        // so every form is checked; too many forms to list is refused.
+        const forms = braceForms(word);
+        if (!forms) return blockLocal(`Blocked: \`git ${sub}\` has an option with too many brace expansions to check.`);
+        for (const a of forms) {
+            const refusal = checkGitFileOption(sub, rest, idx, a);
+            if (refusal) return refusal;
+        }
+    }
+    return null;
+}
+
+/** checkGitFileOptions for one form `a` of the argument at rest[idx]. */
+function checkGitFileOption(sub, rest, idx, a) {
     const shortValued = GIT_SHORT_VALUED_BY_SUB.get(sub) ?? GIT_SHORT_VALUED;
-    for (const [idx, a] of rest.entries()) {
-        if (a === '--') break;
-        const blameFile = (sub === 'blame' || sub === 'annotate') && a.match(GIT_BLAME_FILE_OPTION);
-        if (blameFile) {
-            const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : rest[idx + 1];
-            if (!(a.startsWith('--ignore') && value === BLAME_IGNORE_REVS_FILE)) {
-                return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` reads a chosen file and prints its lines.`);
-            }
+    const blameFile = (sub === 'blame' || sub === 'annotate') && a.match(GIT_BLAME_FILE_OPTION);
+    if (blameFile) {
+        const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : rest[idx + 1];
+        if (!(a.startsWith('--ignore') && value === BLAME_IGNORE_REVS_FILE)) {
+            return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` reads a chosen file and prints its lines.`);
         }
-        if (/^--out/.test(a)) return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` writes a file at a chosen path.`);
-        if (/^--no-ind/.test(a)) return blockLocal(`Blocked: \`git ${sub} --no-index\` reads files outside the repository's history (e.g. .env).`);
-        if (/^--orde/.test(a)) return blockLocal(`Blocked: \`git ${sub} --orderfile\` reads an arbitrary file.`);
-        if (/^--upload-pack/.test(a) || runsUploadPack(sub, a)) {
-            return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` runs a chosen program (--upload-pack, --exec, clone/ls-remote -u).`);
+    }
+    if (/^--out/.test(a)) return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` writes a file at a chosen path.`);
+    if (/^--no-ind/.test(a)) return blockLocal(`Blocked: \`git ${sub} --no-index\` reads files outside the repository's history (e.g. .env).`);
+    if (/^--orde/.test(a)) return blockLocal(`Blocked: \`git ${sub} --orderfile\` reads an arbitrary file.`);
+    if (/^--upload-pack/.test(a) || runsUploadPack(sub, a)) {
+        return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` runs a chosen program (--upload-pack, --exec, clone/ls-remote -u).`);
+    }
+    if (REFUSED_GIT_OPTION.test(a)) {
+        return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` writes a file, reads outside the repository or runs a program.`);
+    }
+    if (/^-[^-]/.test(a)) {
+        if (GIT_O_WRITES.has(sub) && a.includes('o')) {
+            return blockLocal(`Blocked: \`git ${sub} -o\` writes files at a chosen path.`);
         }
-        if (REFUSED_GIT_OPTION.test(a)) {
-            return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` writes a file, reads outside the repository or runs a program.`);
-        }
-        if (/^-[^-]/.test(a)) {
-            if (GIT_O_WRITES.has(sub) && a.includes('o')) {
-                return blockLocal(`Blocked: \`git ${sub} -o\` writes files at a chosen path.`);
+        for (const ch of a.slice(1)) {
+            if (ch === 'S' && (sub === 'blame' || sub === 'annotate')) {
+                return blockLocal(`Blocked: \`git ${sub} -S\` reads a chosen file and prints its lines in errors.`);
             }
-            for (const ch of a.slice(1)) {
-                if (ch === 'S' && (sub === 'blame' || sub === 'annotate')) {
-                    return blockLocal(`Blocked: \`git ${sub} -S\` reads a chosen file and prints its lines in errors.`);
-                }
-                if (ch === 'O') return blockLocal(`Blocked: \`git ${sub} -O\` reads a chosen file (--orderfile) or runs a program (grep --open-files-in-pager).`);
-                if (shortValued.includes(ch)) break;
-            }
+            if (ch === 'O') return blockLocal(`Blocked: \`git ${sub} -O\` reads a chosen file (--orderfile) or runs a program (grep --open-files-in-pager).`);
+            if (shortValued.includes(ch)) break;
         }
     }
     return null;
@@ -823,9 +836,9 @@ function checkHomeOperand(args) {
     if (args[i] === 'grep') {
         for (let k = i + 1; k < args.length; k++) {
             if (args[k] === '--') break;
-            // Any short bundle with e or f gives the pattern (`-ne PAT`, `-nf FILE`),
-            // and so may a long option starting --f (`--file FILE`) or --regexp.
-            if (['--and', '--or', '--not'].includes(args[k]) || /^-[^-]*[ef]|^--(?:f|r)/.test(args[k])) break;
+            // Any short bundle with e or f gives the pattern (`-ne PAT`, `-nf FILE`).
+            // git grep has no long option for either.
+            if (['--and', '--or', '--not'].includes(args[k]) || /^-[^-]*[ef]/.test(args[k])) break;
             if (!args[k].startsWith('-')) {
                 grepPattern = k;
                 break;

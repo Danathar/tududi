@@ -75,6 +75,9 @@ const allowed = [
     'git log --grep=~ -1',
     // Search patterns and messages are text, not files, in any spelling.
     "git grep -n '$HOME' -- scripts",
+    // No long git grep option gives the pattern: the first operand still is.
+    "git grep --fixed-strings '$HOME' -- scripts",
+    "git grep --full-name -n '$HOME' -- scripts",
     "git log -S '$HOME' --oneline",
     'git log --author "$HOME" -1',
     'git log --grep "~/.config" -1',
@@ -903,7 +906,6 @@ const blockedLocal = [
     // A grep pattern file, in a bundle, attached or as a long option.
     ['git grep -nf ~/secret', 'under the home folder'],
     ['git grep -nf$HOME/secret', 'under the home folder'],
-    ['git grep --file ~/secret', 'under the home folder'],
     // blame -S reads a revisions file and prints its lines in errors.
     ['git blame -S .env README.md', 'reads a chosen file'],
     ['git annotate -wS .env README.md', 'reads a chosen file'],
@@ -919,6 +921,12 @@ const blockedLocal = [
     ['git blame --ignore-revs=.env README.md', 'reads a chosen file'],
     ['git annotate --ignore-revs-file=.env README.md', 'reads a chosen file'],
     ['git blame --contents .env README.md', 'reads a chosen file'],
+    // git accepts --con for --contents (only --co is ambiguous).
+    ['git blame --con .env README.md', 'reads a chosen file'],
+    // bash expands braces before git reads the option name.
+    ['git blame --cont{ents,ents}=.env README.md', 'reads a chosen file'],
+    ['git blame --ignore-revs{-file,-file}=.env README.md', 'reads a chosen file'],
+    ['git diff --no-i{ndex,ndex} /dev/null .env', 'outside the repository'],
     ['git -c blame.ignoreRevsFile=.env blame README.md', 'read other files'],
     ['busybox git diff --no-index /dev/null .env', '`busybox` runs a command'],
     ['GIT_EXTERNAL_DIFF=x setarch x86_64 git diff', '`setarch` runs a command'],
