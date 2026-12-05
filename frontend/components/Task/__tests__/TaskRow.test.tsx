@@ -29,7 +29,11 @@ jest.mock('react-router-dom', () => ({
 
 jest.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (_key: string, fallback?: string) => fallback ?? _key,
+        // Counts are filled in for the blocker strings only.
+        t: (key: string, fallback?: string, options?: { count?: unknown }) =>
+            key.startsWith('relations.')
+                ? (fallback ?? key).replace('{{count}}', String(options?.count))
+                : (fallback ?? key),
     }),
     initReactI18next: { type: '3rdParty', init: () => {} },
 }));
@@ -735,6 +739,26 @@ describe('TaskRow', () => {
             fetchMock.mockReset();
             toggleMock.mockReset();
             updateTaskMock.mockReset();
+        });
+
+        it('shows the live blocker count in the badge and the confirmation', async () => {
+            const parent = baseTask({ is_blocked: true, blocked_by_count: 1 });
+            fetchMock.mockResolvedValue({ ...parent, blocked_by_count: 2 });
+
+            renderRow(parent);
+            fireEvent.click(
+                screen.getByRole('button', { name: 'complete Buy tickets' })
+            );
+
+            expect(
+                await screen.findByText(
+                    'This task is blocked by 2 open task(s). Complete it anyway?'
+                )
+            ).toBeInTheDocument();
+            expect(screen.getByTestId('task-blocked-badge')).toHaveAttribute(
+                'title',
+                'Blocked by 2 open task(s)'
+            );
         });
 
         it('completes without asking when the server no longer counts a blocker', async () => {

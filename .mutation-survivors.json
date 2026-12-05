@@ -224,27 +224,6 @@
             "original": "!fresh",
             "replacement": "false",
             "reason": "Equivalent: with no task returned, reading fresh.is_blocked throws inside the same try, the catch returns null, and the caller falls back to the row's own flag exactly as the early return does"
-        },
-        {
-            "file": "frontend/components/Task/TaskRow/index.tsx",
-            "mutator": "ConditionalExpression",
-            "original": "fresh.blocked_by_count || 0",
-            "replacement": "true",
-            "reason": "The count is only shown through `blocked_by_count || 1` inside translated text, and the badge and confirmation are gated on `is_blocked`, so a wrong count value here changes nothing the row decides; the tests' translation stub does not interpolate counts"
-        },
-        {
-            "file": "frontend/components/Task/TaskRow/index.tsx",
-            "mutator": "ConditionalExpression",
-            "original": "fresh.blocked_by_count || 0",
-            "replacement": "false",
-            "reason": "The count is only shown through `blocked_by_count || 1` inside translated text, and the badge and confirmation are gated on `is_blocked`, so a wrong count value here changes nothing the row decides; the tests' translation stub does not interpolate counts"
-        },
-        {
-            "file": "frontend/components/Task/TaskRow/index.tsx",
-            "mutator": "LogicalOperator",
-            "original": "fresh.blocked_by_count || 0",
-            "replacement": "fresh.blocked_by_count && 0",
-            "reason": "The count is only shown through `blocked_by_count || 1` inside translated text, and the badge and confirmation are gated on `is_blocked`, so a wrong count value here changes nothing the row decides; the tests' translation stub does not interpolate counts"
         }
     ]
 }
