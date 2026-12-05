@@ -78,6 +78,9 @@ const allowed = [
     // No long git grep option gives the pattern: the first operand still is.
     "git grep --fixed-strings '$HOME' -- scripts",
     "git grep --full-name -n '$HOME' -- scripts",
+    // An option's number is not the pattern: the pattern is still text.
+    'git grep -A 3 "$HOME" -- src',
+    'git grep --max-depth 2 -nB 1 "$HOME" -- src',
     "git log -S '$HOME' --oneline",
     'git log --author "$HOME" -1',
     'git log --grep "~/.config" -1',
@@ -888,6 +891,10 @@ const blockedLocal = [
     ['sudo -i git diff -- .bashrc .ssh/id_ed25519', 'may move the shell out of this checkout'],
     ['sudo -D / git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
     ['sudo --login git log -1', 'may move the shell out of this checkout'],
+    // A folder-changing sudo behind another program.
+    ['prlimit sudo -i git diff -- .bashrc x', 'may move the shell out of this checkout'],
+    ['strace -f sudo -D / git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
+    ['setpriv --no-new-privs sudo --chdir=/ git log -1', 'may move the shell out of this checkout'],
     ['run0 --chdir=/ git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
     ['chroot / git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
     ['machinectl shell .host /usr/bin/git diff -- .bashrc x', 'may move the shell out of this checkout'],
@@ -899,6 +906,9 @@ const blockedLocal = [
     ['git diff -- "$HOME/.bashrc" README.md', 'under the home folder'],
     ['git diff ${HOME}/.bashrc README.md', 'under the home folder'],
     ['git diff -- ~/.bashrc ~/.profile', 'under the home folder'],
+    // bash expands braces before git runs, so a brace form can be the home folder.
+    ['git diff -- {$HOME,x}/.bashrc README.md', 'under the home folder'],
+    ['git diff -- {~,x}/.bashrc README.md', 'under the home folder'],
     ['git blame --ignore-revs-file=$HOME/revs README.md', 'reads a chosen file'],
     // -m is text only where it gives a message; here it is --line-prefix's value.
     ['git diff --line-prefix -m ~/secret README.md', 'under the home folder'],

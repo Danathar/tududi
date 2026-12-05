@@ -819,6 +819,21 @@ function takesTextNext(sub, a) {
     if (t.long.includes(a)) return true;
     return /^-[a-zA-Z]+$/.test(a) && t.short.includes(a[a.length - 1]);
 }
+// git grep's long options whose number is the next word: that word is not the pattern.
+const GREP_VALUE_NEXT = [
+    '--max-depth', '--threads', '--context', '--after-context', '--before-context', '--max-count',
+];
+
+/**
+ * The form of `word` that names a file under the home folder, or undefined.
+ * bash expands braces first (`{$HOME,x}/.bashrc`), so every form is read; a
+ * word with too many forms to read is returned as it is.
+ */
+function homeForm(word) {
+    const forms = braceForms(word);
+    if (!forms) return word;
+    return forms.find((f) => HOME_OPERAND.test(f) && !TEXT_VALUED_OPTION.test(f));
+}
 // git's global options whose value is the next word (see checkGit()).
 const GIT_GLOBAL_WITH_VALUE = ['-C', '-c', '--namespace', '--config-env', '--attr-source'];
 
@@ -839,6 +854,11 @@ function checkHomeOperand(args) {
             // Any short bundle with e or f gives the pattern (`-ne PAT`, `-nf FILE`).
             // git grep has no long option for either.
             if (['--and', '--or', '--not'].includes(args[k]) || /^-[^-]*[ef]/.test(args[k])) break;
+            // An option whose value is the next word (`-A 3`, `--max-depth 2`).
+            if (GREP_VALUE_NEXT.includes(args[k]) || /^-[a-zA-Z]*[ABCm]$/.test(args[k])) {
+                k++;
+                continue;
+            }
             if (!args[k].startsWith('-')) {
                 grepPattern = k;
                 break;
@@ -849,22 +869,22 @@ function checkHomeOperand(args) {
     for (let k = i; k < args.length; k++) {
         const a = args[k];
         if (a === '--') {
-            operand = args.slice(k + 1).find((x) => HOME_OPERAND.test(x));
+            operand = args.slice(k + 1).map(homeForm).find((x) => x !== undefined);
             break;
         }
         if (k === grepPattern) continue;
         // `git grep -nf$HOME/x`: the pattern file attached to an f bundle.
         const grepFile = args[i] === 'grep' ? /^-[^-e]*f(.+)$/.exec(a) : null;
-        if (grepFile && HOME_OPERAND.test(grepFile[1])) {
-            operand = grepFile[1];
+        if (grepFile && homeForm(grepFile[1]) !== undefined) {
+            operand = homeForm(grepFile[1]);
             break;
         }
         if (takesTextNext(args[i], a)) {
             k++;
             continue;
         }
-        if (HOME_OPERAND.test(a) && !TEXT_VALUED_OPTION.test(a)) {
-            operand = a;
+        if (homeForm(a) !== undefined) {
+            operand = homeForm(a);
             break;
         }
     }
@@ -1361,6 +1381,14 @@ function leavingState(w, n, state) {
     for (let k = 0; k < n; k++) {
         const name = basename(unquoted(w[k]));
         if (LEAVES_CHECKOUT.has(name)) return Object.assign(Object.create(state), { leftCheckout: name });
+        // A sudo ahead of it that changes folder (`prlimit sudo -i git ...`),
+        // read as when sudo stands first; only its options before w[n] count.
+        if (name === 'sudo') {
+            const sub = w.slice(k);
+            const target = sudoTarget(sub);
+            const left = sudoLeaves(sub, target === -1 ? n - k : Math.min(target, n - k));
+            if (left !== null) return Object.assign(Object.create(state), { leftCheckout: left });
+        }
     }
     return state;
 }
