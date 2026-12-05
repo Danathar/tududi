@@ -1657,7 +1657,7 @@ export function checkCommand(command, state = {}) {
  * against the checkout. A directory that cannot be read counts as outside.
  */
 export function startState(cwd) {
-    if (typeof cwd !== 'string' || cwd === '') return {};
+    if (typeof cwd !== 'string') return {};
     try {
         const root = realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());
         const dir = realpathSync(resolve(root, cwd));
@@ -1688,7 +1688,7 @@ export function decide(raw, check = checkCommand, budgetMs = BUDGET_MS) {
         if (typeof command !== 'string' || !command.trim()) return { code: 0, stderr: '' };
 
         startBudget(budgetMs);
-        const result = check(command, startState(payload?.cwd));
+        const result = check(command, startState(payload.cwd));
         if (result) return { code: 2, stderr: `guard-bash: ${result.reason}\n` };
         return { code: 0, stderr: '' };
     } catch (err) {

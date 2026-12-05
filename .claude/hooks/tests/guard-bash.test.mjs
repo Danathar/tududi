@@ -172,6 +172,8 @@ const allowed = [
     'git diff --stat HEAD~1',
     // Only a git diff operand reads a home-folder file; elsewhere $HOME is text.
     'git log -S "$HOME" -1',
+    // A path that only ends in a helper program's name starts no helper.
+    "script -qc 'git log -1 -- docs/bwrap'",
     // A helper program with no checked command behind it is not read.
     'flatpak-spawn --host ls',
     // A shell behind another program reads its stdin, and a script that passes
@@ -705,6 +707,23 @@ const blockedLocal = [
     ['git diff ${HOME}/.bashrc README.md', 'names a file under the home folder'],
     ['git diff -- ~root/.bashrc README.md', 'names a file under the home folder'],
     ['git diff "${HOME:-/}/.bashrc" README.md', 'names a file under the home folder'],
+    // The home folder itself, with nothing after it.
+    ['git diff -- ~ README.md', 'names a file under the home folder'],
+    [
+        'git diff "$HOME" README.md',
+        'shell expands it before git runs, and git diff falls back to --no-index and prints it. ' +
+            'Name files inside the checkout.',
+    ],
+    // The refusal names the helper, with or without a `/` word on the line.
+    ['bwrap --unshare-net git status', 'Blocked: `bwrap` may move the shell out of this checkout'],
+    ['bwrap --bind / / git status', 'Blocked: `bwrap` may move the shell out of this checkout'],
+    // After a cd on the same line, the refusal says which cd is not refused.
+    [
+        'cd /tmp && git status',
+        "and printed both files. It is the shell's spelling of `git -C DIR`. " +
+            'A cd to the project root (`cd "$CLAUDE_PROJECT_DIR"`) or into a literal relative path inside the ' +
+            'checkout (`cd tests`) is not refused; otherwise run the command from the checkout and name the paths.',
+    ],
     ['ln -s / t && cd t && git diff -- x .env', 'may move the shell out of this checkout'],
     ['ln -s /tmp t; cd t; git diff -- x .env', 'may move the shell out of this checkout'],
     ['git -C /tmp diff -- x .env', 'runs git outside this checkout'],
@@ -1034,6 +1053,12 @@ test("a session whose shell directory is outside the checkout runs git outside i
         assert.equal(r.code, 2);
         assert.match(r.stderr, /run `cd "\$CLAUDE_PROJECT_DIR"` as a Bash call of its own first/);
         assert.equal(at('node --test', outside).code, 2);
+        // A helper on the line does not replace the earlier cd as the reason.
+        const nested = at('systemd-run --user git status', outside);
+        assert.equal(nested.code, 2);
+        assert.match(nested.stderr, /Blocked: `an earlier call's cd` may move the shell out of this checkout/);
+        // An empty cwd reports no directory.
+        assert.equal(at('git status', '').code, 0);
         assert.equal(at('git status', join(outside, 'missing')).code, 2);
         // Commands that are not checked still run there, and so does the cd back.
         assert.equal(at('ls', outside).code, 0);
