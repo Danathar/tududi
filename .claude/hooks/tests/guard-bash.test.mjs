@@ -170,6 +170,13 @@ const allowed = [
     'git log -p -- .claude/hooks',
     'git log -S"Order" --oneline',
     'git diff --stat HEAD~1',
+    // Only a git diff operand reads a home-folder file; elsewhere $HOME is text.
+    'git log -S "$HOME" -1',
+    // A helper program with no checked command behind it is not read.
+    'flatpak-spawn --host ls',
+    // A shell behind another program reads its stdin, and a script that passes
+    // alone passes there too.
+    'prlimit bash <<< "git status"',
     'git show HEAD --stat',
     'git branch -a',
     'git checkout --ours backend/app.js',
@@ -395,6 +402,11 @@ const blocked = [
     ['sudo --user git gh pr merge 1', 'no --repo'],
     ['sudo -g git gh pr merge 1', 'no --repo'],
     ['sudo -D git git push --force origin main', 'force'],
+    // A shell behind a program this hook does not list reads its stdin as its
+    // script (#742).
+    ['prlimit bash <<< "git push --force origin main"', 'force'],
+    ["echo 'git push --force origin main' | prlimit sh", 'force'],
+    ["prlimit bash <<'EOF'\ngit push --force origin main\nEOF", 'force'],
     ['sudo -C git gh pr merge 1', 'no --repo'],
     ['sudo -u git gh pr create --repo chrisvel/tududi --title t --body b', 'chrisvel/tududi'],
     ['sudo -u git git push upstream main', 'origin'],
@@ -669,6 +681,30 @@ const blockedLocal = [
     ['cd /tmp && eval git diff -- x .env', 'may move the shell out of this checkout'],
     ["cd /tmp && eval 'git diff -- x .env'", 'may move the shell out of this checkout'],
     ['prlimit --nofile=64 env -C /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    // systemd-run, flatpak-spawn, bwrap and nsenter start their command in a
+    // folder of their own choosing, whatever options they are given, also
+    // behind another program (shared corpus rows wrapper-systemd-run-*,
+    // wrapper-flatpak-spawn-*, wrapper-bwrap-*, wrapper-nsenter-*).
+    ['systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519', 'may move the shell out of this checkout'],
+    ['flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/x git diff', 'may move the shell out of this checkout'],
+    ['bwrap --bind / / --chdir /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['nsenter --wd=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['nice systemd-run --user git log -1', 'may move the shell out of this checkout'],
+    ['prlimit systemd-run --user -P git diff -- .bashrc x', 'may move the shell out of this checkout'],
+    ['setarch x86_64 bwrap --bind / / --chdir /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ["systemd-run --user -P sh -c 'git diff -- x .env'", 'may move the shell out of this checkout'],
+    // The same, with git in the script a shell behind the helper reads on
+    // stdin (#742).
+    ["systemd-run --user --pipe bash <<< 'git diff .bashrc .profile'", 'may move the shell out of this checkout'],
+    ["echo 'git diff .bashrc .profile' | systemd-run --user --pipe sh", 'may move the shell out of this checkout'],
+    // The shell expands a home-folder operand before git diff runs, and git
+    // falls back to --no-index outside the checkout (shared corpus rows
+    // tilde-operand, home-variable-operand, home-variable-braced-operand).
+    ['git diff -- ~/.bashrc ~/.profile', 'names a file under the home folder'],
+    ['git diff -- "$HOME/.bashrc" README.md', 'names a file under the home folder'],
+    ['git diff ${HOME}/.bashrc README.md', 'names a file under the home folder'],
+    ['git diff -- ~root/.bashrc README.md', 'names a file under the home folder'],
+    ['git diff "${HOME:-/}/.bashrc" README.md', 'names a file under the home folder'],
     ['ln -s / t && cd t && git diff -- x .env', 'may move the shell out of this checkout'],
     ['ln -s /tmp t; cd t; git diff -- x .env', 'may move the shell out of this checkout'],
     ['git -C /tmp diff -- x .env', 'runs git outside this checkout'],
@@ -985,6 +1021,32 @@ test('a command still being read past the budget is refused, not left to the hoo
     assert.match(r.stderr, /could not finish checking the command within/);
     // The budget is reset after each decision.
     assert.equal(decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } })).code, 0);
+});
+
+test("a session whose shell directory is outside the checkout runs git outside it (payload cwd)", () => {
+    const root = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, '');
+    const outside = mkdtempSync(join('/var/tmp', 'guard-bash-cwd-'));
+    const saved = process.env.CLAUDE_PROJECT_DIR;
+    process.env.CLAUDE_PROJECT_DIR = root;
+    const at = (command, cwd) => decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd }));
+    try {
+        const r = at('git diff -- notes.txt .env', outside);
+        assert.equal(r.code, 2);
+        assert.match(r.stderr, /run `cd "\$CLAUDE_PROJECT_DIR"` as a Bash call of its own first/);
+        assert.equal(at('node --test', outside).code, 2);
+        assert.equal(at('git status', join(outside, 'missing')).code, 2);
+        // Commands that are not checked still run there, and so does the cd back.
+        assert.equal(at('ls', outside).code, 0);
+        assert.equal(at('cd "$CLAUDE_PROJECT_DIR"', outside).code, 0);
+        // The checkout and any folder inside it are fine.
+        assert.equal(at('git diff -- notes.txt README.md', root).code, 0);
+        assert.equal(at('git status', join(root, 'backend')).code, 0);
+        assert.equal(at('git status', 'backend').code, 0);
+    } finally {
+        if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+        else process.env.CLAUDE_PROJECT_DIR = saved;
+        rmSync(outside, { recursive: true, force: true });
+    }
 });
 
 test('hook still blocks when invoked through a symlinked path', () => {
