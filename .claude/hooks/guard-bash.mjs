@@ -637,9 +637,10 @@ function checkPrCreate(args) {
 // program or read config from elsewhere (EXEC_GIT_CONFIG) come from the shared
 // reader. This guard also refuses the keys below, which it refused before it
 // adopted the shared reader and the shared list does not name
-// (core.excludesfile, core.worktree, difftool.*, mergetool.*, ssh.*, sendemail.*).
+// (core.excludesfile, core.worktree, difftool.*, mergetool.*, ssh.*, sendemail.*,
+// blame.ignoreRevsFile, which prints the file's lines in errors).
 const LOCAL_EXEC_GIT_CONFIG =
-    /^(core\.(pager|editor|fsmonitor|hookspath|askpass|gitproxy|attributesfile|excludesfile|worktree)$|pager\.|diff\.|difftool\.|merge\.|mergetool\.|filter\.|alias\.|include\.|includeif\.|gpg\.|ssh\.|sequence\.editor$|interactive\.difffilter$|uploadpack\.|protocol\.|sendemail\.)/i;
+    /^(core\.(pager|editor|fsmonitor|hookspath|askpass|gitproxy|attributesfile|excludesfile|worktree)$|pager\.|diff\.|difftool\.|merge\.|mergetool\.|filter\.|alias\.|include\.|includeif\.|gpg\.|ssh\.|sequence\.editor$|interactive\.difffilter$|blame\.ignorerevsfile$|uploadpack\.|protocol\.|sendemail\.)/i;
 const runsProgram = (key) => EXEC_GIT_CONFIG.test(key) || LOCAL_EXEC_GIT_CONFIG.test(key);
 
 // GIT_* variables that only set identity, locking or pathspec behaviour.
@@ -666,6 +667,21 @@ function checkGitEnv(env) {
 
 // Value-taking short options of the diff/log family; a cluster's value starts at them.
 const GIT_SHORT_VALUED = 'SGIlnUMCBXL';
+// The same for subcommands where some of those letters are plain flags:
+// `git grep -n`/`-l` and `git blame -l`/`-n` take no value, so a bundle goes on
+// past them (`git grep -nOprog`, `git blame -lS FILE`).
+const GIT_SHORT_VALUED_BY_SUB = new Map([
+    ['grep', 'ABCefm'],
+    ['blame', 'LMC'],
+    ['annotate', 'LMC'],
+]);
+// blame/annotate options whose value is a file git reads and prints lines of
+// (`--contents .env` shows them as the file's lines, `--ignore-revs-file .env`
+// in its errors). The prefixes git accepts: `--cont`, and `--ignore-revs`
+// (`--ignore-rev` is another option). Only the conventional revisions file is
+// allowed by name.
+const GIT_BLAME_FILE_OPTION = /^--(?:cont(?:e(?:n(?:t(?:s)?)?)?)?|ignore-revs(?:-(?:f(?:i(?:l(?:e)?)?)?)?)?)(?:=|$)/;
+const BLAME_IGNORE_REVS_FILE = '.git-blame-ignore-revs';
 // Subcommands whose -o names an output file or directory.
 const GIT_O_WRITES = new Set(['format-patch', 'archive', 'bugreport', 'diagnose']);
 
@@ -691,8 +707,16 @@ function runsUploadPack(sub, a) {
  * (`--outpu{t,t}=FILE`).
  */
 function checkGitFileOptions(sub, rest) {
-    for (const a of rest) {
+    const shortValued = GIT_SHORT_VALUED_BY_SUB.get(sub) ?? GIT_SHORT_VALUED;
+    for (const [idx, a] of rest.entries()) {
         if (a === '--') break;
+        const blameFile = (sub === 'blame' || sub === 'annotate') && a.match(GIT_BLAME_FILE_OPTION);
+        if (blameFile) {
+            const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : rest[idx + 1];
+            if (!(a.startsWith('--ignore') && value === BLAME_IGNORE_REVS_FILE)) {
+                return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` reads a chosen file and prints its lines.`);
+            }
+        }
         if (/^--out/.test(a)) return blockLocal(`Blocked: \`git ${sub} ${a.split('=')[0]}\` writes a file at a chosen path.`);
         if (/^--no-ind/.test(a)) return blockLocal(`Blocked: \`git ${sub} --no-index\` reads files outside the repository's history (e.g. .env).`);
         if (/^--orde/.test(a)) return blockLocal(`Blocked: \`git ${sub} --orderfile\` reads an arbitrary file.`);
@@ -711,7 +735,7 @@ function checkGitFileOptions(sub, rest) {
                     return blockLocal(`Blocked: \`git ${sub} -S\` reads a chosen file and prints its lines in errors.`);
                 }
                 if (ch === 'O') return blockLocal(`Blocked: \`git ${sub} -O\` reads a chosen file (--orderfile) or runs a program (grep --open-files-in-pager).`);
-                if (GIT_SHORT_VALUED.includes(ch)) break;
+                if (shortValued.includes(ch)) break;
             }
         }
     }

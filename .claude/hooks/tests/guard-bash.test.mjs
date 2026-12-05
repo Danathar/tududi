@@ -92,6 +92,13 @@ const allowed = [
     'sudo --preserve-env git log -1',
     // toolbox run keeps the caller's folder: only the git command is checked.
     'toolbox run git status',
+    // The conventional blame revisions file, and value-taking letters that end a bundle.
+    'git blame --ignore-revs-file .git-blame-ignore-revs README.md',
+    'git blame --ignore-revs-file=.git-blame-ignore-revs README.md',
+    'git blame --ignore-rev HEAD README.md',
+    'git blame -L 1,5 -ln README.md',
+    'git grep -eO x',
+    'git log -nO x',
     // Only the exact names are refused: a longer name that starts or ends
     // with HOME, or a declaration that assigns nothing, is ordinary work.
     'HOMEBREW_NO_AUTO_UPDATE=1 git status',
@@ -889,7 +896,7 @@ const blockedLocal = [
     ['git diff -- "$HOME/.bashrc" README.md', 'under the home folder'],
     ['git diff ${HOME}/.bashrc README.md', 'under the home folder'],
     ['git diff -- ~/.bashrc ~/.profile', 'under the home folder'],
-    ['git blame --ignore-revs-file=$HOME/revs README.md', 'under the home folder'],
+    ['git blame --ignore-revs-file=$HOME/revs README.md', 'reads a chosen file'],
     // -m is text only where it gives a message; here it is --line-prefix's value.
     ['git diff --line-prefix -m ~/secret README.md', 'under the home folder'],
     ['git diff -S ~/secret README.md', 'under the home folder'],
@@ -900,6 +907,19 @@ const blockedLocal = [
     // blame -S reads a revisions file and prints its lines in errors.
     ['git blame -S .env README.md', 'reads a chosen file'],
     ['git annotate -wS .env README.md', 'reads a chosen file'],
+    // blame -l/-n and grep -n/-l are flags: the bundle goes on past them.
+    ['git blame -lS .env README.md', 'reads a chosen file'],
+    ['git blame -nS .env README.md', 'reads a chosen file'],
+    ['git blame -slS .env README.md', 'reads a chosen file'],
+    ['git annotate -nS .env README.md', 'reads a chosen file'],
+    ['git grep -nOwc hello', 'runs a program'],
+    ['git grep -lOecho hello', 'runs a program'],
+    // blame options that read a file and print its lines.
+    ['git blame --ignore-revs-file .env README.md', 'reads a chosen file'],
+    ['git blame --ignore-revs=.env README.md', 'reads a chosen file'],
+    ['git annotate --ignore-revs-file=.env README.md', 'reads a chosen file'],
+    ['git blame --contents .env README.md', 'reads a chosen file'],
+    ['git -c blame.ignoreRevsFile=.env blame README.md', 'read other files'],
     ['busybox git diff --no-index /dev/null .env', '`busybox` runs a command'],
     ['GIT_EXTERNAL_DIFF=x setarch x86_64 git diff', '`setarch` runs a command'],
     ['setarch x86_64 npm test -- --require ./x.js', '`setarch` runs a command'],
