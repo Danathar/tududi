@@ -4,9 +4,10 @@ name: Nightly compliance
 # backend suite, lint, npm audit of production dependencies, the licence rules
 # from AGENTS.md (section Licensing), the coverage gate, and a compare of
 # policies/check-policies-corpus.json with its canonical copy in
-# Danathar/dns-failover (Danathar/akmods#245). On a scheduled
-# failure it opens or updates ONE tracking issue in this repository (GH_REPO
-# below; never upstream chrisvel/tududi). It never closes the issue.
+# Danathar/dns-failover (Danathar/akmods#245). On a scheduled run
+# that fails or ends cancelled, the `report` job opens or updates ONE tracking
+# issue in this repository (GH_REPO below; never upstream chrisvel/tududi). It
+# never closes the issue.
 # Tunables (audit blocking, recorded licence hash): .github/auto-qa-tuning.json.
 #
 # npm audit is report-only by default (nightly.audit_blocking = false) because
@@ -29,8 +30,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      issues: write
     timeout-minutes: 45
+    outputs:
+      failed: ${{ steps.verdict.outputs.failed }}
     env:
       DATABASE_URL: postgres://tududi:tududi@localhost:5432/tududi_test
     steps:
@@ -163,16 +165,33 @@ jobs:
           echo "failed=$failed" >> "$GITHUB_OUTPUT"
           [ -z "$failed" ]
 
+  # A separate job: a `compliance` job stopped by its own `timeout-minutes`
+  # ends `cancelled`, not `failure`, and cannot be relied on to report itself.
+  # A failed run is reported whatever started it; a cancelled one only when it
+  # was scheduled, and that includes a scheduled run cancelled by hand. This is
+  # the only job that may write issues, and it runs no repository code.
+  report:
+    needs: compliance
+    if: ${{ always() && (needs.compliance.result == 'failure' || (needs.compliance.result == 'cancelled' && github.event_name == 'schedule')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
       - name: Open or update the tracking issue
-        if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TITLE: 'Nightly compliance failing'
-          FAILED: ${{ steps.verdict.outputs.failed }}
+          FAILED: ${{ needs.compliance.outputs.failed }}
+          RESULT: ${{ needs.compliance.result }}
         run: |
-          body=$(printf 'The nightly compliance run failed on %s.\n\nFailed checks:%s\n\nRun: %s/%s/actions/runs/%s\n\nThis issue is not closed automatically; close it once the nightly is green.\n' \
-            "$(date -u +%Y-%m-%d)" "${FAILED:- unknown (see run)}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+          verdict='failed'
+          if [ "$RESULT" = "cancelled" ]; then
+            verdict='was cancelled (it ran past its time limit, or somebody stopped it)'
+          fi
+          body=$(printf 'The nightly compliance run %s on %s.\n\nFailed checks:%s\n\nRun: %s/%s/actions/runs/%s\n\nThis issue is not closed automatically; close it once the nightly is green.\n' \
+            "$verdict" "$(date -u +%Y-%m-%d)" "${FAILED:- unknown (see run)}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
           existing=$(gh issue list --repo "$GH_REPO" --state open --limit 1000 --json number,title,author \
             --jq '[.[] | select(.title == env.TITLE and (.author.login == "app/github-actions" or .author.login == "github-actions[bot]" or .author.login == "github-actions"))][0].number // empty')
           if [ -n "$existing" ]; then
