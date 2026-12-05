@@ -1204,7 +1204,9 @@ function opaqueWrapperCommand(w) {
 /**
  * The state for a command at w[n] behind a program: one that has left the
  * checkout when any word ahead of it names a program in LEAVES_CHECKOUT, the
- * outer program or one it runs (`prlimit systemd-run --user git ...`).
+ * outer program or one it runs (`prlimit systemd-run --user git ...`). Whether
+ * such a word runs the helper or is only an argument is not told apart, so
+ * `xxd docs/bwrap git` is read the same way and refused.
  */
 function leavingState(w, n, state) {
     if (state.leftCheckout !== undefined) return state;
@@ -1216,22 +1218,29 @@ function leavingState(w, n, state) {
 }
 
 /**
+ * `to`, carrying the stdin the tokenizer found for the segment `from`: a
+ * heredoc body, a here-string, a `< file` and the segment piped into it. A
+ * command read out of a segment keeps them, so a shell there reads them as its
+ * script (`systemd-run --pipe bash <<< '...'`, `echo '...' | prlimit sh`).
+ */
+function carryInput(from, to) {
+    const { pipedFrom, stdinFrom, hereString, heredocBody } = from;
+    return Object.assign(to, { pipedFrom, stdinFrom, hereString, heredocBody });
+}
+
+/**
  * For a segment whose command is a program this hook neither checks nor steps
  * over (`setarch x86_64 git diff ...`, `prlimit ...`, `script -qc '...'`), the
  * refusal for the checked command it would run, or null. Each later word where
  * a checked command starts is checked from there to the end, with the
  * assignments in front of the program, and each command string a later word
  * carries is checked as a command line of its own. A command that passes alone
- * still passes behind any program. Only over-refusing is guessed at: an option
- * value that reads as a checked command (`uname -- git diff --no-index a b`)
- * is refused too.
+ * still passes behind a program, unless a word ahead of it names one in
+ * LEAVES_CHECKOUT (see leavingState()). Only over-refusing is guessed at: an
+ * option value that reads as a checked command
+ * (`uname -- git diff --no-index a b`) is refused too.
  */
 function checkUnlistedProgram(w, inlineEnv, state) {
-    // The stdin the tokenizer found for this segment, carried onto each
-    // command read behind the program, so a shell there reads it as its
-    // script (`systemd-run --pipe bash <<< '...'`, `echo '...' | prlimit sh`).
-    const { pipedFrom, stdinFrom, hereString, heredocBody } = w;
-    const withInput = (next) => Object.assign(next, { pipedFrom, stdinFrom, hereString, heredocBody });
     const cmd = w[0];
     if (ARGUMENT_ONLY_PROGRAMS.has(cmd)) return null;
     const env = Object.entries(inlineEnv).map(([name, value]) => `${name}=${value}`);
@@ -1253,7 +1262,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
             }
             let start = n;
             while (start > 1 && isAssignment(w[start - 1])) start--;
-            refusal = checkSegment(withInput([...env, ...w.slice(start, n), word, ...w.slice(n + 1)]), leavingState(w, n, state));
+            refusal = checkSegment(carryInput(w, [...env, ...w.slice(start, n), word, ...w.slice(n + 1)]), leavingState(w, n, state));
         }
         if (!refusal) {
             for (const text of commandStrings(w[n])) {
@@ -1289,28 +1298,33 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 // outside the checkout.
 const EARLIER_CD = "an earlier call's cd";
 
-/** The refusal for a checked command that runs after a `cd` that may have left the checkout, or null. */
+/** The refusal for a checked command that may run outside the checkout (see state.leftCheckout), or null. */
 function blockAfterDirectoryChange(cmd, state) {
     if (state.leftCheckout === undefined) return null;
+    let advice =
+        'A cd to the project root (`cd "$CLAUDE_PROJECT_DIR"`) or into a literal relative path inside the ' +
+        'checkout (`cd tests`) is not refused; otherwise run the command from the checkout and name the paths.';
+    if (state.leftCheckout === EARLIER_CD) {
+        advice =
+            'The shell is already outside the checkout: run `cd "$CLAUDE_PROJECT_DIR"` as a Bash call of its ' +
+            'own first, then run this command.';
+    } else if (LEAVES_CHECKOUT.has(state.leftCheckout)) {
+        advice =
+            `A \`cd\` first does not help here: run \`${cmd}\` from the checkout without ` +
+            `\`${state.leftCheckout}\`.`;
+    }
     return blockLocal(
         `Blocked: \`${state.leftCheckout}\` may move the shell out of this checkout before \`${cmd}\` runs, and every ` +
             'operand check here resolves paths against the checkout: `cd /some/dir && git diff -- a.env b` passed ' +
             'as two in-tree operands, then git ran outside any repository, fell back to --no-index on its own ' +
-            'and printed both files. It is the shell\'s spelling of `git -C DIR`. ' +
-            (state.leftCheckout === EARLIER_CD
-                ? 'The shell is already outside the checkout: run `cd "$CLAUDE_PROJECT_DIR"` as a Bash call of its ' +
-                  'own first, then run this command.'
-                : 'A cd to the project root (`cd "$CLAUDE_PROJECT_DIR"`) or into a literal relative path inside the ' +
-                  'checkout (`cd tests`) is not refused; otherwise run the command from the checkout and name the paths.')
+            `and printed both files. It is the shell's spelling of \`git -C DIR\`. ${advice}`
     );
 }
 
 function checkSegment(words, state) {
     spend();
-    // What the tokenizer found feeding this segment's stdin: a heredoc body, a
-    // here-string, a `< file` and the segment piped into it.
-    const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
-    const withInput = (next) => Object.assign(next, { pipedFrom, stdinFrom, hereString, heredocBody });
+    // What the tokenizer found feeding this segment's stdin (see carryInput()).
+    const { pipedFrom, hereString, heredocBody } = words;
     let w = words.slice();
     const inlineEnv = {};
     const assign = (x) => {
@@ -1360,7 +1374,7 @@ function checkSegment(words, state) {
         if (built) {
             const env = Object.entries(inlineEnv).map(([name, value]) => `${name}=${value}`);
             for (const name of built.globs) {
-                const refusal = checkSegment(withInput([...env, ...(xargsFed ? ['xargs'] : []), name, ...w.slice(1)]), state);
+                const refusal = checkSegment(carryInput(words, [...env, ...(xargsFed ? ['xargs'] : []), name, ...w.slice(1)]), state);
                 if (refusal) return refusal;
             }
             return null;
@@ -1425,9 +1439,9 @@ function checkSegment(words, state) {
                 // An option at the start of the string is an env option
                 // (`env -S "-i git log"`), so check it with env in front.
                 if (head.length && head[0].startsWith('-')) {
-                    return checkSegment(withInput(['env', ...head, ...w.slice(rest)]), state);
+                    return checkSegment(carryInput(words, ['env', ...head, ...w.slice(rest)]), state);
                 }
-                return checkSegment(withInput([...head, ...w.slice(rest)]), state);
+                return checkSegment(carryInput(words, [...head, ...w.slice(rest)]), state);
             }
         }
         // bash's `exec -c` clears the environment just as `env -i` does. The
@@ -1624,7 +1638,7 @@ function checkSegment(words, state) {
         return null;
     }
     if (cmd === 'eval') return checkCommand(args.join(' '), state);
-    return checkUnlistedProgram(withInput(w), inlineEnv, state);
+    return checkUnlistedProgram(carryInput(words, w), inlineEnv, state);
 }
 
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */

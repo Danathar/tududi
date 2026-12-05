@@ -172,7 +172,8 @@ const allowed = [
     'git diff --stat HEAD~1',
     // Only a git diff operand reads a home-folder file; elsewhere $HOME is text.
     'git log -S "$HOME" -1',
-    // A path that only ends in a helper program's name starts no helper.
+    // A helper program's name after the checked command is only its argument.
+    // Ahead of one, any word with that name is read as the helper.
     "script -qc 'git log -1 -- docs/bwrap'",
     // A helper program with no checked command behind it is not read.
     'flatpak-spawn --host ls',
@@ -717,6 +718,11 @@ const blockedLocal = [
     // The refusal names the helper, with or without a `/` word on the line.
     ['bwrap --unshare-net git status', 'Blocked: `bwrap` may move the shell out of this checkout'],
     ['bwrap --bind / / git status', 'Blocked: `bwrap` may move the shell out of this checkout'],
+    // A cd does not undo a helper, so the advice is to drop the helper.
+    [
+        'cd "$CLAUDE_PROJECT_DIR" && systemd-run --user git status',
+        'A `cd` first does not help here: run `git` from the checkout without `systemd-run`.',
+    ],
     // After a cd on the same line, the refusal says which cd is not refused.
     [
         'cd /tmp && git status',
