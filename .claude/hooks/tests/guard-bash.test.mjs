@@ -79,10 +79,19 @@ const allowed = [
     'git log --author "$HOME" -1',
     'git log --grep "~/.config" -1',
     'git commit -m "~/.config is now honoured"',
+    // A short option that takes text also ends a bundle.
+    'git commit -am "~/.config x"',
+    'git log -nS "~" --oneline',
+    'git grep -ne ~/x',
     // `~` inside a revision is not the home folder.
     'git diff HEAD~1 -- README.md',
     // sudo without -i, -D or -R stays where it is.
     'sudo -u root git log -1',
+    'sudo --user=root git log -1',
+    'sudo -u root -- git log -1',
+    'sudo --preserve-env git log -1',
+    // toolbox run keeps the caller's folder: only the git command is checked.
+    'toolbox run git status',
     // Only the exact names are refused: a longer name that starts or ends
     // with HOME, or a declaration that assigns nothing, is ordinary work.
     'HOMEBREW_NO_AUTO_UPDATE=1 git status',
@@ -871,7 +880,6 @@ const blockedLocal = [
     ['sudo --login git log -1', 'may move the shell out of this checkout'],
     ['run0 --chdir=/ git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
     ['chroot / git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
-    ['toolbox run git diff -- x .env', 'may move the shell out of this checkout'],
     ['machinectl shell .host /usr/bin/git diff -- .bashrc x', 'may move the shell out of this checkout'],
     ['firejail --private-cwd git diff -- x .env', 'may move the shell out of this checkout'],
     // The home folder is outside the checkout, spelled with or without braces.
@@ -882,6 +890,16 @@ const blockedLocal = [
     ['git diff ${HOME}/.bashrc README.md', 'under the home folder'],
     ['git diff -- ~/.bashrc ~/.profile', 'under the home folder'],
     ['git blame --ignore-revs-file=$HOME/revs README.md', 'under the home folder'],
+    // -m is text only where it gives a message; here it is --line-prefix's value.
+    ['git diff --line-prefix -m ~/secret README.md', 'under the home folder'],
+    ['git diff -S ~/secret README.md', 'under the home folder'],
+    // A grep pattern file, in a bundle, attached or as a long option.
+    ['git grep -nf ~/secret', 'under the home folder'],
+    ['git grep -nf$HOME/secret', 'under the home folder'],
+    ['git grep --file ~/secret', 'under the home folder'],
+    // blame -S reads a revisions file and prints its lines in errors.
+    ['git blame -S .env README.md', 'reads a chosen file'],
+    ['git annotate -wS .env README.md', 'reads a chosen file'],
     ['busybox git diff --no-index /dev/null .env', '`busybox` runs a command'],
     ['GIT_EXTERNAL_DIFF=x setarch x86_64 git diff', '`setarch` runs a command'],
     ['setarch x86_64 npm test -- --require ./x.js', '`setarch` runs a command'],

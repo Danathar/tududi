@@ -86,7 +86,7 @@
 //     run that is refused on its own, and more than 8 checked commands behind
 //     one program.
 //   - git, node or npm behind systemd-run, flatpak-spawn, bwrap, nsenter,
-//     run0, chroot, toolbox, machinectl or firejail (also behind another
+//     run0, chroot, machinectl or firejail (also behind another
 //     program: `prlimit bwrap ... git`), behind `sudo -i`/`-D`/`-R`, and
 //     git, node or npm in a session whose shell directory (the payload's
 //     `cwd`) is outside the checkout: they run outside it, like the shell's
@@ -216,7 +216,7 @@ const READ_AS_UNLISTED = new Set(['nsenter', 'setpriv', 'chroot', 'busybox']);
 // they are given. A checked command behind one is read as one that runs after
 // leaving the checkout (see checkUnlistedProgram()).
 const LEAVES_CHECKOUT = new Set([
-    'systemd-run', 'flatpak-spawn', 'bwrap', 'nsenter', 'run0', 'chroot', 'toolbox', 'machinectl', 'firejail',
+    'systemd-run', 'flatpak-spawn', 'bwrap', 'nsenter', 'run0', 'chroot', 'machinectl', 'firejail',
 ]);
 // Wrappers that are looked through to the command they run (env, nice,
 // timeout, xargs, sudo, time, ...).
@@ -707,6 +707,9 @@ function checkGitFileOptions(sub, rest) {
                 return blockLocal(`Blocked: \`git ${sub} -o\` writes files at a chosen path.`);
             }
             for (const ch of a.slice(1)) {
+                if (ch === 'S' && (sub === 'blame' || sub === 'annotate')) {
+                    return blockLocal(`Blocked: \`git ${sub} -S\` reads a chosen file and prints its lines in errors.`);
+                }
                 if (ch === 'O') return blockLocal(`Blocked: \`git ${sub} -O\` reads a chosen file (--orderfile) or runs a program (grep --open-files-in-pager).`);
                 if (GIT_SHORT_VALUED.includes(ch)) break;
             }
@@ -753,8 +756,32 @@ const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$HOME|\$\{HOME(?:[:#%/^,@+=?-][^}]*)?\}
 // file: `git log --author="$HOME"` names no file (#640).
 const TEXT_VALUED_OPTION = /^--(?:author|committer|grep|message|format|pretty)=/;
 // The same options spelled with their value as the next word, plus the short
-// ones: `git commit -m "~/.config ..."`, `git log -S '$HOME'`.
-const TEXT_VALUED_BEFORE = new Set(['-m', '-S', '-G', '-e', '--grep', '--author', '--committer', '--message']);
+// ones: `git commit -m "~/.config ..."`, `git log -S '$HOME'`. Only for the
+// subcommands where the option takes text: elsewhere the same letter is a
+// flag (`git diff -m`) or another option's value (`git diff --line-prefix -m
+// ~/x`), and the word after it is an operand. The short letters also end a
+// bundle (`git commit -am`, `git log -nS`). `git diff -S`/`-G` are left out:
+// a diff can read a file outside the checkout.
+const TEXT_VALUED_BEFORE = new Map([
+    ['commit', { short: 'm', long: ['--message', '--author'] }],
+    ['merge', { short: 'm', long: ['--message'] }],
+    ['tag', { short: 'm', long: ['--message'] }],
+    ['notes', { short: 'm', long: ['--message'] }],
+    ['stash', { short: 'm', long: ['--message'] }],
+    ['grep', { short: 'e', long: [] }],
+    ...['log', 'show', 'whatchanged', 'shortlog', 'rev-list'].map((sub) => [
+        sub,
+        { short: 'SG', long: ['--grep', '--author', '--committer'] },
+    ]),
+]);
+
+/** Whether `a` is an option of `git sub` whose value, the next word, is text. */
+function takesTextNext(sub, a) {
+    const t = TEXT_VALUED_BEFORE.get(sub);
+    if (!t) return false;
+    if (t.long.includes(a)) return true;
+    return /^-[a-zA-Z]+$/.test(a) && t.short.includes(a[a.length - 1]);
+}
 // git's global options whose value is the next word (see checkGit()).
 const GIT_GLOBAL_WITH_VALUE = ['-C', '-c', '--namespace', '--config-env', '--attr-source'];
 
@@ -772,7 +799,9 @@ function checkHomeOperand(args) {
     if (args[i] === 'grep') {
         for (let k = i + 1; k < args.length; k++) {
             if (args[k] === '--') break;
-            if (['-e', '-f', '--and', '--or', '--not'].includes(args[k]) || /^-[ef]./.test(args[k])) break;
+            // Any short bundle with e or f gives the pattern (`-ne PAT`, `-nf FILE`),
+            // and so may a long option starting --f (`--file FILE`) or --regexp.
+            if (['--and', '--or', '--not'].includes(args[k]) || /^-[^-]*[ef]|^--(?:f|r)/.test(args[k])) break;
             if (!args[k].startsWith('-')) {
                 grepPattern = k;
                 break;
@@ -787,7 +816,13 @@ function checkHomeOperand(args) {
             break;
         }
         if (k === grepPattern) continue;
-        if (TEXT_VALUED_BEFORE.has(a)) {
+        // `git grep -nf$HOME/x`: the pattern file attached to an f bundle.
+        const grepFile = args[i] === 'grep' ? /^-[^-e]*f(.+)$/.exec(a) : null;
+        if (grepFile && HOME_OPERAND.test(grepFile[1])) {
+            operand = grepFile[1];
+            break;
+        }
+        if (takesTextNext(args[i], a)) {
             k++;
             continue;
         }
