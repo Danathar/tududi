@@ -72,6 +72,7 @@ const allowed = [
     'declare i=1; git log -1',
     'TZ=UTC; git log -1',
     'git log --author="$HOME" -1',
+    'git log --grep=~ -1',
     // Only the exact names are refused: a longer name that starts or ends
     // with HOME, or a declaration that assigns nothing, is ordinary work.
     'HOMEBREW_NO_AUTO_UPDATE=1 git status',
@@ -854,6 +855,7 @@ const blockedLocal = [
     ['git diff -- "$HOME/.bashrc" README.md', 'under the home folder'],
     ['git diff ${HOME}/.bashrc README.md', 'under the home folder'],
     ['git diff -- ~/.bashrc ~/.profile', 'under the home folder'],
+    ['git blame --ignore-revs-file=$HOME/revs README.md', 'under the home folder'],
     ['busybox git diff --no-index /dev/null .env', '`busybox` runs a command'],
     ['GIT_EXTERNAL_DIFF=x setarch x86_64 git diff', '`setarch` runs a command'],
     ['setarch x86_64 npm test -- --require ./x.js', '`setarch` runs a command'],

@@ -715,6 +715,9 @@ function blockSettingsEnvOverwrite(what) {
 // A git operand that starts with the home folder, spelled `$HOME`, `${HOME}` or `~`
 // (also as the value of a long option, `--file=$HOME/x`).
 const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME\}?|~)(?:\/|$)/;
+// Long options whose value git reads as text to match or print, never as a
+// file: `git log --author="$HOME"` names no file (#640).
+const TEXT_VALUED_OPTION = /^--(?:author|committer|grep|message|format|pretty)=/;
 
 /**
  * The refusal for a git operand that names a file under the home folder, or
@@ -723,7 +726,7 @@ const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME\}?|~)(?:\/|$)/;
  * (`git diff -- "$HOME/.bashrc" README.md`).
  */
 function checkHomeOperand(args) {
-    const operand = args.find((a) => HOME_OPERAND.test(a));
+    const operand = args.find((a) => HOME_OPERAND.test(a) && !TEXT_VALUED_OPTION.test(a));
     if (operand === undefined) return null;
     return blockLocal(
         `Blocked: \`git ... ${operand}\` names a file under the home folder, outside this checkout; the shell expands it ` +
