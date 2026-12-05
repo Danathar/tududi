@@ -727,6 +727,161 @@ describe('TaskRow', () => {
         expect(toggleMock).not.toHaveBeenCalled();
     });
 
+    describe('checking blockers again before completing (#744)', () => {
+        const fetchMock = tasksService.fetchTaskByUid as jest.Mock;
+        const toggleMock = tasksService.toggleTaskCompletion as jest.Mock;
+        const updateTaskMock = tasksService.updateTask as jest.Mock;
+        beforeEach(() => {
+            fetchMock.mockReset();
+            toggleMock.mockReset();
+            updateTaskMock.mockReset();
+        });
+
+        it('completes without asking when the server no longer counts a blocker', async () => {
+            const parent = baseTask({ is_blocked: true, blocked_by_count: 1 });
+            fetchMock.mockResolvedValue({
+                ...parent,
+                is_blocked: false,
+                blocked_by_count: 0,
+            });
+            toggleMock.mockResolvedValue({ ...parent, status: 'done' });
+
+            renderRow(parent);
+            fireEvent.click(
+                screen.getByRole('button', { name: 'complete Buy tickets' })
+            );
+
+            await waitFor(() => expect(toggleMock).toHaveBeenCalled());
+            expect(fetchMock).toHaveBeenCalledWith('task-1');
+            expect(
+                screen.queryByText('Task is blocked')
+            ).not.toBeInTheDocument();
+        });
+
+        it('still asks when the blocker check fails, and logs the failure', async () => {
+            const errorSpy = jest
+                .spyOn(console, 'error')
+                .mockImplementation(() => {});
+            fetchMock.mockRejectedValue(new Error('offline'));
+
+            renderRow(baseTask({ is_blocked: true, blocked_by_count: 1 }));
+            fireEvent.click(
+                screen.getByRole('button', { name: 'complete Buy tickets' })
+            );
+
+            expect(
+                await screen.findByText('Task is blocked')
+            ).toBeInTheDocument();
+            expect(toggleMock).not.toHaveBeenCalled();
+            expect(errorSpy).toHaveBeenCalledWith(
+                'Error refreshing blocked state:',
+                expect.any(Error)
+            );
+            errorSpy.mockRestore();
+        });
+
+        it('asks without fetching when the task has no uid', async () => {
+            renderRow(
+                baseTask({
+                    uid: undefined,
+                    is_blocked: true,
+                    blocked_by_count: 1,
+                })
+            );
+            fireEvent.click(
+                screen.getByRole('button', { name: 'complete Buy tickets' })
+            );
+
+            expect(
+                await screen.findByText('Task is blocked')
+            ).toBeInTheDocument();
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it('checks the task the row shows now after it is given another task', async () => {
+            fetchMock.mockResolvedValue(
+                baseTask({
+                    id: 3,
+                    uid: 'task-2',
+                    is_blocked: true,
+                    blocked_by_count: 1,
+                })
+            );
+            const { rerender } = renderRow(baseTask());
+            rerender(
+                <TaskRowExpansionProvider>
+                    <TaskRow
+                        task={baseTask({ id: 3, uid: 'task-2' })}
+                        projects={[]}
+                        onTaskUpdate={jest.fn().mockResolvedValue(undefined)}
+                        onTaskDelete={jest.fn()}
+                    />
+                </TaskRowExpansionProvider>
+            );
+
+            window.dispatchEvent(
+                new CustomEvent(tasksService.TASK_RELATIONS_CHANGED_EVENT, {
+                    detail: { taskUids: ['task-2'] },
+                })
+            );
+
+            expect(
+                await screen.findByTestId('task-blocked-badge')
+            ).toBeInTheDocument();
+            expect(fetchMock).toHaveBeenCalledWith('task-2');
+            expect(fetchMock).not.toHaveBeenCalledWith('task-1');
+        });
+
+        it('checks blockers again when the changed subtask is not the first one', async () => {
+            const first = baseTask({
+                id: 2,
+                uid: 'sub-1',
+                name: 'Book hotel',
+                status: 'done',
+            });
+            const second = baseTask({
+                id: 3,
+                uid: 'sub-2',
+                name: 'Pack bags',
+                status: 'not_started',
+            });
+            updateTaskMock.mockResolvedValue({ ...second, status: 'done' });
+            fetchMock.mockResolvedValue(baseTask());
+
+            renderRow(baseTask({ subtasks: [first, second] }));
+            fireEvent.click(screen.getByTitle('Show subtasks'));
+            const donePicks = await screen.findAllByLabelText('pick done');
+            fireEvent.click(donePicks[donePicks.length - 1]);
+
+            await waitFor(() =>
+                expect(fetchMock).toHaveBeenCalledWith('task-1')
+            );
+        });
+
+        it('does not check blockers when a subtask is saved with the same status', async () => {
+            const subtask = baseTask({
+                id: 2,
+                uid: 'sub-1',
+                name: 'Book hotel',
+                status: 'in_progress',
+            });
+            updateTaskMock.mockResolvedValue(subtask);
+
+            renderRow(baseTask({ subtasks: [subtask] }));
+            fireEvent.click(screen.getByTitle('Show subtasks'));
+            const picks = await screen.findAllByLabelText('pick in_progress');
+            fireEvent.click(picks[picks.length - 1]);
+
+            await waitFor(() =>
+                expect(updateTaskMock).toHaveBeenCalledWith('sub-1', {
+                    status: 'in_progress',
+                })
+            );
+            await act(async () => {});
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+    });
+
     describe('status picked on a subtask row (#1914)', () => {
         const updateTaskMock = tasksService.updateTask as jest.Mock;
         beforeEach(() => updateTaskMock.mockReset());
