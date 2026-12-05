@@ -85,12 +85,16 @@
 //     script -c, nsenter, setpriv, busybox, ...), a checked command it would
 //     run that is refused on its own, and more than 8 checked commands behind
 //     one program.
-//   - git, node or npm behind systemd-run, flatpak-spawn, bwrap or nsenter, and
+//   - git, node or npm behind systemd-run, flatpak-spawn, bwrap, nsenter,
+//     run0, chroot, toolbox, machinectl or firejail (also behind another
+//     program: `prlimit bwrap ... git`), behind `sudo -i`/`-D`/`-R`, and
 //     git, node or npm in a session whose shell directory (the payload's
 //     `cwd`) is outside the checkout: they run outside it, like the shell's
 //     spelling of `git -C DIR` after a `cd`.
-//   - a git operand that starts with $HOME, ${HOME} or ~: a file outside the
-//     checkout, read by git as a plain file.
+//   - a git operand that starts with $HOME, ${HOME}, ${HOME:-...}, ~ or ~name:
+//     a file outside the checkout, read by git as a plain file. The text after
+//     -m, -S, -G, -e, --grep, --author, --committer and --message, and the
+//     `git grep` pattern, is text, not a file, and is not checked.
 //   - a script a shell would run that is refused on its own: a `-c` string,
 //     fish's -c/--command/-C/--init-command strings, and, for a shell with no
 //     script operand, the heredoc, here-string or echo/printf text fed to it
@@ -211,7 +215,9 @@ const READ_AS_UNLISTED = new Set(['nsenter', 'setpriv', 'chroot', 'busybox']);
 // --directory=` / `--env=`, `bwrap --chdir`, `nsenter --wd`), whatever options
 // they are given. A checked command behind one is read as one that runs after
 // leaving the checkout (see checkUnlistedProgram()).
-const LEAVES_CHECKOUT = new Set(['systemd-run', 'flatpak-spawn', 'bwrap', 'nsenter']);
+const LEAVES_CHECKOUT = new Set([
+    'systemd-run', 'flatpak-spawn', 'bwrap', 'nsenter', 'run0', 'chroot', 'toolbox', 'machinectl', 'firejail',
+]);
 // Wrappers that are looked through to the command they run (env, nice,
 // timeout, xargs, sudo, time, ...).
 const STEPPED_OVER = new Set([...WRAPPERS].filter((w) => !OPAQUE_WRAPPERS.has(w) && !READ_AS_UNLISTED.has(w)));
@@ -239,6 +245,32 @@ const SUDO_GETOPT = {
         'command-timeout', 'other-user', 'user',
     ],
 };
+
+/**
+ * The sudo option that starts the command in another folder (`-i`/`--login`
+ * in the target user's home, `-D`/`--chdir`, `-R`/`--chroot`) among w[1..idx),
+ * or null.
+ */
+function sudoLeaves(w, idx) {
+    for (let k = 1; k < idx; k++) {
+        const a = w[k];
+        if (isAssignment(a) || !a.startsWith('-') || a === '-' || a === '--') continue;
+        if (a.startsWith('--')) {
+            const name = a.slice(2).split('=')[0];
+            const hit = ['login', 'chdir', 'chroot'].find((l) => name.length > 0 && l.startsWith(name));
+            if (hit) return `sudo --${hit}`;
+            continue;
+        }
+        for (let j = 1; j < a.length; j++) {
+            if ('iDR'.includes(a[j])) return `sudo -${a[j]}`;
+            if (SUDO_GETOPT.optional.includes(a[j]) || SUDO_GETOPT.value.includes(a[j])) {
+                if (SUDO_GETOPT.value.includes(a[j]) && j + 1 === a.length) k++;
+                break;
+            }
+        }
+    }
+    return null;
+}
 
 /** Index of the command sudo runs, past its options, their values and NAME=value words, or -1. */
 function sudoTarget(w) {
@@ -714,10 +746,17 @@ function blockSettingsEnvOverwrite(what) {
 
 // A git operand that starts with the home folder, spelled `$HOME`, `${HOME}` or `~`
 // (also as the value of a long option, `--file=$HOME/x`).
-const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$\{?HOME\}?|~)(?:\/|$)/;
+// `~name` is that user's home (the current user's own name included), and
+// `${HOME:-/}` and the other `${HOME<operator>...}` forms expand to it too.
+const HOME_OPERAND = /^(?:--[\w-]+=)?(?:\$HOME|\$\{HOME(?:[:#%/^,@+=?-][^}]*)?\}|~[\w.-]*)(?:\/|$)/;
 // Long options whose value git reads as text to match or print, never as a
 // file: `git log --author="$HOME"` names no file (#640).
 const TEXT_VALUED_OPTION = /^--(?:author|committer|grep|message|format|pretty)=/;
+// The same options spelled with their value as the next word, plus the short
+// ones: `git commit -m "~/.config ..."`, `git log -S '$HOME'`.
+const TEXT_VALUED_BEFORE = new Set(['-m', '-S', '-G', '-e', '--grep', '--author', '--committer', '--message']);
+// git's global options whose value is the next word (see checkGit()).
+const GIT_GLOBAL_WITH_VALUE = ['-C', '-c', '--namespace', '--config-env', '--attr-source'];
 
 /**
  * The refusal for a git operand that names a file under the home folder, or
@@ -726,7 +765,37 @@ const TEXT_VALUED_OPTION = /^--(?:author|committer|grep|message|format|pretty)=/
  * (`git diff -- "$HOME/.bashrc" README.md`).
  */
 function checkHomeOperand(args) {
-    const operand = args.find((a) => HOME_OPERAND.test(a) && !TEXT_VALUED_OPTION.test(a));
+    let i = 0;
+    while (i < args.length && args[i].startsWith('-')) i += GIT_GLOBAL_WITH_VALUE.includes(args[i]) ? 2 : 1;
+    // `git grep PATTERN`: the first operand is the pattern unless -e or -f gives it.
+    let grepPattern = -1;
+    if (args[i] === 'grep') {
+        for (let k = i + 1; k < args.length; k++) {
+            if (args[k] === '--') break;
+            if (['-e', '-f', '--and', '--or', '--not'].includes(args[k]) || /^-[ef]./.test(args[k])) break;
+            if (!args[k].startsWith('-')) {
+                grepPattern = k;
+                break;
+            }
+        }
+    }
+    let operand;
+    for (let k = i; k < args.length; k++) {
+        const a = args[k];
+        if (a === '--') {
+            operand = args.slice(k + 1).find((x) => HOME_OPERAND.test(x));
+            break;
+        }
+        if (k === grepPattern) continue;
+        if (TEXT_VALUED_BEFORE.has(a)) {
+            k++;
+            continue;
+        }
+        if (HOME_OPERAND.test(a) && !TEXT_VALUED_OPTION.test(a)) {
+            operand = a;
+            break;
+        }
+    }
     if (operand === undefined) return null;
     return blockLocal(
         `Blocked: \`git ... ${operand}\` names a file under the home folder, outside this checkout; the shell expands it ` +
@@ -1210,12 +1279,23 @@ function opaqueWrapperCommand(w) {
  * value that reads as a checked command (`uname -- git diff --no-index a b`)
  * is refused too.
  */
+/**
+ * The state for a command at w[n] behind a program: one that has left the
+ * checkout when any word ahead of it names a program in LEAVES_CHECKOUT, the
+ * outer program or one it runs (`prlimit systemd-run --user git ...`).
+ */
+function leavingState(w, n, state) {
+    if (state.leftCheckout !== undefined) return state;
+    for (let k = 0; k < n; k++) {
+        const name = basename(unquoted(w[k]));
+        if (LEAVES_CHECKOUT.has(name)) return Object.assign(Object.create(state), { leftCheckout: name });
+    }
+    return state;
+}
+
 function checkUnlistedProgram(w, inlineEnv, state) {
     const cmd = w[0];
     if (ARGUMENT_ONLY_PROGRAMS.has(cmd)) return null;
-    if (LEAVES_CHECKOUT.has(basename(cmd)) && state.leftCheckout === undefined) {
-        state = Object.assign(Object.create(state), { leftCheckout: basename(cmd) });
-    }
     const env = Object.entries(inlineEnv).map(([name, value]) => `${name}=${value}`);
     let checked = 0;
     for (let n = 1; n < w.length; n++) {
@@ -1235,7 +1315,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
             }
             let start = n;
             while (start > 1 && isAssignment(w[start - 1])) start--;
-            refusal = checkSegment([...env, ...w.slice(start, n), word, ...w.slice(n + 1)], state);
+            refusal = checkSegment([...env, ...w.slice(start, n), word, ...w.slice(n + 1)], leavingState(w, n, state));
         }
         if (!refusal) {
             for (const text of commandStrings(w[n])) {
@@ -1245,7 +1325,7 @@ function checkUnlistedProgram(w, inlineEnv, state) {
                 // checked command.
                 for (const candidate of new Set([text, unquoted(text)])) {
                     if (checkedNameIn(candidate) === null) continue;
-                    refusal = checkCommand(candidate, state);
+                    refusal = checkCommand(candidate, leavingState(w, n, state));
                     if (refusal) break;
                 }
                 if (refusal) break;
@@ -1267,6 +1347,10 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 // Segment / command analysis
 // ---------------------------------------------------------------------------
 
+// What startState() records when the session's shell directory is already
+// outside the checkout.
+const EARLIER_CD = "an earlier call's cd";
+
 /** The refusal for a checked command that runs after a `cd` that may have left the checkout, or null. */
 function blockAfterDirectoryChange(cmd, state) {
     if (state.leftCheckout === undefined) return null;
@@ -1274,9 +1358,12 @@ function blockAfterDirectoryChange(cmd, state) {
         `Blocked: \`${state.leftCheckout}\` may move the shell out of this checkout before \`${cmd}\` runs, and every ` +
             'operand check here resolves paths against the checkout: `cd /some/dir && git diff -- a.env b` passed ' +
             'as two in-tree operands, then git ran outside any repository, fell back to --no-index on its own ' +
-            'and printed both files. It is the shell\'s spelling of `git -C DIR`. A cd to the project root ' +
-            '(`cd "$CLAUDE_PROJECT_DIR"`) or into a literal relative path inside the checkout (`cd tests`) is ' +
-            'not refused; otherwise run the command from the checkout and name the paths.'
+            'and printed both files. It is the shell\'s spelling of `git -C DIR`. ' +
+            (state.leftCheckout === EARLIER_CD
+                ? 'The shell is already outside the checkout: run `cd "$CLAUDE_PROJECT_DIR"` as a Bash call of its ' +
+                  'own first, then run this command.'
+                : 'A cd to the project root (`cd "$CLAUDE_PROJECT_DIR"`) or into a literal relative path inside the ' +
+                  'checkout (`cd tests`) is not refused; otherwise run the command from the checkout and name the paths.')
     );
 }
 
@@ -1420,6 +1507,10 @@ function checkSegment(words, state) {
         // only of wildcards in the wrapper's command position (`nice * diff`)
         // is refused above.
         const idx = cmd === 'sudo' ? sudoTarget(w) : wrapperTarget(w);
+        if (cmd === 'sudo' && idx !== -1 && state.leftCheckout === undefined) {
+            const left = sudoLeaves(w, idx);
+            if (left !== null) state = Object.assign(Object.create(state), { leftCheckout: left });
+        }
         for (const x of w.slice(1, idx === -1 ? w.length : idx)) if (isAssignment(x)) assign(x);
         if (idx === -1) return checkCodeEnv(Object.keys(inlineEnv));
         // Any xargs on the way to the real command counts, so an outer wrapper
@@ -1641,7 +1732,7 @@ export function startState(cwd) {
     } catch {
         // Cannot tell: fall through and treat it as outside.
     }
-    return { leftCheckout: "an earlier call's cd" };
+    return { leftCheckout: EARLIER_CD };
 }
 
 /**

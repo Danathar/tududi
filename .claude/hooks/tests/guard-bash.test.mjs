@@ -73,6 +73,16 @@ const allowed = [
     'TZ=UTC; git log -1',
     'git log --author="$HOME" -1',
     'git log --grep=~ -1',
+    // Search patterns and messages are text, not files, in any spelling.
+    "git grep -n '$HOME' -- scripts",
+    "git log -S '$HOME' --oneline",
+    'git log --author "$HOME" -1',
+    'git log --grep "~/.config" -1',
+    'git commit -m "~/.config is now honoured"',
+    // `~` inside a revision is not the home folder.
+    'git diff HEAD~1 -- README.md',
+    // sudo without -i, -D or -R stays where it is.
+    'sudo -u root git log -1',
     // Only the exact names are refused: a longer name that starts or ends
     // with HOME, or a declaration that assigns nothing, is ordinary work.
     'HOMEBREW_NO_AUTO_UPDATE=1 git status',
@@ -851,7 +861,23 @@ const blockedLocal = [
     ['bwrap --bind / / --chdir /tmp git diff -- x .env', 'may move the shell out of this checkout'],
     ['bwrap --dev-bind / / --chdir=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
     ['nsenter --wd=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    // Behind another program, or behind a sudo that changes folder.
+    ['prlimit systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519', 'may move the shell out of this checkout'],
+    ['setarch x86_64 bwrap --bind / / --chdir /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['setpriv --no-new-privs flatpak-spawn --host --directory=/tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['strace -f -o log bwrap --bind / / --chdir /tmp git diff -- x .env', 'may move the shell out of this checkout'],
+    ['sudo -i git diff -- .bashrc .ssh/id_ed25519', 'may move the shell out of this checkout'],
+    ['sudo -D / git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
+    ['sudo --login git log -1', 'may move the shell out of this checkout'],
+    ['run0 --chdir=/ git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
+    ['chroot / git diff -- etc/passwd README.md', 'may move the shell out of this checkout'],
+    ['toolbox run git diff -- x .env', 'may move the shell out of this checkout'],
+    ['machinectl shell .host /usr/bin/git diff -- .bashrc x', 'may move the shell out of this checkout'],
+    ['firejail --private-cwd git diff -- x .env', 'may move the shell out of this checkout'],
     // The home folder is outside the checkout, spelled with or without braces.
+    ['git diff -- ~root/.bashrc README.md', 'under the home folder'],
+    ['git diff -- "${HOME:-/}/.bashrc" README.md', 'under the home folder'],
+    ['git log -1 -- ~/.bashrc', 'under the home folder'],
     ['git diff -- "$HOME/.bashrc" README.md', 'under the home folder'],
     ['git diff ${HOME}/.bashrc README.md', 'under the home folder'],
     ['git diff -- ~/.bashrc ~/.profile', 'under the home folder'],
@@ -1004,6 +1030,19 @@ test('a command still being read past the budget is refused, not left to the hoo
     assert.match(r.stderr, /could not finish checking the command within/);
     // The budget is reset after each decision.
     assert.equal(decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } })).code, 0);
+});
+
+test('outside the checkout, the refusal says to cd back in a call of its own, and that call is allowed', () => {
+    const dir = mkdtempSync(join('/var/tmp', 'guard-bash-cwd-'));
+    try {
+        const ask = (command) => decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: dir }));
+        const r = ask('cd "$CLAUDE_PROJECT_DIR" && git status');
+        assert.equal(r.code, 2);
+        assert.match(r.stderr, /run `cd "\$CLAUDE_PROJECT_DIR"` as a Bash call of its own first/);
+        assert.equal(ask('cd "$CLAUDE_PROJECT_DIR"').code, 0);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test('hook still blocks when invoked through a symlinked path', () => {
