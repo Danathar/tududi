@@ -293,9 +293,11 @@ const Navbar: React.FC<NavbarProps> = ({
                                 className="absolute right-0 top-full mt-2 min-w-48 w-max max-md:max-w-[calc(100vw-24px)] bg-white dark:bg-gray-800 rounded-md shadow-lg py-1 border border-gray-200 dark:border-gray-700"
                             >
                                 {currentUser?.email && (
-                                    <div className="px-4 py-2 max-md:min-h-12 max-md:text-[17px] max-md:break-words text-sm text-gray-600 dark:text-gray-400 border-b border-gray-200 dark:border-gray-600 flex items-center">
-                                        <EnvelopeIcon className="h-4 w-4 max-md:h-5 max-md:w-5 mr-2" />
-                                        {currentUser.email}
+                                    <div className="px-4 py-2 max-md:min-h-12 max-md:text-[17px] text-sm text-gray-600 dark:text-gray-400 border-b border-gray-200 dark:border-gray-600 flex items-center">
+                                        <EnvelopeIcon className="h-4 w-4 max-md:h-5 max-md:w-5 mr-2 shrink-0" />
+                                        <span className="min-w-0 break-all">
+                                            {currentUser.email}
+                                        </span>
                                     </div>
                                 )}
                                 {featureFlags.hosted && <PlanBadge />}
