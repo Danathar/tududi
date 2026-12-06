@@ -219,6 +219,9 @@ const allowed = [
     // A bare glob passes as the command it builds would, and a word made only
     // of wildcards is left alone where it is not the command name.
     'g?t status',
+    // It is read as that command itself, not as a program in front of it, so a
+    // quoted command in an argument stays text.
+    "g?t commit -m 'git push --force'",
     'cat g?t',
     'ls *',
     'nice ls *',
