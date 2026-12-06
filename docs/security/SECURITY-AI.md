@@ -68,9 +68,20 @@ gh, node, npm or a shell anywhere behind `flock`, `watch`, `taskset`, `chrt`,
 options can move the command out of the checkout or hand it to a shell as one
 string, and in bypass or auto mode nothing prompts for them. Behind any other
 program (`setarch`, `prlimit`, `script -c`, ...), the command it would run is
-checked as though it stood alone, and a command the guard cannot finish
+checked as though it stood alone, with one exception: `systemd-run`,
+`flatpak-spawn`, `bwrap` and `nsenter` start their command in a folder and
+environment of their own choosing, so git, node or npm behind one is refused
+whatever the options, even when the command would pass alone. The guard does
+not tell a helper that runs from an argument with its name, so
+`xxd docs/bwrap git` is refused too. A command the guard cannot finish
 checking within five seconds is refused, since Claude Code runs a command whose
 hook times out or crashes. If a task needs one of those, the owner runs it.
+
+The guard also refuses git, node and npm when an earlier call's `cd` left the
+shell outside the checkout, or in a directory that cannot be resolved; run
+`cd "$CLAUDE_PROJECT_DIR"` as a Bash call of its own first. And it refuses a
+`git diff` word that starts with the home folder (`~`, `~name`, `$HOME`,
+`${HOME}`), which the shell expands to a path outside the checkout.
 
 The guard reads a command line through `.claude/hooks/shell-reader.mjs`, which
 splits words, resolves quotes, `$'...'`, braces, wildcards and wrappers the way

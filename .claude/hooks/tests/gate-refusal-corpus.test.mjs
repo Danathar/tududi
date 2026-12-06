@@ -16,12 +16,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = 'cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c';
+const CORPUS_SHA256 = '2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -33,7 +35,6 @@ const KNOWN_GAPS = new Set([
     'redirect-write-before-command',
     'stdin-redirect',
     'brace-expansion',
-    'tilde-operand',
     'command-substitution',
     'backtick-substitution',
     'wrapper-timeout',
@@ -84,11 +85,12 @@ function hookCommand() {
 }
 
 // Run the hook the way Claude Code does: the registered command, the tool
-// call as JSON on stdin. Exit 2, or a "deny" decision on stdout, refuses.
-function decide(command) {
+// call as JSON on stdin with the shell's directory as `cwd`. Exit 2, or a
+// "deny" decision on stdout, refuses.
+function decide(command, cwd = ROOT) {
     const result = spawnSync('bash', ['-c', hookCommand()], {
-        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
-        cwd: ROOT,
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd }),
+        cwd,
         env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT.replace(/\/$/, '') },
         encoding: 'utf8',
     });
@@ -134,12 +136,22 @@ test('every known gap names a reachable refuse row', () => {
 
 for (const row of corpus.rows.filter(applies)) {
     test(`${row.verdict} ${row.id}: ${row.command}`, () => {
-        const got = decide(row.command);
-        if (KNOWN_GAPS.has(row.id)) {
-            assert.equal(got, 'allow',
-                `the gate now refuses ${row.id}; remove it from KNOWN_GAPS`);
-        } else {
-            assert.equal(got, row.verdict, `${row.id}: ${row.why}`);
+        // `cwd: "outside"` runs the hook, and sends the payload's cwd, from a
+        // fresh directory outside the checkout, as the shell is after an
+        // earlier call's cd.
+        assert.ok(row.cwd === undefined || row.cwd === 'outside',
+            `${row.id} has an unsupported cwd: ${JSON.stringify(row.cwd)}`);
+        const outside = row.cwd === 'outside' ? mkdtempSync(join(tmpdir(), 'tududi-gate-refusal-cwd-')) : undefined;
+        try {
+            const got = decide(row.command, outside ?? ROOT);
+            if (KNOWN_GAPS.has(row.id)) {
+                assert.equal(got, 'allow',
+                    `the gate now refuses ${row.id}; remove it from KNOWN_GAPS`);
+            } else {
+                assert.equal(got, row.verdict, `${row.id}: ${row.why}`);
+            }
+        } finally {
+            if (outside) rmSync(outside, { recursive: true, force: true });
         }
     });
 }
