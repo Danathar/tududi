@@ -74,9 +74,6 @@ Entry format:
 - **Branch protection:** ruleset `protect main` (id 24817503) is active: pull
   requests only, `test-sqlite` and `test-postgres` required, branch up to date
   with `main`. See [../docs/branch-protection.md](../docs/branch-protection.md).
-- **Known failing frontend suites on `main`:** `MermaidDiagram.test.tsx`,
-  `MarkdownRenderer.publicLinks.test.tsx`, `roleLabels.test.ts`
-  (see [memory/known-frontend-test-failures.md](memory/known-frontend-test-failures.md)).
 - **Agent tooling:** all ACMM tickets #11-#48 are closed, by PRs #49-#57,
   #59 and #60 (outcomes and merge commits in
   [../docs/agent-tasks/2026-10-09.md](../docs/agent-tasks/2026-10-09.md)).
