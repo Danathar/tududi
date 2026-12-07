@@ -172,6 +172,12 @@ const allowed = [
     'git diff --stat HEAD~1',
     // Only a git diff operand reads a home-folder file; elsewhere $HOME is text.
     'git log -S "$HOME" -1',
+    // A git diff operand inside the checkout is a pathspec, and a revision
+    // resolves inside too (#753).
+    'git diff HEAD~1 HEAD',
+    'git diff main..feature -- README.md',
+    'git diff HEAD -- tests/../README.md',
+    `git diff -- ${fileURLToPath(new URL('../../../README.md', import.meta.url))}`,
     // A helper program's name after the checked command is only its argument.
     // Ahead of one, any word with that name is read as the helper.
     "script -qc 'git log -1 -- docs/bwrap'",
@@ -267,6 +273,9 @@ const allowed = [
     'declare FOO=GIT_CONFIG_COUNT',
     'declare FOO=1',
     'declare +x FOO=1',
+    // a harmless here-string stays allowed
+    'cat <<< "hello"',
+    'cat <<< "$(git log -1)"',
 ];
 
 const blocked = [
@@ -524,6 +533,25 @@ const blocked = [
     ['echo $(case esac in a|esac) gh pr merge 1;; esac)', 'no --repo'],
     ['echo $(case esac in a | esac) git push --force origin main;; esac)', 'force push'],
     ['echo $(case esac in (a|esac) gh pr merge 1;; esac)', 'no --repo'],
+    // `<<<` is a here-string, not a `<<` here-document, and the word after a redirection
+    // opens no `case`: bash still runs what these hide
+    ['cat <<< "$(git push --force origin main)"', 'force push'],
+    ['cat <<< $(git push --force origin main)', 'force push'],
+    ['cat <<<"$(git push --force origin main)"', 'force push'],
+    ['cat <<< `git push --force origin main`', 'force push'],
+    ['x=$(cat <<< E\n)\nE\ngit push origin main -f', 'force push'],
+    ['cat < <(git push --force origin main)', 'force push'],
+    ['x=$(<<< case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(<<E case x in\nE\n)\ngit push origin main -f', 'force push'],
+    ['x=$(< case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(> case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>& case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>| case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>\tcase x in)\ngit push origin main -f', 'force push'],
+    ['echo "$(tee >(cat); git push --force origin main)"', 'force push'],
+    ['echo "$(cat <(<f); git push --force origin main)"', 'force push'],
+    ['x=$(case x in x) cat;; esac<<<y)\ngit push origin main -f', 'force push'],
+    ['echo "$(true <|case y in y) git push --force origin main;; esac)"', 'force push'],
 ];
 
 // Code execution / file writes through auto-approved commands (#65, #69).
@@ -713,6 +741,14 @@ const blockedLocal = [
     ['git diff "${HOME:-/}/.bashrc" README.md', 'names a file under the home folder'],
     // The home folder itself, with nothing after it.
     ['git diff -- ~ README.md', 'names a file under the home folder'],
+    // The same read with the path written out, or climbing out with `..`:
+    // git diff falls back to --no-index and prints the file (#753).
+    ['git diff -- /home/someone/.bashrc README.md', 'names a path outside this checkout'],
+    ['git diff /root/.ssh/id_ed25519 README.md', 'names a path outside this checkout'],
+    ['git diff -- ../other-checkout/.env README.md', 'names a path outside this checkout'],
+    ['git diff -- tests/../../x README.md', 'names a path outside this checkout'],
+    ['git diff --stat /etc/hostname README.md', 'names a path outside this checkout'],
+    ['git diff /dev/null ./.env', 'names a path outside this checkout'],
     [
         'git diff "$HOME" README.md',
         'shell expands it before git runs, and git diff falls back to --no-index and prints it. ' +

@@ -95,6 +95,9 @@
 //   - a `git diff` operand that starts with the home folder (`~`, `~name`,
 //     `$HOME`, `${HOME}`): the shell expands it to a path outside the
 //     checkout, and git diff falls back to --no-index and prints the file.
+//   - any other `git diff` operand that resolves outside the checkout (a
+//     full path such as `/dev/null` or `/etc/hostname`, or one that climbs
+//     out with `..`), for the same reason (#753).
 //   - a script a shell would run that is refused on its own: a `-c` string,
 //     fish's -c/--command/-C/--init-command strings, and, for a shell with no
 //     script operand, the heredoc, here-string or echo/printf text fed to it
@@ -131,7 +134,7 @@
 // and the refusal of any git option that starts with `--out`, `--no-ind` or
 // `--orde` (see checkGitFileOptions()).
 
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
@@ -722,6 +725,48 @@ function blockSettingsEnvOverwrite(what) {
 // `${HOME}` and the `${HOME<operator>...}` forms (`${HOME:-/}`).
 const HOME_OPERAND = /^(?:~[\w.-]*|\$HOME|\$\{HOME(?:[:#%/^,@+=?-][^}]*)?\})(?:\/|$)/;
 
+// The first `git diff` operand that names a path outside the checkout, or
+// undefined. git diff falls back to --no-index when an operand points outside
+// the working tree and prints both files (`git diff /dev/null ./.env`,
+// `git diff -- /home/me/.ssh/id_ed25519 README.md`), so every operand is read:
+// the words after `--`, and the words before it that are not options. Each is
+// resolved from the project root, the shallowest folder inside the checkout,
+// so a `..` that climbs out from any folder in it is caught; symlinks are
+// resolved on the deepest part that exists. A revision (`HEAD~1`,
+// `main..feature`, `HEAD:path`) resolves inside and is allowed.
+function diffOperandOutside(rest) {
+    let root;
+    try {
+        root = realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+    } catch {
+        return rest.find((a) => a !== '--' && !a.startsWith('-'));
+    }
+    let options = true;
+    for (const a of rest) {
+        if (options && a === '--') {
+            options = false;
+            continue;
+        }
+        if (options && a.startsWith('-')) continue;
+        let head = resolve(root, a);
+        let tail = '';
+        for (;;) {
+            try {
+                head = realpathSync(head);
+                break;
+            } catch {
+                const parent = dirname(head);
+                if (parent === head) break;
+                tail = tail ? join(basename(head), tail) : basename(head);
+                head = parent;
+            }
+        }
+        const real = tail ? join(head, tail) : head;
+        if (real !== root && !real.startsWith(root + sep)) return a;
+    }
+    return undefined;
+}
+
 function checkGit(args, inlineEnv = {}, exported = {}) {
     // Walk global options to find the subcommand, vetting `-c key=value`.
     let i = 0;
@@ -785,6 +830,13 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
                 `Blocked: \`git diff ... ${home}\` names a file under the home folder, outside this checkout; the ` +
                     'shell expands it before git runs, and git diff falls back to --no-index and prints it. ' +
                     'Name files inside the checkout.'
+            );
+        }
+        const outside = diffOperandOutside(rest);
+        if (outside !== undefined) {
+            return blockLocal(
+                `Blocked: \`git diff ... ${outside}\` names a path outside this checkout; git diff falls back to ` +
+                    '--no-index and prints it as a plain file. Name files inside the checkout.'
             );
         }
     }

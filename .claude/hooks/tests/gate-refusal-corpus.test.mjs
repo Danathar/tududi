@@ -29,33 +29,12 @@ const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
 
 const KNOWN_GAPS = new Set([
-    'plain-file-two-operands',
-    'plain-file-after-dashdash',
     'redirect-write',
     'redirect-write-before-command',
     'stdin-redirect',
     'brace-expansion',
     'command-substitution',
     'backtick-substitution',
-    'wrapper-timeout',
-    'later-line',
-    'later-separator',
-    'unlisted-script-command-string',
-    // Each spells a name the gate reads (a wildcard or an extended glob group)
-    // in front of the plain two-operand `git diff /dev/null ./.env`, which is
-    // plain-file-two-operands above: the name is read, the command is allowed.
-    'name-bare-glob',
-    'unlisted-name-bare-glob',
-    'name-extglob-path',
-    'name-extglob-bare',
-    'unlisted-name-extglob',
-    'name-extglob-command-string',
-    'name-continuation-extglob-string',
-    // The gate reads this unquoted here-document body correctly (a write such
-    // as `git log --output=x` in the same substitution is refused, with or
-    // without the apostrophes). What it runs is the plain two-operand
-    // `git diff /dev/null .env`, which is plain-file-two-operands above.
-    'heredoc-unquoted-quote-parity',
 ]);
 
 // The command prefix each wildcard Bash(...) allow rule covers. The fleet
