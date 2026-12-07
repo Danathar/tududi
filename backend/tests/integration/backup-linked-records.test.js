@@ -571,6 +571,20 @@ describe('Backup of comments, plans, feeds, webhooks and orders', () => {
         expect(stats.webhooks).toEqual({ created: 0, skipped: 1 });
     });
 
+    it('skips feeds and webhooks when checking the signature fails', async () => {
+        const backup = await exportUserData(seeded.user.id);
+        await removeFeedsAndWebhooks(seeded.user.id);
+        jest.spyOn(secretCipher, 'verify').mockImplementation(() => {
+            throw new Error('signature check failed');
+        });
+
+        const stats = await importUserData(seeded.user.id, backup);
+
+        expect(secretCipher.verify).toHaveBeenCalled();
+        expect(stats.calendar_feeds).toEqual({ created: 0, skipped: 1 });
+        expect(stats.webhooks).toEqual({ created: 0, skipped: 1 });
+    });
+
     it('skips feeds and webhooks this instance cannot decrypt', async () => {
         const backup = await exportUserData(seeded.user.id);
         process.env[KEY_ENV] = 'a-different-instance-key';
