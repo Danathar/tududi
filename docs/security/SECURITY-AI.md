@@ -81,7 +81,16 @@ The guard also refuses git, node and npm when an earlier call's `cd` left the
 shell outside the checkout, or in a directory that cannot be resolved; run
 `cd "$CLAUDE_PROJECT_DIR"` as a Bash call of its own first. And it refuses a
 `git diff` word that starts with the home folder (`~`, `~name`, `$HOME`,
-`${HOME}`), which the shell expands to a path outside the checkout.
+`${HOME}`), which the shell expands to a path outside the checkout. It refuses
+any other `git diff` operand that resolves outside the checkout too, such as a
+full path elsewhere (`/dev/null` included), a `..` path that climbs out, or a path
+through a symlink that points out, since git diff then prints it as a plain
+file. Operands are the words after `--` and the words before it that do not
+start with `-`. That includes the word after `-S` or `-G`, so attach search text
+that looks like an outside path (`-S/api/v1`). A relative path is read
+from the project root, so `../x` typed in a subfolder is refused even when it
+would stay inside. If the project root cannot be resolved, a `git diff` with an
+operand is refused.
 
 The guard reads a command line through `.claude/hooks/shell-reader.mjs`, which
 splits words, resolves quotes, `$'...'`, braces, wildcards and wrappers the way
