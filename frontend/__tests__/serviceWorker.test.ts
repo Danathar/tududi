@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { waitFor } from '@testing-library/react';
 
 // Loads public/sw.js with small in-memory stand-ins for the service worker
 // globals (self, caches, indexedDB, fetch) so its handlers can be driven
@@ -208,7 +209,9 @@ describe('service worker auth responses', () => {
         sw.idb.add({ url: `${ORIGIN}/api/task/1`, method: 'PATCH' });
 
         const response = await sw.get(other);
-        await flush();
+        // The worker answers before it has cleared anything, so wait for the
+        // message it sends last rather than for a fixed time.
+        await waitFor(() => expect(sw.posted).toHaveLength(1));
 
         expect(response.status).toBe(401);
         expect(sw.caches.stores.has(API_CACHE)).toBe(false);
