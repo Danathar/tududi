@@ -85,8 +85,9 @@ shell outside the checkout, or in a directory that cannot be resolved; run
 any other `git diff` operand that resolves outside the checkout too, such as a
 full path elsewhere (`/dev/null` included), a `..` path that climbs out, or a path
 through a symlink that points out, since git diff then prints it as a plain
-file. Operands are the words after `--` and the words before it that are
-neither options nor the search text after `-S` or `-G`. A relative path is read
+file. Operands are the words after `--` and the words before it that do not
+start with `-`. That includes the word after `-S` or `-G`, so attach search text
+that looks like an outside path (`-S/api/v1`). A relative path is read
 from the project root, so `../x` typed in a subfolder is refused even when it
 would stay inside. If the project root cannot be resolved, a `git diff` with an
 operand is refused.

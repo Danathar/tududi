@@ -734,8 +734,11 @@ const HOME_OPERAND = /^(?:~[\w.-]*|\$HOME|\$\{HOME(?:[:#%/^,@+=?-][^}]*)?\})(?:\
 // undefined. git diff falls back to --no-index when an operand points outside
 // the working tree and prints both files (`git diff /dev/null ./.env`,
 // `git diff -- /home/me/.ssh/id_ed25519 README.md`), so every operand is read:
-// the words after `--`, and the words before it that are not options or the
-// search text of a bare -S or -G (`git diff -S /api/v1 HEAD`). Each is
+// the words after `--`, and the words before it that do not start with `-`.
+// The word after a bare -S or -G is read too: git takes that -S as the value of
+// a preceding option (`git diff --line-prefix -S /dev/null ./.env`), so the
+// next word can be a real operand. Search text that looks like an outside path
+// is written attached (`-S/api/v1`). Each is
 // resolved from the project root, the shallowest folder inside the checkout,
 // so a `..` that climbs out from any folder in it is caught; symlinks are
 // resolved on the deepest part that exists. A revision (`HEAD~1`,
@@ -748,20 +751,12 @@ function diffOperandOutside(rest) {
         return rest.find((a) => a !== '--' && !a.startsWith('-'));
     }
     let options = true;
-    let searchText = false;
     for (const a of rest) {
-        if (searchText) {
-            searchText = false;
-            continue;
-        }
         if (options && a === '--') {
             options = false;
             continue;
         }
-        if (options && a.startsWith('-')) {
-            searchText = a === '-S' || a === '-G';
-            continue;
-        }
+        if (options && a.startsWith('-')) continue;
         let head = resolve(root, a);
         let tail = '';
         for (;;) {

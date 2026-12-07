@@ -177,9 +177,9 @@ const allowed = [
     'git diff HEAD~1 HEAD',
     'git diff main..feature -- README.md',
     'git diff HEAD -- tests/../README.md',
-    // The word after a bare -S or -G is search text, not a path.
-    'git diff -S /api/v1 HEAD',
-    'git diff -G "// TODO" HEAD',
+    // Search text attached to -S or -G is part of the option, not a path.
+    'git diff -S/api/v1 HEAD',
+    'git diff -G"// TODO" HEAD',
     `git diff -- ${fileURLToPath(new URL('../../../README.md', import.meta.url))}`,
     // A helper program's name after the checked command is only its argument.
     // Ahead of one, any word with that name is read as the helper.
@@ -752,7 +752,14 @@ const blockedLocal = [
     ['git diff -- tests/../../x README.md', 'names a path outside this checkout'],
     ['git diff --stat /etc/hostname README.md', 'names a path outside this checkout'],
     ['git diff /dev/null ./.env', 'names a path outside this checkout'],
-    // Only one word is search text, and after `--` a -S is itself a path.
+    // git reads this -S or -G as the value of the option before it, so the
+    // next word is a real operand.
+    ['git diff --line-prefix -S /dev/null ./.env', 'names a path outside this checkout'],
+    ['git diff --src-prefix -G /dev/null ./.env', 'names a path outside this checkout'],
+    ['git diff --dst-prefix -S /dev/null ./.env', 'names a path outside this checkout'],
+    ['git diff -I -S /dev/null ./.env', 'names a path outside this checkout'],
+    // The word after a bare -S is read too, and after `--` a -S is itself a path.
+    ['git diff -S /api/v1 HEAD', 'names a path outside this checkout'],
     ['git diff -S needle /etc/hostname README.md', 'names a path outside this checkout'],
     ['git diff -- -S /etc/hostname', 'names a path outside this checkout'],
     [
