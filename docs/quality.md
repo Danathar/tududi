@@ -14,7 +14,7 @@ repository is a fork. All work happens here.").
 
 | signal | where it lives | what it tells you | blocks merge |
 |---|---|---|---|
-| `test-sqlite` job | [ci.yml](../.github/workflows/ci.yml) | frontend build with `tsc --noEmit` (`npm run build`); it keeps this name only because the ruleset requires that check, SQLite itself left with v2.0.0 | yes, required check, see [branch-protection.md](branch-protection.md) |
+| `test-sqlite` job | [ci.yml](../.github/workflows/ci.yml) | frontend build with `tsc --noEmit` (`npm run build`) and frontend unit tests (`npm run frontend:test`); it keeps this name only because the ruleset requires that check, SQLite itself left with v2.0.0 | yes, required check, see [branch-protection.md](branch-protection.md) |
 | `test-postgres` job | [ci.yml](../.github/workflows/ci.yml) | lint (`npm run lint`), bootstraps an empty PostgreSQL database, runs pending migrations, backend Jest on PostgreSQL (`npm run backend:test`) | yes, required check |
 | mutation check (`mutation` job) | [ci.yml](../.github/workflows/ci.yml), `scripts/mutation-check.mjs`, [stryker.config.mjs](../stryker.config.mjs), ledger [.mutation-survivors.json](../.mutation-survivors.json) | StrykerJS breaks the backend, frontend, `scripts/` and guard-hook source lines a pull request adds or changes, one small breakage at a time, and lists each one the tests still pass (`Survived`) or never run (`NoCoverage`), minus accepted survivors in the ledger. Skipped for upstream syncs (`chore: sync upstream`); see [Mutation check](#mutation-check) | no, advisory (`continue-on-error`) |
 | coverage gate | [coverage-gate.yml](../.github/workflows/coverage-gate.yml), thresholds in [.coverage-thresholds.json](../.coverage-thresholds.json) | coverage has not dropped below the recorded floor | no, not a required check |
@@ -28,7 +28,7 @@ repository is a fork. All work happens here.").
 | Auto-QA | [auto-qa.yml](../.github/workflows/auto-qa.yml), rules in [.github/auto-qa-tuning.json](../.github/auto-qa-tuning.json) | weekly coverage reading; when a floor can rise it opens or updates one tracking issue holding the proposed diff | no, report only |
 | Codex review | `chatgpt-codex-connector` comments on each PR | automated findings, `P0`-`P3` ([review-rubric.md](review-rubric.md)) | no, advisory |
 | e2e tests | `e2e/tests/` (Playwright), `npm run test:ui` | browser flows | no, not run in CI; run locally |
-| frontend unit tests | `frontend/__tests__/`, `npm run frontend:test` | component behaviour. `ci.yml` leaves them out; [coverage-gate.yml](../.github/workflows/coverage-gate.yml), `nightly-compliance.yml` and `auto-qa.yml` run them for their coverage numbers, with `continue-on-error` on that step | no, a failing test fails no job |
+| frontend unit tests | `frontend/__tests__/`, `npm run frontend:test` | component behaviour. The `test-sqlite` job in `ci.yml` runs them; [coverage-gate.yml](../.github/workflows/coverage-gate.yml), `nightly-compliance.yml` and `auto-qa.yml` also run them for their coverage numbers, with `continue-on-error` on that step | no check of its own; a failing test fails `test-sqlite` |
 | image publish | [docker-publish.yml](../.github/workflows/docker-publish.yml) | `ghcr.io/danathar/tududi` builds on push to `main` | no |
 
 The last column is the ruleset's answer
@@ -173,7 +173,7 @@ gh pr list --repo Danathar/tududi --state all --limit 500 \
 | | value | source |
 |---|---|---|
 | backend test suites | 267 suites; 3914 passed, 8 skipped, 0 failed | `npm test` on the upstream sync branch, reported in the body of PR #10, 2026-10-06 |
-| frontend unit tests | 815 passed, 3 failed (`roleLabels.test.ts`, `MarkdownRenderer.publicLinks.test.tsx`, `MermaidDiagram.test.tsx`), the three known failures on `main` | `npm run frontend:test`, same PR #10 body |
+| frontend unit tests | 815 passed, 3 failed (`roleLabels.test.ts`, `MarkdownRenderer.publicLinks.test.tsx`, `MermaidDiagram.test.tsx`), the three known failures on `main` at that date, fixed since ([#755](https://github.com/Danathar/tududi/issues/755)) | `npm run frontend:test`, same PR #10 body |
 | lint | 0 errors, 12 warnings (`jest/expect-expect` in existing backend tests) | `npm run lint`, same PR #10 body |
 | `ci.yml`, runs available on 2026-10-09 | 15 runs: 11 success, 1 failure, 3 without a conclusion (still running or cancelled) | command below |
 | PR acceptance | see the latest file in [metrics/](metrics/README.md) | `scripts/pr-metrics.mjs` |
@@ -194,12 +194,8 @@ conclusion is a run that had not finished or had been cancelled.
 
 ## Known weak spots
 
-- **CI does not run the e2e suite, and no job fails on a frontend unit test.**
-  `ci.yml` leaves the frontend unit tests out, and the workflows that run them
-  read only their coverage numbers, so a frontend regression can merge with a
-  green `ci.yml`. The frontend failures in the baseline above are fixed
-  ([#755](https://github.com/Danathar/tududi/issues/755)), so nothing now
-  stands in the way of making the suite a gate.
+- **CI does not run the e2e suite.** A regression that only a browser flow
+  shows can merge with a green `ci.yml`.
 - **Locale parity is unchecked.** English has the most keys in
   `public/locales/*/translation.json`; other locales lag and fall back to
   English. Nothing in CI reports it.

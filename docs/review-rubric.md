@@ -104,9 +104,9 @@ is [docs/database.md](database.md), "Writing migrations".
 - [ ] CI (`test-sqlite`, `test-postgres` and `agent-tooling`) is green **and
       the branch is current with `main`**. A green run on a stale branch says little about
       the merge result.
-- [ ] Known gap: `ci.yml` does not run `npm run frontend:test`, so frontend
-      test changes are only verified if the author reports running it. Ask for
-      the command and result in the PR body.
+- [ ] Known gap: CI does not run the browser flows (`npm run test:ui`), so a
+      change to them is only verified if the author reports running it. Ask
+      for the command and result in the PR body.
 
 ## 6. Frontend and translations
 

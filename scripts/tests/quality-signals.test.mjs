@@ -167,19 +167,30 @@ test('the frontend row says which workflows run the unit tests', () => {
     const running = runningIt('npm run frontend:test');
     assert.deepEqual(running, [
         'auto-qa.yml',
+        'ci.yml',
         'coverage-gate.yml',
         'nightly-compliance.yml',
     ]);
     for (const file of running) {
         assert.ok(r.tells.includes(file), file);
+    }
+    for (const file of running.filter((f) => f !== 'ci.yml')) {
         assert.match(
             workflow(file),
             /continue-on-error: true\n\s+run: npm run frontend:test:coverage/,
             `${file}: a failing frontend test now fails a job`
         );
     }
-    assert.match(r.tells, /`ci\.yml` leaves them out/);
-    assert.equal(r.blocks, 'no, a failing test fails no job');
+    // The required test-sqlite job is where a failing test stops a merge.
+    assert.ok(npmRuns('ci.yml', 'test-sqlite').includes('frontend:test'));
+    assert.doesNotMatch(
+        workflow('ci.yml').split('  mutation:\n')[0],
+        /continue-on-error/
+    );
+    assert.equal(
+        r.blocks,
+        'no check of its own; a failing test fails `test-sqlite`'
+    );
     assert.match(r.tells, /with `continue-on-error` on that step/);
 });
 
@@ -188,7 +199,4 @@ test('"Known weak spots" says what CI leaves out', () => {
     assert.deepEqual(runningIt('npm run test:ui'), []);
     assert.match(row('e2e tests').blocks, /^no, not run in CI/);
     assert.match(text, /CI does not run the e2e suite/);
-    assert.match(text, /no job fails on a frontend unit test/);
-    assert.ok(!workflow('ci.yml').includes('frontend:test'));
-    assert.match(text, /`ci\.yml` leaves the frontend unit tests out/);
 });

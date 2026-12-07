@@ -69,7 +69,7 @@ remove a workflow permanently, delete the file in a pull request.
 
 | file | what it does | trigger | turn off |
 |---|---|---|---|
-| `ci.yml` | `test-sqlite` (frontend build; the name is kept for the ruleset), `test-postgres` (lint, migrations, backend tests on PostgreSQL) and `mutation` (advisory, pull requests only: mutates the lines a PR changes); `test-sqlite` and `test-postgres` are two of the three checks the "protect main" ruleset requires | PR to `main`, push to `main` | `gh workflow disable "CI" --repo Danathar/tududi` |
+| `ci.yml` | `test-sqlite` (frontend build and unit tests; the name is kept for the ruleset), `test-postgres` (lint, migrations, backend tests on PostgreSQL) and `mutation` (advisory, pull requests only: mutates the lines a PR changes); `test-sqlite` and `test-postgres` are two of the three checks the "protect main" ruleset requires | PR to `main`, push to `main` | `gh workflow disable "CI" --repo Danathar/tududi` |
 | `docker-publish.yml` | builds per platform and pushes `ghcr.io/danathar/tududi` as `:latest`, `:sha-<short>`, `:v<version>-<short>`; refuses manual runs from any branch but `main` | push to `main`, manual | `gh workflow disable "Publish Docker image" --repo Danathar/tududi` |
 | `coverage-gate.yml` | fails a PR or a push to `main` whose coverage falls below the floors in `.coverage-thresholds.json` | PR to `main`, push to `main` | disable it by its `name:` |
 | `auto-qa.yml` | runs `scripts/auto-qa-tuner.mjs` against `.github/auto-qa-tuning.json` to report whether a floor should move | weekly, manual | disable it by its `name:` |
@@ -105,8 +105,9 @@ gh run view "$RUN" --repo Danathar/tududi --json jobs \
 gh run view "$RUN" --repo Danathar/tududi --log-failed
 ```
 
-1. **Which job.** `test-sqlite` failing is the frontend build. `test-postgres`
-   failing on a step: lint, the database bootstrap, or `backend:test`.
+1. **Which job.** `test-sqlite` failing on a step: the frontend build or
+   `frontend:test`. `test-postgres` failing on a step: lint, the database
+   bootstrap, or `backend:test`.
 2. **Was it the last commit or the environment.** Re-run once
    (`gh run rerun "$RUN" --repo Danathar/tududi --failed`). A pass on re-run is a
    flake; note it in the tracking issue. If a recent sync merged upstream

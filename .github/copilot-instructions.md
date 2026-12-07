@@ -29,8 +29,8 @@ Node 22.
 - `npm run migration:create <name>`, `npm run db:migrate`,
   `npm run migration:status`.
 
-CI (`.github/workflows/ci.yml`) runs `test-sqlite` (the frontend build; the
-name is kept for the ruleset) and `test-postgres` (lint, migrations and backend
+CI (`.github/workflows/ci.yml`) runs `test-sqlite` (the frontend build and
+unit tests; the name is kept for the ruleset) and `test-postgres` (lint, migrations and backend
 tests on PostgreSQL 16). Both must pass.
 
 ## Backend pattern
