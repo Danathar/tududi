@@ -429,6 +429,11 @@ function blockPathAssignment(what) {
 // Directory changes
 // ---------------------------------------------------------------------------
 
+// The checkout's real path, and whether a real path lies in it. projectRoot()
+// throws when the root cannot be resolved; each caller then fails closed.
+const projectRoot = () => realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+const isInside = (root, path) => path === root || path.startsWith(root + sep);
+
 /**
  * Every operand check here resolves paths against the checkout, so a `cd` that
  * leaves it makes them meaningless: `cd /tmp && git diff -- x .env` runs git
@@ -450,9 +455,9 @@ function directoryChangeLeaves(cmd, args, cdpath) {
     if (target === '' || /^[-+~]|[$`*?[{]/.test(target)) return shown;
     if (!target.startsWith('/') && (target.split('/').includes('..') || (cdpath && !target.startsWith('./')))) return shown;
     try {
-        const root = realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+        const root = projectRoot();
         const resolved = realpathSync(target.startsWith('/') ? target : join(root, target));
-        return resolved === root || resolved.startsWith(root + sep) ? null : shown;
+        return isInside(root, resolved) ? null : shown;
     } catch {
         return shown;
     }
@@ -729,7 +734,8 @@ const HOME_OPERAND = /^(?:~[\w.-]*|\$HOME|\$\{HOME(?:[:#%/^,@+=?-][^}]*)?\})(?:\
 // undefined. git diff falls back to --no-index when an operand points outside
 // the working tree and prints both files (`git diff /dev/null ./.env`,
 // `git diff -- /home/me/.ssh/id_ed25519 README.md`), so every operand is read:
-// the words after `--`, and the words before it that are not options. Each is
+// the words after `--`, and the words before it that are not options or the
+// search text of a bare -S or -G (`git diff -S /api/v1 HEAD`). Each is
 // resolved from the project root, the shallowest folder inside the checkout,
 // so a `..` that climbs out from any folder in it is caught; symlinks are
 // resolved on the deepest part that exists. A revision (`HEAD~1`,
@@ -737,20 +743,29 @@ const HOME_OPERAND = /^(?:~[\w.-]*|\$HOME|\$\{HOME(?:[:#%/^,@+=?-][^}]*)?\})(?:\
 function diffOperandOutside(rest) {
     let root;
     try {
-        root = realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+        root = projectRoot();
     } catch {
         return rest.find((a) => a !== '--' && !a.startsWith('-'));
     }
     let options = true;
+    let searchText = false;
     for (const a of rest) {
+        if (searchText) {
+            searchText = false;
+            continue;
+        }
         if (options && a === '--') {
             options = false;
             continue;
         }
-        if (options && a.startsWith('-')) continue;
+        if (options && a.startsWith('-')) {
+            searchText = a === '-S' || a === '-G';
+            continue;
+        }
         let head = resolve(root, a);
         let tail = '';
         for (;;) {
+            spend(); // a very deep missing path is walked one folder at a time
             try {
                 head = realpathSync(head);
                 break;
@@ -762,7 +777,7 @@ function diffOperandOutside(rest) {
             }
         }
         const real = tail ? join(head, tail) : head;
-        if (real !== root && !real.startsWith(root + sep)) return a;
+        if (!isInside(root, real)) return a;
     }
     return undefined;
 }
@@ -1725,9 +1740,9 @@ export function checkCommand(command, state = {}) {
 export function startState(cwd) {
     if (typeof cwd !== 'string') return {};
     try {
-        const root = realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+        const root = projectRoot();
         const dir = realpathSync(resolve(root, cwd));
-        if (dir === root || dir.startsWith(root + sep)) return {};
+        if (isInside(root, dir)) return {};
     } catch {
         // Cannot tell: fall through and treat it as outside.
     }

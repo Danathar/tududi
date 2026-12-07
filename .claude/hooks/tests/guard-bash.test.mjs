@@ -2,7 +2,7 @@
 // as Claude Code does: JSON on stdin, decision from the exit code (0 allow,
 // 2 block) and stderr.
 import { test } from 'node:test';
-import { mkdtempSync, symlinkSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -177,6 +177,9 @@ const allowed = [
     'git diff HEAD~1 HEAD',
     'git diff main..feature -- README.md',
     'git diff HEAD -- tests/../README.md',
+    // The word after a bare -S or -G is search text, not a path.
+    'git diff -S /api/v1 HEAD',
+    'git diff -G "// TODO" HEAD',
     `git diff -- ${fileURLToPath(new URL('../../../README.md', import.meta.url))}`,
     // A helper program's name after the checked command is only its argument.
     // Ahead of one, any word with that name is read as the helper.
@@ -749,6 +752,9 @@ const blockedLocal = [
     ['git diff -- tests/../../x README.md', 'names a path outside this checkout'],
     ['git diff --stat /etc/hostname README.md', 'names a path outside this checkout'],
     ['git diff /dev/null ./.env', 'names a path outside this checkout'],
+    // Only one word is search text, and after `--` a -S is itself a path.
+    ['git diff -S needle /etc/hostname README.md', 'names a path outside this checkout'],
+    ['git diff -- -S /etc/hostname', 'names a path outside this checkout'],
     [
         'git diff "$HOME" README.md',
         'shell expands it before git runs, and git diff falls back to --no-index and prints it. ' +
@@ -1117,6 +1123,45 @@ test("a session whose shell directory is outside the checkout runs git outside i
         else process.env.CLAUDE_PROJECT_DIR = saved;
         rmSync(outside, { recursive: true, force: true });
     }
+});
+
+test('a git diff operand is judged by its real path, and refused when the root cannot be resolved', () => {
+    const dir = mkdtempSync(join('/var/tmp', 'guard-bash-diff-'));
+    const root = join(dir, 'project');
+    const saved = process.env.CLAUDE_PROJECT_DIR;
+    const diff = (operands) =>
+        decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command: `git diff ${operands}` } }));
+    try {
+        mkdirSync(join(root, 'sub'), { recursive: true });
+        mkdirSync(join(dir, 'elsewhere'));
+        writeFileSync(join(dir, 'elsewhere', 'secret'), 'x');
+        symlinkSync(join(dir, 'elsewhere'), join(root, 'out'));
+        symlinkSync(join(root, 'sub'), join(root, 'in'));
+        process.env.CLAUDE_PROJECT_DIR = root;
+        // The second path does not exist: the link is found on a parent.
+        for (const operand of ['out/secret', 'out/missing/deeper']) {
+            const r = diff(`-- ${operand} README.md`);
+            assert.equal(r.code, 2, operand);
+            assert.match(r.stderr, /names a path outside this checkout/);
+        }
+        assert.equal(diff('-- in/missing README.md').code, 0);
+        process.env.CLAUDE_PROJECT_DIR = join(dir, 'gone');
+        const r = diff('HEAD');
+        assert.equal(r.code, 2);
+        assert.match(r.stderr, /names a path outside this checkout/);
+        assert.equal(diff('--stat').code, 0);
+    } finally {
+        if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+        else process.env.CLAUDE_PROJECT_DIR = saved;
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('a very deep git diff operand is refused at the budget', () => {
+    const command = `git diff ${'a/'.repeat(30000)} README.md`;
+    const r = decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command } }), undefined, 200);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /could not finish checking the command within/);
 });
 
 test('hook still blocks when invoked through a symlinked path', () => {
