@@ -7,7 +7,7 @@ describe('roleLabels', () => {
     it('calls the instance admin the superadmin on a hosted instance', () => {
         expect(roleName(t, 'admin', true)).toBe('Superadmin');
         expect(roleDescription(t, 'admin', true)).toContain(
-            'Customers never get this role'
+            'customers are admins of their own account'
         );
     });
 
