@@ -151,9 +151,9 @@ node scripts/mutation-check.mjs --report reports/mutation/backend.json
 ```
 
 Not covered yet: `scripts/` and `.claude/hooks/` (their `node --test` suites
-would need Stryker's `command` runner). The frontend suite's three known
-failures ([Baseline](#baseline-read-2026-10-09)) make a frontend run fail with exit `2` when the pull request
-changes a file one of those tests covers.
+would need Stryker's `command` runner). A frontend test that already fails
+makes a frontend run fail with exit `2` when the pull request changes a file
+that test covers.
 
 ## Where to look
 
@@ -197,8 +197,9 @@ conclusion is a run that had not finished or had been cancelled.
 - **CI does not run the e2e suite, and no job fails on a frontend unit test.**
   `ci.yml` leaves the frontend unit tests out, and the workflows that run them
   read only their coverage numbers, so a frontend regression can merge with a
-  green `ci.yml`. The three known frontend failures above are also why the
-  frontend suite cannot be made a gate yet.
+  green `ci.yml`. The frontend failures in the baseline above are fixed
+  ([#755](https://github.com/Danathar/tududi/issues/755)), so nothing now
+  stands in the way of making the suite a gate.
 - **Locale parity is unchecked.** English has the most keys in
   `public/locales/*/translation.json`; other locales lag and fall back to
   English. Nothing in CI reports it.

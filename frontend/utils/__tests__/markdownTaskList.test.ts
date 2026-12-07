@@ -61,7 +61,7 @@ describe('toggleTaskListItemAtLine', () => {
     });
 
     it('returns the content unchanged for a line that is not a task item', () => {
-        const content = 'plain\n- [ ]\n- [ ] real';
+        const content = 'plain\n-[ ] no space\n- [ ] real';
         expect(toggleTaskListItemAtLine(content, 1)).toBe(content);
         expect(toggleTaskListItemAtLine(content, 2)).toBe(content);
         expect(toggleTaskListItemAtLine(content, 9)).toBe(content);
