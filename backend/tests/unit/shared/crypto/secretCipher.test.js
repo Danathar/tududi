@@ -95,3 +95,48 @@ describe('secretCipher key material', () => {
         expect(secretCipher.decrypt(null)).toBeNull();
     });
 });
+
+describe('secretCipher export signatures', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    const parts = ['tududi-export-binding/v1', 'webhook', 'uid-1', null];
+
+    it('refuses to sign when no key is set', () => {
+        withKeys({});
+        expect(() => secretCipher.sign(parts)).toThrow(
+            'No key material available: set TUDUDI_ENCRYPTION_KEY or TUDUDI_SESSION_SECRET'
+        );
+    });
+
+    it('verifies a signature over the same parts only', () => {
+        withKeys({ TUDUDI_ENCRYPTION_KEY: 'k' });
+        const signature = secretCipher.sign(parts);
+
+        expect(signature).toMatch(/^sig1:/);
+        expect(secretCipher.verify(parts, signature)).toBe(true);
+        expect(
+            secretCipher.verify(
+                ['tududi-export-binding/v1', 'webhook', 'uid-2', null],
+                signature
+            )
+        ).toBe(false);
+        expect(secretCipher.verify(parts, undefined)).toBe(false);
+        expect(secretCipher.verify(parts, `x${signature}`)).toBe(false);
+        expect(secretCipher.verify(parts, `${signature}A`)).toBe(false);
+    });
+
+    it('still verifies a signature made under the session secret after a dedicated key is added', () => {
+        withKeys({ TUDUDI_SESSION_SECRET: 'session' });
+        const old = secretCipher.sign(parts);
+
+        withKeys({
+            TUDUDI_SESSION_SECRET: 'session',
+            TUDUDI_ENCRYPTION_KEY: 'new key',
+        });
+        expect(secretCipher.sign(parts)).not.toBe(old);
+        expect(secretCipher.verify(parts, old)).toBe(true);
+
+        withKeys({ TUDUDI_ENCRYPTION_KEY: 'new key' });
+        expect(secretCipher.verify(parts, old)).toBe(false);
+    });
+});
