@@ -3,10 +3,9 @@ name: Coverage gate
 # Fails a pull request or a push to main when Jest coverage drops below the
 # floors in .coverage-thresholds.json (compared by scripts/coverage-gate.mjs).
 # Covers the backend suite (backend/jest.config.js) and the frontend suite
-# (root jest.config.js). ci.yml does not run the frontend suite, and main has
-# three failing frontend suites (MermaidDiagram, MarkdownRenderer.publicLinks,
-# roleLabels), so a failing frontend test does not fail this job by itself;
-# only the coverage floors do. The failure is shown in the step summary.
+# (root jest.config.js). A failing frontend test does not fail this job by
+# itself, only the coverage floors do; the test-sqlite job in ci.yml is where it
+# fails. The failure is also shown in this job's step summary.
 # Not a required status check until the owner adds it to the ruleset.
 
 on:
@@ -65,7 +64,7 @@ jobs:
         run: |
           if [ "$FRONTEND_OUTCOME" = "failure" ]; then
             {
-              echo "Note: the frontend Jest run reported failing tests (known failing suites on main); coverage is still compared."
+              echo "Note: the frontend Jest run reported failing tests; coverage is still compared."
               echo
             } >> "$GITHUB_STEP_SUMMARY"
           fi

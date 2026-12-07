@@ -18,7 +18,7 @@ concurrency:
 jobs:
   # Keeps this name only because the "protect main" ruleset requires a check
   # called test-sqlite. SQLite left with v2.0.0: the backend suite runs in
-  # test-postgres, and this job is the frontend build. Renaming it is a staged
+  # test-postgres, and this job is the frontend build and unit tests. Renaming it is a staged
   # change, see "Renaming a required check" in docs/branch-protection.md.
   test-sqlite:
     runs-on: ubuntu-latest
@@ -39,6 +39,9 @@ jobs:
 
     - name: Build frontend
       run: npm run build
+
+    - name: Run frontend tests
+      run: npm run frontend:test
 
   test-postgres:
     runs-on: ubuntu-24.04

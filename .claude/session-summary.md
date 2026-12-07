@@ -65,12 +65,11 @@ Entry format:
 - **Fork-only features:** All Tasks "Group by Area" and the project's area on
   the task page (PR #8, issue #6); drag a task from All Tasks onto a sidebar area
   to set its area (PR #9, issue #7).
-- **CI:** `.github/workflows/ci.yml` runs `test-sqlite` (the frontend build; the
-  name is kept for the ruleset) and `test-postgres` on PRs to `main` and pushes
-  to `main` (the runner image's PostgreSQL 16). It does not run
-  `npm run frontend:test`;
-  `coverage-gate.yml` runs the frontend suite for coverage and tolerates its
-  known failures.
+- **CI:** `.github/workflows/ci.yml` runs `test-sqlite` (the frontend build and
+  unit tests; the name is kept for the ruleset) and `test-postgres` on PRs to
+  `main` and pushes to `main` (the runner image's PostgreSQL 16).
+  `coverage-gate.yml` runs the frontend suite again for coverage; a failing test
+  does not fail that job by itself.
 - **Branch protection:** ruleset `protect main` (id 24817503) is active: pull
   requests only, `test-sqlite` and `test-postgres` required, branch up to date
   with `main`. See [../docs/branch-protection.md](../docs/branch-protection.md).
