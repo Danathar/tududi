@@ -253,6 +253,7 @@ describe('Webhooks', () => {
             const bodies = (await pending()).map((d) => JSON.parse(d.payload));
             expect(bodies).toHaveLength(1);
             expect(bodies[0].event).toBe('task.created');
+            expect(bodies[0].data.task.tags).toEqual(['work']);
         });
 
         it('sends nothing when the tags stay the same', async () => {

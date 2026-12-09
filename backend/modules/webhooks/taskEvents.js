@@ -123,6 +123,14 @@ function onCreate(task, options) {
     return afterCommit(options, () => send('task.created', task));
 }
 
+// For a task created together with its tags. The afterCreate hook fires
+// before the tags exist, so the creator passes skipWebhooks to create() and
+// calls this once the tags are saved, and the payload lists them.
+function emitCreated(task) {
+    if (skip(task, {})) return undefined;
+    return send('task.created', task);
+}
+
 function onUpdate(task, options) {
     if (skip(task, options)) return undefined;
     const changed = (task.changed() || []).filter((field) =>
@@ -169,4 +177,4 @@ function register() {
     Task.addHook('afterDestroy', 'webhooks', onDestroy);
 }
 
-module.exports = { register, taskPayload, WATCHED_FIELDS };
+module.exports = { register, taskPayload, emitCreated, WATCHED_FIELDS };

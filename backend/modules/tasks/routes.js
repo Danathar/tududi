@@ -29,6 +29,7 @@ const {
     applyViewerProjectAreas,
 } = require('../../services/projectAreaOverrides');
 const { updateTaskTags, validateTagsInput } = require('./operations/tags');
+const { emitCreated: emitTaskCreated } = require('../webhooks/taskEvents');
 const { filterTasksByParams } = require('./queries/query-builders');
 const {
     getSafeTimezone,
@@ -583,10 +584,15 @@ router.post(
                 return respondToClientError(res, error);
             }
 
-            const task = await taskRepository.create(taskAttributes);
+            // task.created is sent below, after the tags exist, so its
+            // payload lists them.
+            const task = await taskRepository.create(taskAttributes, {
+                skipWebhooks: true,
+            });
             await updateTaskTags(task, tagsData, req.currentUser.id, {
                 isNew: true,
             });
+            await emitTaskCreated(task);
             await createSubtasks(task.id, subtasks, req.currentUser.id);
             if (req.body.today === true) {
                 await dailyPlanService.setTaskOnToday(
