@@ -29,6 +29,8 @@ Notable changes to tududi. Versions match the git tags and the
 - The sidebar now scrolls when the pointer is over an item in an expanded
   section. Before, the mouse wheel could do nothing there, most visibly in
   Firefox.
+- Copying a code block inside a task no longer saves the task and closes the
+  panel.
 - Restoring a backup no longer accepts another account's encrypted calendar
   feed addresses or webhook settings. Exports now sign these values for the
   account that made them, and a restore only brings them back into that
