@@ -238,6 +238,13 @@
             "original": "parent === head",
             "replacement": "false",
             "reason": "Equivalent: diffOperandOutside() walks up a missing path until realpathSync() succeeds, and `/` always resolves, so the loop breaks there before dirname() stops changing the path; spend() still bounds the walk."
+        },
+        {
+            "file": "frontend/utils/pomodoroAlert.ts",
+            "mutator": "ConditionalExpression",
+            "original": "!ctx",
+            "replacement": "false",
+            "reason": "Equivalent: without a primed audio context the guard returns early; without the guard ctx.resume() throws on null inside the try block, whose catch ignores it, so no sound plays either way."
         }
     ]
 }

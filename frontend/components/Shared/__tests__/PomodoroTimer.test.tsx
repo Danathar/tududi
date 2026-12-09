@@ -27,6 +27,7 @@ describe('PomodoroTimer', () => {
     });
 
     afterEach(() => {
+        jest.restoreAllMocks();
         jest.useRealTimers();
     });
 
@@ -49,6 +50,32 @@ describe('PomodoroTimer', () => {
             'pomodoro.complete',
             'pomodoro.completeMessage'
         );
+
+        // The session is over: the button offers play again, and later
+        // ticks do not sound the alarm a second time
+        expect(screen.getByLabelText('pomodoro.play')).toBeInTheDocument();
+        expect(screen.queryByLabelText('pomodoro.pause')).toBeNull();
+        act(() => {
+            jest.advanceTimersByTime(5000);
+        });
+        expect(playPomodoroAlarm).toHaveBeenCalledTimes(1);
+        expect(showPomodoroNotification).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the time left at once when it starts, without waiting a second', () => {
+        const { container } = render(<PomodoroTimer />);
+        fireEvent.click(container.firstChild as HTMLElement);
+
+        // The first read of the clock (the Play click) is at 10:00, every
+        // read after it is 25 minutes later
+        const start = Date.now();
+        jest.spyOn(Date, 'now')
+            .mockReturnValueOnce(start)
+            .mockReturnValue(start + 25 * 60 * 1000);
+        fireEvent.click(screen.getByLabelText('pomodoro.play'));
+
+        expect(screen.getByText('00:00')).toBeInTheDocument();
+        expect(playPomodoroAlarm).toHaveBeenCalledTimes(1);
     });
 
     it('shows the time left while it runs', () => {
