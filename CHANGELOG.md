@@ -7,6 +7,9 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Added
 
+- The focus timer now sounds an alarm and leaves a notification that stays
+  visible when a session ends, so you do not miss it. The timer also counts
+  from the clock, so it ends on time in a background tab.
 - Telegram bot tokens and remote calendar (CalDAV) passwords are now
   encrypted at rest with the same key as every other stored secret. Values
   saved earlier are encrypted on the next start, and older CalDAV passwords
