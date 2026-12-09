@@ -546,6 +546,10 @@ const blocked = [
     ['cat < <(git push --force origin main)', 'force push'],
     ['x=$(<<< case x in)\ngit push origin main -f', 'force push'],
     ['x=$(<<E case x in\nE\n)\ngit push origin main -f', 'force push'],
+    // Inside a substitution a `<<` here-document's body is skipped, so its `)`
+    // does not end the substitution; read as a `<<<` here-string, the early `)`
+    // would leave the push as quoted text (mutation survivors of #754).
+    ['echo "$(cat <<E\n)\nE\ngit push --force origin main)"', 'force push'],
     ['x=$(< case x in)\ngit push origin main -f', 'force push'],
     ['x=$(> case x in)\ngit push origin main -f', 'force push'],
     ['x=$(>& case x in)\ngit push origin main -f', 'force push'],
@@ -1157,6 +1161,33 @@ test('a git diff operand is judged by its real path, and refused when the root c
         assert.equal(r.code, 2);
         assert.match(r.stderr, /names a path outside this checkout/);
         assert.equal(diff('--stat').code, 0);
+    } finally {
+        if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+        else process.env.CLAUDE_PROJECT_DIR = saved;
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('a git diff word after -- is an operand even when it starts with -, and one before -- is an option', () => {
+    // Mutation survivors of #754: nothing pinned that `--` ends the options, or
+    // that a word before it starting with `-` is skipped as an option.
+    const dir = mkdtempSync(join('/var/tmp', 'guard-bash-dash-'));
+    const root = join(dir, 'project');
+    const saved = process.env.CLAUDE_PROJECT_DIR;
+    const diff = (operands) =>
+        decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command: `git diff ${operands}` } }));
+    try {
+        mkdirSync(root, { recursive: true });
+        mkdirSync(join(dir, 'elsewhere'));
+        writeFileSync(join(dir, 'elsewhere', 'secret'), 'x');
+        // A link in the checkout, named like an option, that leads out of it.
+        symlinkSync(join(dir, 'elsewhere'), join(root, '-out'));
+        process.env.CLAUDE_PROJECT_DIR = root;
+        const r = diff('-- -out/secret README.md');
+        assert.equal(r.code, 2);
+        assert.match(r.stderr, /names a path outside this checkout/);
+        // Before `--`, git reads the same word as an option, not a file.
+        assert.equal(diff('-out/secret README.md').code, 0);
     } finally {
         if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR;
         else process.env.CLAUDE_PROJECT_DIR = saved;
