@@ -26,6 +26,9 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- The sidebar now scrolls when the pointer is over an item in an expanded
+  section. Before, the mouse wheel could do nothing there, most visibly in
+  Firefox.
 - Restoring a backup no longer accepts another account's encrypted calendar
   feed addresses or webhook settings. Exports now sign these values for the
   account that made them, and a restore only brings them back into that
