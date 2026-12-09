@@ -26,6 +26,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Webhooks now send `task.updated` when only a task's tags change, and the
+  task in the payload lists its tags.
 - The sidebar now scrolls when the pointer is over an item in an expanded
   section. Before, the mouse wheel could do nothing there, most visibly in
   Firefox.
