@@ -6,7 +6,7 @@ const { ValidationError } = require('../../../shared/errors');
 // its updated_at) untouched. CalDAV ETags, the collection CTag and the outbound
 // sync all key off updated_at, so touch it when the set of tags really changed
 // (#1822).
-async function setTagsAndTouch(task, tags) {
+async function setTagsAndTouch(task, tags, { isNew = false } = {}) {
     const before = (await task.getTags({ attributes: ['id'] }))
         .map((tag) => tag.id)
         .sort((a, b) => a - b);
@@ -16,8 +16,9 @@ async function setTagsAndTouch(task, tags) {
 
     if (before.join(',') !== after.join(',')) {
         task.changed('updated_at', true);
-        // tagsChanged lets the webhook hook send task.updated (#2145).
-        await task.save({ tagsChanged: true });
+        // tagsChanged lets the webhook hook send task.updated (#2145). A task
+        // being created already sent task.created, so stay quiet for it.
+        await task.save(isNew ? { skipWebhooks: true } : { tagsChanged: true });
     }
 }
 
@@ -65,13 +66,13 @@ function validateTagsInput(tagsData) {
     return validTagNames;
 }
 
-async function updateTaskTags(task, tagsData, userId) {
+async function updateTaskTags(task, tagsData, userId, options = {}) {
     if (!tagsData) return;
 
     const validTagNames = validateTagsInput(tagsData);
 
     if (validTagNames.length === 0) {
-        await setTagsAndTouch(task, []);
+        await setTagsAndTouch(task, [], options);
         return;
     }
 
@@ -89,7 +90,7 @@ async function updateTaskTags(task, tagsData, userId) {
     );
 
     const allTags = [...existingTags, ...createdTags];
-    await setTagsAndTouch(task, allTags);
+    await setTagsAndTouch(task, allTags, options);
 }
 
 module.exports = {

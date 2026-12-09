@@ -244,6 +244,17 @@ describe('Webhooks', () => {
             expect(bodies[1].data.task.tags).toEqual(['work']);
         });
 
+        it('sends only task.created when a task is created with tags', async () => {
+            await createWebhook({ events: ['task.created', 'task.updated'] });
+            await agent
+                .post('/api/task')
+                .send({ name: 'A', tags: [{ name: 'work' }] });
+
+            const bodies = (await pending()).map((d) => JSON.parse(d.payload));
+            expect(bodies).toHaveLength(1);
+            expect(bodies[0].event).toBe('task.created');
+        });
+
         it('sends nothing when the tags stay the same', async () => {
             const create = await agent
                 .post('/api/task')

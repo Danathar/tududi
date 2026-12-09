@@ -584,7 +584,9 @@ router.post(
             }
 
             const task = await taskRepository.create(taskAttributes);
-            await updateTaskTags(task, tagsData, req.currentUser.id);
+            await updateTaskTags(task, tagsData, req.currentUser.id, {
+                isNew: true,
+            });
             await createSubtasks(task.id, subtasks, req.currentUser.id);
             if (req.body.today === true) {
                 await dailyPlanService.setTaskOnToday(
