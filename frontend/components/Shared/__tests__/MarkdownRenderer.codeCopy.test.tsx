@@ -3,14 +3,18 @@ import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import MarkdownRenderer from '../MarkdownRenderer';
 
-// Renders a fenced code block through the component's own pre override.
+// Renders a fenced code block through the component's own pre override,
+// taking the code text from the markdown it is given.
 jest.mock('react-markdown', () => {
-    return function ReactMarkdown({ components }: any) {
+    return function ReactMarkdown({ children, components }: any) {
         const Pre = components?.pre || 'pre';
+        const code = String(children)
+            .replace(/^```[^\n]*\n/, '')
+            .replace(/\n```\s*$/, '');
         return (
             <div className="markdown-content">
                 <Pre>
-                    <code>echo hello</code>
+                    <code>{code}</code>
                 </Pre>
             </div>
         );
