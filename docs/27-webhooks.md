@@ -26,7 +26,7 @@ On tududi Cloud, webhooks are part of the paid plan and not of the free trial.
 | `task.created`, `task.updated`, `task.completed`, `task.deleted` | One of your tasks changes, from any source (web, API, MCP, inbox) |
 | `daily_summary` | Once a day at the hour you pick, in your timezone: overdue, due today and in progress |
 
-The reminder and alert events follow the same notifications as the in-app bell: if the in-app column is off for a type, no webhook is sent for it either. `task.updated` only fires for changes that matter outside tududi (name, note, status, priority, dates, project, parent, estimate, tags) and lists them in `data.changed`. Habit check-ins do not count as task changes. Changes to many tasks at once through a bulk update are not sent. A tags-only change made through the MCP `update_task` tool does not send `task.updated` yet; change the tags through the web app or API, or change another field in the same update.
+The reminder and alert events follow the same notifications as the in-app bell: if the in-app column is off for a type, no webhook is sent for it either. `task.updated` only fires for changes that matter outside tududi (name, note, status, priority, dates, project, parent, estimate, tags) and lists them in `data.changed`. Habit check-ins do not count as task changes. Changes to many tasks at once through a bulk update are not sent. A tags-only change made through the MCP `update_task` tool does not send `task.updated` yet. Use the web app or API to get an event for a tags change.
 
 ## Payload
 
