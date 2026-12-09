@@ -37,7 +37,7 @@ jest.mock('../../../store/useStore', () => {
 });
 
 describe('MarkdownRenderer code block copy', () => {
-    it('copies without submitting the form around it (upstream #2149, fork #770)', async () => {
+    it('copies without submitting the form around it (upstream PR #2177, fork #770)', async () => {
         const writeText = jest.fn().mockResolvedValue(undefined);
         Object.assign(navigator, { clipboard: { writeText } });
         const onSubmit = jest.fn((e: React.FormEvent) => e.preventDefault());
