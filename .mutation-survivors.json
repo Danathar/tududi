@@ -224,6 +224,20 @@
             "original": "!fresh",
             "replacement": "false",
             "reason": "Equivalent: with no task returned, reading fresh.is_blocked throws inside the same try, the catch returns null, and the caller falls back to the row's own flag exactly as the early return does"
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "ConditionalExpression",
+            "original": "a !== '--'",
+            "replacement": "true",
+            "reason": "Equivalent: in diffOperandOutside()'s fallback when the project root cannot be resolved, `--` starts with `-`, so the `!a.startsWith('-')` beside it already skips it and the first word not starting with `-` is returned either way."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "ConditionalExpression",
+            "original": "parent === head",
+            "replacement": "false",
+            "reason": "Equivalent: diffOperandOutside() walks up a missing path until realpathSync() succeeds, and `/` always resolves, so the loop breaks there before dirname() stops changing the path; spend() still bounds the walk."
         }
     ]
 }
