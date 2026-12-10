@@ -212,6 +212,187 @@ describe('eventsForDate on DST-change days', () => {
     });
 });
 
+describe('event links', () => {
+    const linkFeed = (...props) =>
+        parseCalendar(
+            [
+                'BEGIN:VCALENDAR',
+                'VERSION:2.0',
+                'PRODID:-//test//EN',
+                'BEGIN:VEVENT',
+                'UID:linked',
+                'DTSTART:20260924T090000Z',
+                'DTEND:20260924T093000Z',
+                'SUMMARY:Standup',
+                ...props,
+                'END:VEVENT',
+                'END:VCALENDAR',
+            ].join('\r\n')
+        );
+    const linkOf = (...props) =>
+        eventsForDate(linkFeed(...props), '2026-09-24', 'UTC')[0].link;
+
+    it('uses the URL property first', () => {
+        expect(
+            linkOf(
+                'URL:https://example.com/event/1',
+                'X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij'
+            )
+        ).toBe('https://example.com/event/1');
+    });
+
+    it('uses the Google Meet link Google adds', () => {
+        expect(
+            linkOf('X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij')
+        ).toBe('https://meet.google.com/abc-defg-hij');
+    });
+
+    it('prefers a meeting link over other links in the description', () => {
+        expect(
+            linkOf(
+                'DESCRIPTION:Agenda at https://docs.example.com/a.\\nJoin: https://us02web.zoom.us/j/123?pwd=x (passcode 1)'
+            )
+        ).toBe('https://us02web.zoom.us/j/123?pwd=x');
+    });
+
+    it('falls back to a web link in the location', () => {
+        expect(linkOf('LOCATION:Online (https://example.com/room).')).toBe(
+            'https://example.com/room'
+        );
+    });
+
+    it.each([
+        'https://en.wikipedia.org/wiki/Mercury_(planet)',
+        'https://example.com/a?ids[]',
+        'https://example.com/a_(b_(c))',
+    ])('keeps the closing bracket that belongs to %s', (url) => {
+        expect(linkOf(`URL:${url}`)).toBe(url);
+        expect(linkOf(`DESCRIPTION:Read ${url}.`)).toBe(url);
+        expect(linkOf(`DESCRIPTION:(see [${url}]).`)).toBe(url);
+    });
+
+    it('drops closing brackets that the link did not open', () => {
+        expect(linkOf('LOCATION:[(https://example.com/a_(b)).])')).toBe(
+            'https://example.com/a_(b)'
+        );
+        expect(linkOf('LOCATION:https://example.com/a(]')).toBe(
+            'https://example.com/a('
+        );
+    });
+
+    it.each(['LOCATION', 'DESCRIPTION'])(
+        'decodes the HTML entities around a link in the %s',
+        (property) => {
+            expect(
+                linkOf(
+                    `${property}:<a href="https://example.com/j?a=1&amp;b=2&AMP;c=3">`
+                )
+            ).toBe('https://example.com/j?a=1&b=2&c=3');
+            expect(
+                linkOf(`${property}:https://zoom.us/j/1?pwd=x&nbsp;now`)
+            ).toBe('https://zoom.us/j/1?pwd=x');
+            expect(linkOf(`${property}:https://example.com/a&NBSP;b`)).toBe(
+                'https://example.com/a'
+            );
+        }
+    );
+
+    it.each(['LOCATION', 'DESCRIPTION'])(
+        'ends a link in the %s at an angle bracket or quote entity',
+        (property) => {
+            const link = 'https://zoom.us/j/1?pwd=abc';
+            for (const [open, close] of [
+                ['&lt;', '&gt;'],
+                ['&quot;', '&quot;'],
+                ['&LT;', '&GT;'],
+            ]) {
+                expect(linkOf(`${property}:${open}${link}${close}`)).toBe(link);
+            }
+        }
+    );
+
+    it('has no link when the event names none', () => {
+        expect(linkOf('LOCATION:Office 3', 'URL:javascript:alert(1)')).toBe(
+            null
+        );
+    });
+
+    it.each([
+        'javascript:alert(1)',
+        'JavaScript://example.com/%0Aalert(1)',
+        'data:text/html,hello',
+        'vbscript:msgbox(1)',
+        'file:///etc/passwd',
+        'ftp://example.com/a',
+        '//example.com/a',
+        'http://.',
+    ])('never links to %s, wherever the event puts it', (value) => {
+        for (const property of [
+            'URL',
+            'X-GOOGLE-CONFERENCE',
+            'LOCATION',
+            'DESCRIPTION',
+        ]) {
+            expect(linkOf(`${property}:${value}`)).toBe(null);
+        }
+    });
+
+    it('takes only the web link out of a value with another scheme', () => {
+        expect(linkOf("URL:javascript:open('https://example.com/a')")).toBe(
+            'https://example.com/a'
+        );
+    });
+
+    it('stays fast on a long run of punctuation or subdomains', () => {
+        const events = [
+            `LOCATION:https://example.com/${'.'.repeat(200000)}a`,
+            `DESCRIPTION:http://${'a.'.repeat(500000)}`,
+        ].map((property) => linkFeed(property));
+        const started = Date.now();
+        for (const event of events) {
+            eventsForDate(event, '2026-09-24', 'UTC');
+        }
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it.each(['http://', 'https://zoom.us@', 'http:////', 'http://\\\\'])(
+        'stays fast on a long non-ASCII host after %s',
+        (start) => {
+            const events = linkFeed(
+                `DESCRIPTION:${start}${'\u00e9'.repeat(1000000)}`
+            );
+            const started = Date.now();
+            const [event] = eventsForDate(events, '2026-09-24', 'UTC');
+            expect(Date.now() - started).toBeLessThan(2000);
+            expect(event.link).toBe(null);
+        }
+    );
+
+    it('links up to 2048 characters and a 253 character authority', () => {
+        const link = `https://example.com/${'a'.repeat(2028)}`;
+        expect(linkOf(`URL:${link}`)).toBe(link);
+        expect(linkOf(`URL:${link}a`)).toBe(null);
+        const host = `https://${'a'.repeat(249)}.com`;
+        expect(linkOf(`URL:${host}`)).toBe(host);
+        expect(linkOf(`URL:https://a${host.slice(8)}`)).toBe(null);
+    });
+
+    it('searches the text of a repeating event only once', () => {
+        const events = linkFeed(
+            'RRULE:FREQ=DAILY',
+            'DESCRIPTION:Join https://example.com/room'
+        );
+        const read = jest.spyOn(events[0].component, 'getFirstPropertyValue');
+        const week = eventsForRange(events, '2026-09-24', '2026-09-30', 'UTC');
+        expect(week.map((e) => e.link)).toEqual(
+            Array(7).fill('https://example.com/room')
+        );
+        expect(
+            read.mock.calls.filter(([name]) => name === 'description')
+        ).toHaveLength(1);
+    });
+});
+
 describe('eventsForRange', () => {
     const events = parseCalendar(ICS);
     const range = eventsForRange(
