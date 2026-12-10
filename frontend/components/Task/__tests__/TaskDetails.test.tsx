@@ -1,17 +1,31 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+    render,
+    screen,
+    fireEvent,
+    waitFor,
+    act,
+} from '@testing-library/react';
 import '@testing-library/jest-dom';
 import TaskDetails from '../TaskDetails';
+import { TASK_PANEL_DELETED_EVENT } from '../../../store/taskPanelStore';
+import { deleteTask, fetchTaskByUid } from '../../../utils/tasksService';
 
 jest.mock('../../Shared/MarkdownRenderer', () => ({
     __esModule: true,
     default: () => null,
 }));
 
+const mockNavigate = jest.fn();
+let mockLocationState: any = {};
+
 jest.mock('react-router-dom', () => ({
     useParams: () => ({ uid: 'task-1' }),
-    useNavigate: () => jest.fn(),
-    useLocation: () => ({ pathname: '/task/task-1', state: {} }),
+    useNavigate: () => mockNavigate,
+    useLocation: () => ({
+        pathname: '/task/task-1',
+        state: mockLocationState,
+    }),
 }));
 
 jest.mock('react-i18next', () => ({
@@ -258,5 +272,140 @@ describe('TaskDetails project selection', () => {
 
         const list = await screen.findByTestId('task-project-card-projects');
         expect(list.textContent).toBe('Active Project');
+    });
+});
+
+describe('TaskDetails side panel delete', () => {
+    beforeEach(() => {
+        (fetchTaskByUid as jest.Mock).mockImplementation(() =>
+            Promise.resolve(mockParentTaskInStore)
+        );
+        mockTasksInStore = [{ ...mockParentTaskInStore }];
+        mockLocationState = {};
+    });
+
+    const panelDeletes = (uid: string) =>
+        act(() => {
+            window.dispatchEvent(
+                new CustomEvent(TASK_PANEL_DELETED_EVENT, { detail: { uid } })
+            );
+        });
+
+    it('leaves the page only when the side panel deletes its task', async () => {
+        render(<TaskDetails />);
+        await screen.findByText('Change status of Subtask A');
+        mockNavigate.mockClear();
+
+        panelDeletes('other');
+        expect(mockNavigate).not.toHaveBeenCalled();
+
+        panelDeletes('task-1');
+        expect(mockNavigate).toHaveBeenCalledWith('/today');
+    });
+
+    const renderLoaded = async () => {
+        const view = render(<TaskDetails />);
+        await screen.findByText('Change status of Subtask A');
+        mockNavigate.mockClear();
+        return view;
+    };
+
+    const parentOf = (uid: string) => ({ id: 9, uid, name: uid });
+
+    it('leaves the page when the side panel deletes the parent task', async () => {
+        mockTasksInStore = [
+            { ...mockParentTaskInStore, parent_task: parentOf('parent-1') },
+        ];
+        // The ancestor chain cannot be loaded: the task still names its parent
+        (fetchTaskByUid as jest.Mock).mockImplementation((uid: string) =>
+            uid === 'task-1'
+                ? Promise.resolve(mockTasksInStore[0])
+                : new Promise(() => {})
+        );
+        await renderLoaded();
+
+        panelDeletes('parent-1');
+
+        expect(mockNavigate).toHaveBeenCalledWith('/today');
+    });
+
+    it('leaves the page when the side panel deletes a higher ancestor', async () => {
+        mockTasksInStore = [
+            { ...mockParentTaskInStore, parent_task: parentOf('parent-1') },
+        ];
+        (fetchTaskByUid as jest.Mock).mockImplementation((uid: string) =>
+            Promise.resolve(
+                uid === 'parent-1'
+                    ? { uid, parent_task: parentOf('grandparent-1') }
+                    : uid === 'task-1'
+                      ? mockTasksInStore[0]
+                      : { uid }
+            )
+        );
+        await renderLoaded();
+        await waitFor(() =>
+            expect(fetchTaskByUid).toHaveBeenCalledWith('grandparent-1')
+        );
+        // Let the chain reach state
+        await act(async () => {});
+
+        panelDeletes('grandparent-1');
+
+        expect(mockNavigate).toHaveBeenCalledWith('/today');
+    });
+
+    it('ignores a delete event that names no task', async () => {
+        const onError = jest.fn((event: ErrorEvent) => event.preventDefault());
+        window.addEventListener('error', onError);
+        await renderLoaded();
+
+        act(() => {
+            window.dispatchEvent(new CustomEvent(TASK_PANEL_DELETED_EVENT));
+        });
+
+        expect(onError).not.toHaveBeenCalled();
+        expect(mockNavigate).not.toHaveBeenCalled();
+        window.removeEventListener('error', onError);
+    });
+
+    it('goes to today when the page has no navigation state', async () => {
+        mockLocationState = null;
+        await renderLoaded();
+
+        panelDeletes('task-1');
+
+        expect(mockNavigate).toHaveBeenCalledWith('/today');
+    });
+
+    it('goes back to where the current navigation state came from', async () => {
+        mockLocationState = { from: '/inbox' };
+        const { rerender } = await renderLoaded();
+        mockLocationState = { from: '/upcoming' };
+        rerender(<TaskDetails />);
+
+        panelDeletes('task-1');
+
+        expect(mockNavigate).toHaveBeenCalledWith('/upcoming');
+    });
+
+    it('does not delete a new task again on leaving after a panel delete', async () => {
+        (deleteTask as jest.Mock).mockClear();
+        (deleteTask as jest.Mock).mockResolvedValue(undefined);
+        mockLocationState = { isNew: true };
+        const { unmount } = await renderLoaded();
+
+        panelDeletes('task-1');
+        unmount();
+
+        expect(deleteTask).not.toHaveBeenCalled();
+    });
+
+    it('stops listening for panel deletes once the page is left', async () => {
+        const { unmount } = await renderLoaded();
+        unmount();
+
+        panelDeletes('task-1');
+
+        expect(mockNavigate).not.toHaveBeenCalled();
     });
 });

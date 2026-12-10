@@ -51,6 +51,10 @@ import {
     getTodayDateString,
 } from '../../utils/dateUtils';
 import { isTaskDone } from '../../constants/taskStatus';
+import {
+    TASK_PANEL_DELETED_EVENT,
+    TaskPanelDeletedDetail,
+} from '../../store/taskPanelStore';
 
 const TaskDetails: React.FC = () => {
     const { uid } = useParams<{ uid: string }>();
@@ -120,6 +124,32 @@ const TaskDetails: React.FC = () => {
     );
     const aiInsightsRef = useRef<TaskAIInsightsHandle>(null);
     const [aiInsightsActive, setAiInsightsActive] = useState(false);
+
+    // The side panel can delete the task this page shows, or a parent of it,
+    // which deletes its subtasks too; leave the page the same way the page's
+    // own Delete does.
+    useEffect(() => {
+        const onPanelDeleted = (event: Event) => {
+            const deleted = (event as CustomEvent<TaskPanelDeletedDetail>)
+                .detail?.uid;
+            if (!deleted) return;
+            const gone = [
+                uid,
+                task?.parent_task?.uid,
+                ...ancestorChain.map((ancestor) => ancestor.uid),
+            ];
+            if (!gone.includes(deleted)) return;
+            // Already gone: the abandoned new task cleanup must not run
+            taskModifiedRef.current = true;
+            navigate(location.state?.from || '/today');
+        };
+        window.addEventListener(TASK_PANEL_DELETED_EVENT, onPanelDeleted);
+        return () =>
+            window.removeEventListener(
+                TASK_PANEL_DELETED_EVENT,
+                onPanelDeleted
+            );
+    }, [uid, task?.parent_task?.uid, ancestorChain, navigate, location.state]);
 
     const handleAiInsightsClick = useCallback(() => {
         aiInsightsRef.current?.activate();

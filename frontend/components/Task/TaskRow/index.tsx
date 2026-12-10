@@ -38,6 +38,7 @@ import TaskRowExpanded from './TaskRowExpanded';
 import { useTaskRowExpansion } from './TaskRowExpansionContext';
 import { useTaskRowSave } from './useTaskRowSave';
 import {
+    useTaskPanel,
     openTaskPanel,
     TASK_PANEL_SAVED_EVENT,
     TaskPanelSavedDetail,
@@ -186,6 +187,14 @@ const TaskRow: React.FC<TaskRowProps> = ({
         return () =>
             window.removeEventListener(TASK_PANEL_SAVED_EVENT, onPanelSaved);
     }, [task.uid, task.is_virtual_occurrence]);
+    // A delete from the side panel hides the row; the page's list drops it
+    // on its next load. Deleting a parent deletes its subtasks too.
+    const parentUid = task.parent_task?.uid;
+    const panelDeleted = useTaskPanel(
+        (state) =>
+            state.deletedUids.includes(task.uid) ||
+            (!!parentUid && state.deletedUids.includes(parentUid))
+    );
     const displayTask = useMemo(
         () => ({
             ...task,
@@ -474,6 +483,8 @@ const TaskRow: React.FC<TaskRowProps> = ({
     const hasInitialSubtasks = !!(task.subtasks && task.subtasks.length > 0);
     const shouldShowSubtasksIcon =
         hasInitialSubtasks || subtasks.length > 0 || loadingSubtasks;
+
+    if (panelDeleted) return null;
 
     return (
         <div

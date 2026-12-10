@@ -2,13 +2,25 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import TaskModal from '../TaskModal';
-import { updateTask, fetchTaskByUid } from '../../../utils/tasksService';
+import ConfirmDialog from '../../Shared/ConfirmDialog';
+import {
+    updateTask,
+    fetchTaskByUid,
+    deleteTask,
+} from '../../../utils/tasksService';
+import {
+    useTaskPanel,
+    TASK_PANEL_DELETED_EVENT,
+} from '../../../store/taskPanelStore';
 import { analyzeInboxText } from '../../../utils/inboxService';
+
+const mockT = jest.fn((key: string, fallback?: any) =>
+    typeof fallback === 'string' ? fallback : key
+);
 
 jest.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, fallback?: any) =>
-            typeof fallback === 'string' ? fallback : key,
+        t: mockT,
         i18n: { language: 'en' },
     }),
     initReactI18next: { type: '3rdParty', init: () => {} },
@@ -19,12 +31,24 @@ jest.mock('../../../i18n', () => ({
     default: { language: 'en' },
 }));
 
+const mockShowSuccessToast = jest.fn();
+const mockShowErrorToast = jest.fn();
+
 jest.mock('../../Shared/ToastContext', () => ({
     useToast: () => ({
-        showSuccessToast: jest.fn(),
-        showErrorToast: jest.fn(),
+        showSuccessToast: mockShowSuccessToast,
+        showErrorToast: mockShowErrorToast,
     }),
 }));
+
+// The real dialog, wrapped so a test can tell whether it ever rendered.
+jest.mock('../../Shared/ConfirmDialog', () => {
+    const Actual = jest.requireActual('../../Shared/ConfirmDialog').default;
+    return {
+        __esModule: true,
+        default: jest.fn((props: any) => <Actual {...props} />),
+    };
+});
 
 jest.mock('../../Inbox/QuickCaptureInput', () => ({
     __esModule: true,
@@ -122,6 +146,7 @@ const renderPanel = () => {
 describe('TaskModal', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        useTaskPanel.setState({ deletedUids: [] });
         (analyzeInboxText as jest.Mock).mockImplementation(
             async (text: string) => ({
                 cleaned_content: text,
@@ -281,6 +306,154 @@ describe('TaskModal', () => {
 
         await waitFor(() =>
             expect(updateTask).toHaveBeenCalledWith('t-1', { project_id: 7 })
+        );
+    });
+    it('copies a link to the task from the header', async () => {
+        const writeText = jest.fn().mockResolvedValue(undefined);
+        Object.assign(navigator, { clipboard: { writeText } });
+        renderPanel();
+
+        const link = screen.getByTestId('task-copy-link');
+        // One resting colour per theme, or the button's default wins in dark
+        expect(
+            link.className.match(/(?<![\w:-])(dark:)?text-gray-\d+/g)
+        ).toEqual(['text-gray-500', 'dark:text-gray-400']);
+        fireEvent.click(link);
+
+        await waitFor(() =>
+            expect(writeText).toHaveBeenCalledWith(
+                `${window.location.origin}/task/t-1`
+            )
+        );
+    });
+
+    it('deletes the task after confirming and tells the page', async () => {
+        (deleteTask as jest.Mock).mockResolvedValue(undefined);
+        const deleted = jest.fn();
+        window.addEventListener(TASK_PANEL_DELETED_EVENT, deleted);
+        const { onClose } = renderPanel();
+
+        fireEvent.click(screen.getByText('Delete'));
+        expect(deleteTask).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+        await waitFor(() => expect(deleteTask).toHaveBeenCalledWith('t-1'));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+        expect((deleted.mock.calls[0][0] as CustomEvent).detail).toEqual({
+            uid: 't-1',
+        });
+        expect(useTaskPanel.getState().deletedUids).toEqual(['t-1']);
+        window.removeEventListener(TASK_PANEL_DELETED_EVENT, deleted);
+    });
+
+    it('keeps the panel open and tells no one when the delete fails', async () => {
+        (deleteTask as jest.Mock).mockRejectedValue(new Error('Forbidden'));
+        const deleted = jest.fn();
+        window.addEventListener(TASK_PANEL_DELETED_EVENT, deleted);
+        const { onClose } = renderPanel();
+
+        fireEvent.click(screen.getByText('Delete'));
+        fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+        await waitFor(() =>
+            expect(screen.queryByTestId('confirm-dialog-confirm')).toBeNull()
+        );
+        expect(deleted).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(useTaskPanel.getState().deletedUids).toEqual([]);
+        window.removeEventListener(TASK_PANEL_DELETED_EVENT, deleted);
+    });
+
+    it('opens without ever rendering the delete confirmation', () => {
+        renderPanel();
+        expect(ConfirmDialog).not.toHaveBeenCalled();
+    });
+
+    it('asks before deleting and drops the question on cancel', () => {
+        renderPanel();
+
+        fireEvent.click(screen.getByText('Delete'));
+        expect(screen.getByText('Delete Task')).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Are you sure you want to delete this task? This action cannot be undone.'
+            )
+        ).toBeInTheDocument();
+        expect(mockT).toHaveBeenCalledWith(
+            'task.deleteConfirmTitle',
+            'Delete Task'
+        );
+        expect(mockT).toHaveBeenCalledWith(
+            'task.deleteConfirmMessage',
+            'Are you sure you want to delete this task? This action cannot be undone.'
+        );
+
+        fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+
+        expect(screen.queryByTestId('confirm-dialog-confirm')).toBeNull();
+        expect(deleteTask).not.toHaveBeenCalled();
+    });
+
+    it('closes the confirmation and reports a finished delete', async () => {
+        (deleteTask as jest.Mock).mockResolvedValue(undefined);
+        const deleted = jest.fn();
+        window.addEventListener('taskPanelDeleted', deleted);
+        renderPanel();
+
+        fireEvent.click(screen.getByText('Delete'));
+        fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+        await waitFor(() =>
+            expect(mockShowSuccessToast).toHaveBeenCalledWith(
+                'Task deleted successfully'
+            )
+        );
+        expect(mockT).toHaveBeenCalledWith(
+            'task.deleteSuccess',
+            'Task deleted successfully'
+        );
+        await waitFor(() =>
+            expect(screen.queryByTestId('confirm-dialog-confirm')).toBeNull()
+        );
+        expect(deleted).toHaveBeenCalledTimes(1);
+        window.removeEventListener('taskPanelDeleted', deleted);
+    });
+
+    it('reports a failed delete', async () => {
+        (deleteTask as jest.Mock).mockRejectedValue(new Error('Forbidden'));
+        renderPanel();
+
+        fireEvent.click(screen.getByText('Delete'));
+        fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+        await waitFor(() =>
+            expect(mockShowErrorToast).toHaveBeenCalledWith(
+                'Failed to delete task'
+            )
+        );
+        expect(mockT).toHaveBeenCalledWith(
+            'task.deleteError',
+            'Failed to delete task'
+        );
+    });
+
+    it('copies a link to the habit page for a habit', async () => {
+        const writeText = jest.fn().mockResolvedValue(undefined);
+        Object.assign(navigator, { clipboard: { writeText } });
+        render(
+            <TaskModal
+                isOpen
+                onClose={jest.fn()}
+                task={{ ...task, habit_mode: true }}
+            />
+        );
+
+        fireEvent.click(screen.getByTestId('task-copy-link'));
+
+        await waitFor(() =>
+            expect(writeText).toHaveBeenCalledWith(
+                `${window.location.origin}/habit/t-1`
+            )
         );
     });
 });

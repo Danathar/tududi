@@ -195,6 +195,7 @@ describe('TaskRow', () => {
     beforeEach(() => {
         navigateMock.mockClear();
         useTaskPanel.getState().close();
+        useTaskPanel.setState({ deletedUids: [] });
     });
 
     it('renders the task title collapsed', () => {
@@ -523,6 +524,52 @@ describe('TaskRow', () => {
             );
         });
         expect(screen.getByText('Buy train tickets')).toBeInTheDocument();
+    });
+
+    const panelDeletes = (uid: string) =>
+        act(() => useTaskPanel.getState().markDeleted(uid));
+
+    it('hides the row when the side panel deletes its task', () => {
+        renderRow(baseTask());
+        panelDeletes('other');
+        expect(screen.getByText('Buy tickets')).toBeInTheDocument();
+        panelDeletes('task-1');
+        expect(screen.queryByText('Buy tickets')).not.toBeInTheDocument();
+    });
+
+    it('keeps the muted resting colour on the row copy link', () => {
+        renderRow(baseTask());
+        expect(screen.getByTestId('task-copy-link')).toHaveClass(
+            'text-gray-300',
+            'dark:text-gray-600'
+        );
+    });
+
+    it('hides a subtask row when the side panel deletes its parent', () => {
+        renderRow(
+            baseTask({
+                parent_task: { id: 9, uid: 'parent-1', name: 'Trip' },
+            })
+        );
+        panelDeletes('other');
+        expect(screen.getByText('Buy tickets')).toBeInTheDocument();
+        panelDeletes('parent-1');
+        expect(screen.queryByText('Buy tickets')).not.toBeInTheDocument();
+    });
+
+    it('stays hidden when mounted again after a panel delete', () => {
+        const { unmount } = renderRow(baseTask());
+        panelDeletes('task-1');
+        panelDeletes('other');
+        unmount();
+
+        renderRow(baseTask());
+
+        expect(screen.queryByText('Buy tickets')).not.toBeInTheDocument();
+    });
+
+    it('starts with no task marked as deleted', () => {
+        expect(useTaskPanel.getInitialState().deletedUids).toEqual([]);
     });
 
     it('routes habit tasks to the habit page', () => {

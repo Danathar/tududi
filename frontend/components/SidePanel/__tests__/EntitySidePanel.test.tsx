@@ -3,10 +3,10 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import EntitySidePanel from '../EntitySidePanel';
 import { TaskStatusDropdown } from '../../Task/TaskPanelDropdowns';
 
+const mockT = jest.fn((key: string, fallback?: string) => fallback ?? key);
+
 jest.mock('react-i18next', () => ({
-    useTranslation: () => ({
-        t: (_key: string, fallback?: string) => fallback ?? _key,
-    }),
+    useTranslation: () => ({ t: mockT }),
 }));
 
 const withStatusMenu = {
@@ -33,6 +33,12 @@ describe('EntitySidePanel', () => {
     it('renders nothing when closed', () => {
         renderPanel({ isOpen: false });
         expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('names the header close button from the translations', () => {
+        renderPanel();
+        expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
+        expect(mockT).toHaveBeenCalledWith('common.close', 'Close');
     });
 
     it('closes on Escape when nothing has changed', async () => {

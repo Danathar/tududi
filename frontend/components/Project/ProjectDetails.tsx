@@ -68,6 +68,10 @@ import {
 } from '../../constants/taskStatus';
 import { saveProjectAsTemplate } from '../../utils/templatesService';
 import TaskModal from '../Task/TaskModal';
+import {
+    TASK_PANEL_DELETED_EVENT,
+    TaskPanelDeletedDetail,
+} from '../../store/taskPanelStore';
 
 // A response that leaves the area fields out (undefined) says nothing about
 // them, so the page keeps the area it already shows. A null in either field
@@ -202,6 +206,22 @@ const ProjectDetails: React.FC = () => {
             }),
         []
     );
+
+    // A delete from the side panel does not call onSaved; the timeline reads
+    // this list, so drop the task from it
+    useEffect(() => {
+        const onPanelDeleted = (event: Event) => {
+            const { uid } = (event as CustomEvent<TaskPanelDeletedDetail>)
+                .detail;
+            setTasks((prev) => prev.filter((task) => task.uid !== uid));
+        };
+        window.addEventListener(TASK_PANEL_DELETED_EVENT, onPanelDeleted);
+        return () =>
+            window.removeEventListener(
+                TASK_PANEL_DELETED_EVENT,
+                onPanelDeleted
+            );
+    }, []);
 
     useEffect(() => {
         if (!uidSlug) return;
