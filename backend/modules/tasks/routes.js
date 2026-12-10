@@ -589,10 +589,14 @@ router.post(
             const task = await taskRepository.create(taskAttributes, {
                 skipWebhooks: true,
             });
-            await updateTaskTags(task, tagsData, req.currentUser.id, {
-                isNew: true,
-            });
-            await emitTaskCreated(task);
+            try {
+                await updateTaskTags(task, tagsData, req.currentUser.id, {
+                    isNew: true,
+                });
+            } finally {
+                // The task is saved even if its tags are not.
+                await emitTaskCreated(task);
+            }
             await createSubtasks(task.id, subtasks, req.currentUser.id);
             if (req.body.today === true) {
                 await dailyPlanService.setTaskOnToday(
@@ -724,8 +728,8 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             return res.status(404).json({ error: 'Task not found.' });
         }
 
-        // Tags and subtasks are written after the task row, so check them
-        // before any write: a 400 must leave the task unchanged (#245).
+        // Tags and subtasks are written apart from the checks below, so check
+        // them before any write: a 400 must leave the task unchanged (#245).
         try {
             validateTagsInput(tagsData);
             validateSubtasksInput(subtasks);
@@ -942,7 +946,10 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
         // the first time they change anything about it.
         if (task.example_of) taskAttributes.example_of = null;
 
-        await task.update(taskAttributes);
+        // Saves the tags too, so the one webhook event lists them.
+        await updateTaskTags(task, tagsData, req.currentUser.id, {
+            attributes: taskAttributes,
+        });
 
         console.log('[routes.js] After task.update - task values:', {
             id: task.id,
@@ -988,7 +995,6 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             );
         }
 
-        await updateTaskTags(task, tagsData, req.currentUser.id);
         await updateSubtasks(task.id, subtasks, req.currentUser.id);
 
         // Moving the task out of a shared project takes away the access that

@@ -19,6 +19,7 @@ const {
     WebhookDelivery,
     Project,
     Permission,
+    Tag,
 } = require('../../models');
 const { safeRequest } = require('../../modules/caldav/services/safe-request');
 const dispatcher = require('../../modules/webhooks/dispatcher');
@@ -246,6 +247,58 @@ describe('Webhooks', () => {
             expect(bodies[0].data.task.tags).toEqual(['home', 'work']);
             expect(bodies[1].data.changed).toEqual(['tags']);
             expect(bodies[1].data.task.tags).toEqual(['work']);
+        });
+
+        it('sends one event with the new tags when a field changes too', async () => {
+            const create = await agent
+                .post('/api/task')
+                .send({ name: 'A', tags: [{ name: 'home' }] });
+            await createWebhook({ events: ['task.updated'] });
+            const res = await agent
+                .patch(`/api/task/${create.body.uid}`)
+                .send({ name: 'B', tags: [{ name: 'work' }] });
+            expect(res.status).toBe(200);
+
+            const bodies = (await pending()).map((d) => JSON.parse(d.payload));
+            expect(bodies).toHaveLength(1);
+            expect(bodies[0].data.changed).toEqual(['name', 'tags']);
+            expect(bodies[0].data.task.name).toBe('B');
+            expect(bodies[0].data.task.tags).toEqual(['work']);
+        });
+
+        it('sends task.completed with the new tags when retagging too', async () => {
+            const create = await agent
+                .post('/api/task')
+                .send({ name: 'A', tags: [{ name: 'home' }] });
+            await createWebhook({
+                events: ['task.completed', 'task.updated'],
+            });
+            const res = await agent
+                .patch(`/api/task/${create.body.uid}`)
+                .send({ status: 'done', tags: [{ name: 'work' }] });
+            expect(res.status).toBe(200);
+
+            const bodies = (await pending()).map((d) => JSON.parse(d.payload));
+            expect(bodies).toHaveLength(1);
+            expect(bodies[0].event).toBe('task.completed');
+            expect(bodies[0].data.task.tags).toEqual(['work']);
+        });
+
+        it('sends task.created even if saving the tags fails', async () => {
+            await createWebhook({ events: ['task.created'] });
+            const failure = jest
+                .spyOn(Tag, 'create')
+                .mockRejectedValueOnce(new Error('duplicate tag'));
+            const res = await agent
+                .post('/api/task')
+                .send({ name: 'A', tags: [{ name: 'work' }] });
+            failure.mockRestore();
+            expect(res.status).toBeGreaterThanOrEqual(400);
+
+            const bodies = (await pending()).map((d) => JSON.parse(d.payload));
+            expect(bodies).toHaveLength(1);
+            expect(bodies[0].event).toBe('task.created');
+            expect(bodies[0].data.task.tags).toEqual([]);
         });
 
         it('sends task.updated when the last tag is removed', async () => {

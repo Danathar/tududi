@@ -1,4 +1,4 @@
-const { Tag } = require('../../../models');
+const { Tag, sequelize } = require('../../../models');
 const { validateTagName } = require('../../tags/tagsService');
 const { ValidationError } = require('../../../shared/errors');
 
@@ -6,21 +6,30 @@ const { ValidationError } = require('../../../shared/errors');
 // its updated_at) untouched. CalDAV ETags, the collection CTag and the outbound
 // sync all key off updated_at, so touch it when the set of tags really changed
 // (#1822).
-async function setTagsAndTouch(task, tags, { isNew = false } = {}) {
-    const before = (await task.getTags({ attributes: ['id'] }))
-        .map((tag) => tag.id)
-        .sort((a, b) => a - b);
-    const after = tags.map((tag) => tag.id).sort((a, b) => a - b);
+//
+// `attributes` are other edits to the task. The tag rows are written first and
+// saved together with them, so one webhook event lists the new tags.
+async function setTagsAndTouch(task, tags, { isNew = false, attributes } = {}) {
+    await sequelize.transaction(async (transaction) => {
+        const before = (await task.getTags({ attributes: ['id'], transaction }))
+            .map((tag) => tag.id)
+            .sort((a, b) => a - b);
+        const after = tags.map((tag) => tag.id).sort((a, b) => a - b);
+        const tagsChanged = before.join(',') !== after.join(',');
 
-    await task.setTags(tags);
+        await task.setTags(tags, { transaction });
 
-    if (before.join(',') !== after.join(',')) {
-        task.changed('updated_at', true);
-        // tagsChanged lets the webhook hook send task.updated (#2145). For a
-        // task being created, stay quiet: the creator sends task.created after
-        // the tags are saved.
-        await task.save(isNew ? { skipWebhooks: true } : { tagsChanged: true });
-    }
+        if (!tagsChanged && !attributes) return;
+        if (attributes) task.set(attributes);
+        if (tagsChanged) task.changed('updated_at', true);
+        // tagsChanged lets the webhook hook report the tags (#2145). For a
+        // task being created, stay quiet: the creator sends task.created
+        // after the tags are saved.
+        await task.save({
+            transaction,
+            ...(isNew ? { skipWebhooks: true } : { tagsChanged }),
+        });
+    });
 }
 
 // Checks the shape and names of a tags payload without touching the
@@ -68,7 +77,10 @@ function validateTagsInput(tagsData) {
 }
 
 async function updateTaskTags(task, tagsData, userId, options = {}) {
-    if (!tagsData) return;
+    if (!tagsData) {
+        if (options.attributes) await task.update(options.attributes);
+        return;
+    }
 
     const validTagNames = validateTagsInput(tagsData);
 
