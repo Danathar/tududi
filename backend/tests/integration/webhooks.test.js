@@ -369,7 +369,9 @@ describe('Webhooks', () => {
                 .post(`/api/imports/${upload.body.uid}/commit`)
                 .send(options)
                 .expect(200);
-            await agent.post(`/api/imports/${upload.body.uid}/undo`).expect(200);
+            await agent
+                .post(`/api/imports/${upload.body.uid}/undo`)
+                .expect(200);
 
             const bodies = (await pending()).map((d) => JSON.parse(d.payload));
             expect(bodies.map((b) => b.data.changed)).toEqual([
