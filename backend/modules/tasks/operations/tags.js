@@ -16,8 +16,9 @@ async function setTagsAndTouch(task, tags, { isNew = false } = {}) {
 
     if (before.join(',') !== after.join(',')) {
         task.changed('updated_at', true);
-        // tagsChanged lets the webhook hook send task.updated (#2145). A task
-        // being created already sent task.created, so stay quiet for it.
+        // tagsChanged lets the webhook hook send task.updated (#2145). For a
+        // task being created, stay quiet: the creator sends task.created after
+        // the tags are saved.
         await task.save(isNew ? { skipWebhooks: true } : { tagsChanged: true });
     }
 }
