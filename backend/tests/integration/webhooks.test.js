@@ -20,6 +20,8 @@ const {
 } = require('../../models');
 const { safeRequest } = require('../../modules/caldav/services/safe-request');
 const dispatcher = require('../../modules/webhooks/dispatcher');
+const { taskPayload } = require('../../modules/webhooks/taskEvents');
+const { updateTaskTags } = require('../../modules/tasks/operations/tags');
 const { sendDueSummaries } = require('../../modules/webhooks/summary');
 const { createTestUser } = require('../helpers/testUtils');
 
@@ -242,6 +244,40 @@ describe('Webhooks', () => {
             expect(bodies[0].data.task.tags).toEqual(['home', 'work']);
             expect(bodies[1].data.changed).toEqual(['tags']);
             expect(bodies[1].data.task.tags).toEqual(['work']);
+        });
+
+        it('sends task.updated when the last tag is removed', async () => {
+            const create = await agent
+                .post('/api/task')
+                .send({ name: 'A', tags: [{ name: 'work' }] });
+            await createWebhook({ events: ['task.updated'] });
+            const res = await agent
+                .patch(`/api/task/${create.body.uid}`)
+                .send({ tags: [] });
+            expect(res.status).toBe(200);
+
+            const bodies = (await pending()).map((d) => JSON.parse(d.payload));
+            expect(bodies).toHaveLength(1);
+            expect(bodies[0].data.changed).toEqual(['tags']);
+            expect(bodies[0].data.task.tags).toEqual([]);
+        });
+
+        it('sends no task.updated while saving the tags of a new task', async () => {
+            await createWebhook({ events: ['task.updated'] });
+            const task = await Task.create({ user_id: user.id, name: 'A' });
+
+            // A watched field still unsaved goes out with the tag save.
+            task.name = 'B';
+            await updateTaskTags(task, ['work'], user.id, { isNew: true });
+
+            await task.reload();
+            expect(task.name).toBe('B');
+            expect(await pending()).toHaveLength(0);
+        });
+
+        it('lists no tags for a task that is not saved yet', async () => {
+            const payload = await taskPayload(Task.build({ name: 'A' }));
+            expect(payload.tags).toEqual([]);
         });
 
         it('sends only task.created when a task is created with tags', async () => {
