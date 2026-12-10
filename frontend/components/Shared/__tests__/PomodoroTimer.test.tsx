@@ -112,4 +112,46 @@ describe('PomodoroTimer', () => {
         expect(screen.getByText('15:00')).toBeInTheDocument();
         expect(playPomodoroAlarm).not.toHaveBeenCalled();
     });
+
+    // Every timer state written to storage from this point on
+    const recordSavedTimes = () => {
+        const setItem = jest.spyOn(Storage.prototype, 'setItem');
+        return () =>
+            setItem.mock.calls.map(([, value]) => JSON.parse(value).timeLeft);
+    };
+
+    it('resumes a paused timer from where it stopped', () => {
+        const { container } = render(<PomodoroTimer />);
+        fireEvent.click(container.firstChild as HTMLElement);
+        fireEvent.click(screen.getByLabelText('pomodoro.play'));
+        act(() => {
+            jest.setSystemTime(new Date('2026-12-09T10:09:59Z'));
+            jest.advanceTimersByTime(1000);
+        });
+        fireEvent.click(screen.getByLabelText('pomodoro.pause'));
+
+        const savedTimes = recordSavedTimes();
+        fireEvent.click(screen.getByLabelText('pomodoro.play'));
+
+        expect(screen.getByText('15:00')).toBeInTheDocument();
+        // Not even for a moment is a full session stored
+        expect(savedTimes().length).toBeGreaterThan(0);
+        expect(new Set(savedTimes())).toEqual(new Set([15 * 60]));
+    });
+
+    it('never stores a running timer at zero when a finished one restarts', () => {
+        const { container } = render(<PomodoroTimer />);
+        fireEvent.click(container.firstChild as HTMLElement);
+        fireEvent.click(screen.getByLabelText('pomodoro.play'));
+        act(() => {
+            jest.setSystemTime(new Date('2026-12-09T10:25:00Z'));
+            jest.advanceTimersByTime(1000);
+        });
+
+        const savedTimes = recordSavedTimes();
+        fireEvent.click(screen.getByLabelText('pomodoro.play'));
+
+        expect(savedTimes().length).toBeGreaterThan(0);
+        expect(new Set(savedTimes())).toEqual(new Set([25 * 60]));
+    });
 });

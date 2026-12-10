@@ -245,6 +245,13 @@
             "original": "!ctx",
             "replacement": "false",
             "reason": "Equivalent: without a primed audio context the guard returns early; without the guard ctx.resume() throws on null inside the try block, whose catch ignores it, so no sound plays either way."
+        },
+        {
+            "file": "frontend/utils/pomodoroAlert.ts",
+            "mutator": "ConditionalExpression",
+            "original": "Ctx",
+            "replacement": "true",
+            "reason": "Equivalent: a browser without an audio context class has never created a context, so `new Ctx()` throws inside the try block, whose catch leaves audioContext null, the same state as skipping the block."
         }
     ]
 }
