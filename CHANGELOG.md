@@ -23,6 +23,9 @@ Notable changes to tududi. Versions match the git tags and the
 
 - The sidebar's notes panel now shows the three most recent notes and the tag
   chips. The project folders and the search box moved to the notes table.
+- After adding a single task from the capture box, an Open link next to Undo
+  opens it in the task side panel. While the box is idle, its hint now points
+  to the `/` menu for project, area, date and tags.
 
 ### Fixed
 
