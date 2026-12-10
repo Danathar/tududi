@@ -41,6 +41,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Habits restored from an old backup no longer come back marked done, which
+  hid them from All tasks and other task lists. Restoring now brings them back
+  open, and habits already imported that way are reopened once when the server
+  next starts. Their check-in history is not changed, and archived or
+  cancelled habits stay as they are.
 - The sidebar now scrolls when the pointer is over an item in an expanded
   section. Before, the mouse wheel could do nothing there, most visibly in
   Firefox.
