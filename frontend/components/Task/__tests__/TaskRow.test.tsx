@@ -15,7 +15,6 @@ import * as inboxService from '../../../utils/inboxService';
 import {
     useTaskPanel,
     TASK_PANEL_SAVED_EVENT,
-    TASK_PANEL_DELETED_EVENT,
 } from '../../../store/taskPanelStore';
 
 import { useStore } from '../../../store/useStore';
@@ -196,6 +195,7 @@ describe('TaskRow', () => {
     beforeEach(() => {
         navigateMock.mockClear();
         useTaskPanel.getState().close();
+        useTaskPanel.setState({ deletedUids: [] });
     });
 
     it('renders the task title collapsed', () => {
@@ -526,83 +526,30 @@ describe('TaskRow', () => {
         expect(screen.getByText('Buy train tickets')).toBeInTheDocument();
     });
 
+    const panelDeletes = (uid: string) =>
+        act(() => useTaskPanel.getState().markDeleted(uid));
+
     it('hides the row when the side panel deletes its task', () => {
         renderRow(baseTask());
-        act(() => {
-            window.dispatchEvent(
-                new CustomEvent(TASK_PANEL_DELETED_EVENT, {
-                    detail: { uid: 'other' },
-                })
-            );
-        });
+        panelDeletes('other');
         expect(screen.getByText('Buy tickets')).toBeInTheDocument();
-        act(() => {
-            window.dispatchEvent(
-                new CustomEvent(TASK_PANEL_DELETED_EVENT, {
-                    detail: { uid: 'task-1' },
-                })
-            );
-        });
+        panelDeletes('task-1');
         expect(screen.queryByText('Buy tickets')).not.toBeInTheDocument();
     });
 
-    const panelDeletes = (detail?: object) =>
-        act(() => {
-            window.dispatchEvent(
-                new CustomEvent(TASK_PANEL_DELETED_EVENT, { detail })
-            );
-        });
+    it('stays hidden when mounted again after a panel delete', () => {
+        const { unmount } = renderRow(baseTask());
+        panelDeletes('task-1');
+        panelDeletes('other');
+        unmount();
 
-    it('ignores a delete event that names no task', () => {
-        const onError = jest.fn((event: ErrorEvent) => event.preventDefault());
-        window.addEventListener('error', onError);
         renderRow(baseTask());
 
-        panelDeletes();
-
-        expect(onError).not.toHaveBeenCalled();
-        expect(screen.getByText('Buy tickets')).toBeInTheDocument();
-        window.removeEventListener('error', onError);
-    });
-
-    it('keeps a row without a uid when a delete event names no task', () => {
-        renderRow(baseTask({ uid: undefined }));
-
-        panelDeletes();
-
-        expect(screen.getByText('Buy tickets')).toBeInTheDocument();
-    });
-
-    it('follows the task uid when the row is given another task', () => {
-        const { rerender } = renderRow(baseTask());
-        rerender(
-            <TaskRowExpansionProvider>
-                <TaskRow
-                    task={baseTask({ uid: 'task-2' })}
-                    projects={[]}
-                    onTaskUpdate={jest.fn()}
-                    onTaskDelete={jest.fn()}
-                />
-            </TaskRowExpansionProvider>
-        );
-
-        panelDeletes({ uid: 'task-2' });
-
         expect(screen.queryByText('Buy tickets')).not.toBeInTheDocument();
     });
 
-    it('stops listening for panel deletes once the row is gone', () => {
-        const { unmount } = renderRow(baseTask());
-        unmount();
-        const readUid = jest.fn(() => 'task-1');
-
-        panelDeletes({
-            get uid() {
-                return readUid();
-            },
-        });
-
-        expect(readUid).not.toHaveBeenCalled();
+    it('starts with no task marked as deleted', () => {
+        expect(useTaskPanel.getInitialState().deletedUids).toEqual([]);
     });
 
     it('routes habit tasks to the habit page', () => {

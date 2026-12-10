@@ -47,6 +47,7 @@ import TaskRecurringHistory from './TaskDetails/TaskRecurringHistory';
 import TaskComments from './TaskComments';
 import { TaskStatusDropdown, TaskProjectDropdown } from './TaskPanelDropdowns';
 import {
+    useTaskPanel,
     openTaskPanel,
     TASK_PANEL_SAVED_EVENT,
     TaskPanelSavedDetail,
@@ -460,6 +461,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
             showSuccessToast(
                 t('task.deleteSuccess', 'Task deleted successfully')
             );
+            useTaskPanel.getState().markDeleted(uid);
             window.dispatchEvent(
                 new CustomEvent<TaskPanelDeletedDetail>(
                     TASK_PANEL_DELETED_EVENT,

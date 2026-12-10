@@ -38,11 +38,10 @@ import TaskRowExpanded from './TaskRowExpanded';
 import { useTaskRowExpansion } from './TaskRowExpansionContext';
 import { useTaskRowSave } from './useTaskRowSave';
 import {
+    useTaskPanel,
     openTaskPanel,
     TASK_PANEL_SAVED_EVENT,
     TaskPanelSavedDetail,
-    TASK_PANEL_DELETED_EVENT,
-    TaskPanelDeletedDetail,
 } from '../../../store/taskPanelStore';
 
 const getPriorityBorderClassName = (
@@ -190,23 +189,9 @@ const TaskRow: React.FC<TaskRowProps> = ({
     }, [task.uid, task.is_virtual_occurrence]);
     // A delete from the side panel hides the row; the page's list drops it
     // on its next load.
-    const [panelDeleted, setPanelDeleted] = useState(false);
-    useEffect(() => {
-        const uid = task.uid;
-        if (!uid) return;
-        setPanelDeleted(false);
-        const onPanelDeleted = (event: Event) => {
-            const detail = (event as CustomEvent<TaskPanelDeletedDetail>)
-                .detail;
-            if (detail?.uid === uid) setPanelDeleted(true);
-        };
-        window.addEventListener(TASK_PANEL_DELETED_EVENT, onPanelDeleted);
-        return () =>
-            window.removeEventListener(
-                TASK_PANEL_DELETED_EVENT,
-                onPanelDeleted
-            );
-    }, [task.uid]);
+    const panelDeleted = useTaskPanel((state) =>
+        state.deletedUids.includes(task.uid)
+    );
     const displayTask = useMemo(
         () => ({
             ...task,

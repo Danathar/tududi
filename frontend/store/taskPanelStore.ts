@@ -7,12 +7,19 @@ interface TaskPanelState {
     uid: string | null;
     open: (uid: string) => void;
     close: () => void;
+    // Tasks the panel has deleted. Lists keep their copy until they reload,
+    // so a row mounted later reads this to stay hidden.
+    deletedUids: string[];
+    markDeleted: (uid: string) => void;
 }
 
 export const useTaskPanel = create<TaskPanelState>((set) => ({
     uid: null,
     open: (uid) => set({ uid }),
     close: () => set({ uid: null }),
+    deletedUids: [],
+    markDeleted: (uid) =>
+        set((state) => ({ deletedUids: [...state.deletedUids, uid] })),
 }));
 
 export const openTaskPanel = (uid: string) => useTaskPanel.getState().open(uid);
@@ -25,7 +32,7 @@ export interface TaskPanelSavedDetail {
     task: Task;
 }
 
-// Fired after the panel deletes a task, so rows on any page can drop it.
+// Fired after the panel deletes a task, so the task's own page can leave.
 export const TASK_PANEL_DELETED_EVENT = 'taskPanelDeleted';
 
 export interface TaskPanelDeletedDetail {

@@ -8,7 +8,10 @@ import {
     fetchTaskByUid,
     deleteTask,
 } from '../../../utils/tasksService';
-import { TASK_PANEL_DELETED_EVENT } from '../../../store/taskPanelStore';
+import {
+    useTaskPanel,
+    TASK_PANEL_DELETED_EVENT,
+} from '../../../store/taskPanelStore';
 import { analyzeInboxText } from '../../../utils/inboxService';
 
 const mockT = jest.fn((key: string, fallback?: any) =>
@@ -143,6 +146,7 @@ const renderPanel = () => {
 describe('TaskModal', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        useTaskPanel.setState({ deletedUids: [] });
         (analyzeInboxText as jest.Mock).mockImplementation(
             async (text: string) => ({
                 cleaned_content: text,
@@ -333,6 +337,7 @@ describe('TaskModal', () => {
         expect((deleted.mock.calls[0][0] as CustomEvent).detail).toEqual({
             uid: 't-1',
         });
+        expect(useTaskPanel.getState().deletedUids).toEqual(['t-1']);
         window.removeEventListener(TASK_PANEL_DELETED_EVENT, deleted);
     });
 
@@ -350,6 +355,7 @@ describe('TaskModal', () => {
         );
         expect(deleted).not.toHaveBeenCalled();
         expect(onClose).not.toHaveBeenCalled();
+        expect(useTaskPanel.getState().deletedUids).toEqual([]);
         window.removeEventListener(TASK_PANEL_DELETED_EVENT, deleted);
     });
 
