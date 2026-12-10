@@ -2,6 +2,7 @@ import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import QuickCaptureInput from '../QuickCaptureInput';
+import { useTaskPanel } from '../../../store/taskPanelStore';
 import {
     resetCaptureSettingsCache,
     updateCaptureSettings,
@@ -18,6 +19,8 @@ import {
     analyzeInboxText,
 } from '../../../utils/inboxService';
 
+// Empty unless a test fills it, so every other string uses its fallback
+const mockTranslations: Record<string, string> = {};
 jest.mock('react-i18next', () => ({
     initReactI18next: { type: '3rdParty', init: jest.fn() },
     useTranslation: () => ({
@@ -26,8 +29,9 @@ jest.mock('react-i18next', () => ({
             fallback?: string,
             values?: Record<string, string | number>
         ) =>
-            (fallback || key).replace(/\{\{(\w+)\}\}/g, (_, name) =>
-                String(values?.[name] ?? '')
+            (mockTranslations[key] ?? (fallback || key)).replace(
+                /\{\{(\w+)\}\}/g,
+                (_, name) => String(values?.[name] ?? '')
             ),
     }),
 }));
@@ -131,6 +135,9 @@ describe('QuickCaptureInput unified capture', () => {
         jest.useFakeTimers();
         localStorage.clear();
         resetCaptureSettingsCache();
+        Object.keys(mockTranslations).forEach(
+            (key) => delete mockTranslations[key]
+        );
         (window as any).matchMedia = undefined;
         showErrorToast.mockReset();
         createTaskInStore.mockReset().mockResolvedValue({ uid: 'task-1' });
@@ -175,6 +182,8 @@ describe('QuickCaptureInput unified capture', () => {
             'Saved "buy milk" to Inbox.'
         );
         expect(textarea()).toHaveValue('');
+        // Only a task can be opened in the side panel
+        expect(screen.queryByTestId('capture-open')).not.toBeInTheDocument();
 
         await act(async () => {
             fireEvent.click(screen.getByTestId('capture-undo'));
@@ -227,6 +236,55 @@ describe('QuickCaptureInput unified capture', () => {
         );
         expect(screen.getByTestId('capture-status')).toHaveTextContent(
             'Created task "Call Sam".'
+        );
+    });
+
+    it('opens the task just made in the side panel', async () => {
+        renderBox();
+        chooseTarget('task');
+        type('Call Sam');
+        await clickAdd();
+
+        const open = screen.getByTestId('capture-open');
+        expect(open).toHaveTextContent(/^Open$/);
+        expect(open).toHaveClass('ml-2');
+        fireEvent.click(open);
+        expect(useTaskPanel.getState().uid).toBe('task-1');
+    });
+
+    it('closes the popover so the side panel is not behind it', async () => {
+        const onClose = jest.fn();
+        renderBox({ onClose });
+        chooseTarget('task');
+        type('Call Sam');
+        await clickAdd();
+        expect(onClose).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByTestId('capture-open'));
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('points to the / menu while the box is idle', () => {
+        renderBox();
+        expect(screen.getByTestId('capture-status')).toHaveTextContent(
+            'Type / to add a project, area, date or tags.'
+        );
+        expect(screen.queryByTestId('capture-open')).not.toBeInTheDocument();
+    });
+
+    it('translates the / menu hint and the Open link', async () => {
+        mockTranslations['capture.hintSlash'] = 'Translated slash hint.';
+        mockTranslations['common.open'] = 'Translated open';
+        renderBox();
+        expect(screen.getByTestId('capture-status')).toHaveTextContent(
+            'Translated slash hint.'
+        );
+
+        chooseTarget('task');
+        type('Call Sam');
+        await clickAdd();
+        expect(screen.getByTestId('capture-open')).toHaveTextContent(
+            'Translated open'
         );
     });
 
