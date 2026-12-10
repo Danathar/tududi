@@ -13,6 +13,9 @@ Notable changes to tududi. Versions match the git tags and the
   still read. `npm run secrets:rotate` (with `--dry-run` to preview) moves
   every stored secret to the current key so an old key can be retired; see
   `docs/32-encryption-keys.md`.
+- The task side panel can now copy a link to the task and delete the task, so
+  a task opened from search or a list no longer has to be opened on its own
+  page first.
 - Notes opens on a table of every note instead of jumping into the latest
   one. Sort by title, project, tags, updated or created; move, resize and
   hide columns; search titles and content; and filter by several tags and

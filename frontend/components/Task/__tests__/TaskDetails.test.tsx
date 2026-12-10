@@ -1,16 +1,25 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+    render,
+    screen,
+    fireEvent,
+    waitFor,
+    act,
+} from '@testing-library/react';
 import '@testing-library/jest-dom';
 import TaskDetails from '../TaskDetails';
+import { TASK_PANEL_DELETED_EVENT } from '../../../store/taskPanelStore';
 
 jest.mock('../../Shared/MarkdownRenderer', () => ({
     __esModule: true,
     default: () => null,
 }));
 
+const mockNavigate = jest.fn();
+
 jest.mock('react-router-dom', () => ({
     useParams: () => ({ uid: 'task-1' }),
-    useNavigate: () => jest.fn(),
+    useNavigate: () => mockNavigate,
     useLocation: () => ({ pathname: '/task/task-1', state: {} }),
 }));
 
@@ -258,5 +267,30 @@ describe('TaskDetails project selection', () => {
 
         const list = await screen.findByTestId('task-project-card-projects');
         expect(list.textContent).toBe('Active Project');
+    });
+});
+
+describe('TaskDetails side panel delete', () => {
+    beforeEach(() => {
+        mockTasksInStore = [{ ...mockParentTaskInStore }];
+    });
+
+    const panelDeletes = (uid: string) =>
+        act(() => {
+            window.dispatchEvent(
+                new CustomEvent(TASK_PANEL_DELETED_EVENT, { detail: { uid } })
+            );
+        });
+
+    it('leaves the page only when the side panel deletes its task', async () => {
+        render(<TaskDetails />);
+        await screen.findByText('Change status of Subtask A');
+        mockNavigate.mockClear();
+
+        panelDeletes('other');
+        expect(mockNavigate).not.toHaveBeenCalled();
+
+        panelDeletes('task-1');
+        expect(mockNavigate).toHaveBeenCalledWith('/today');
     });
 });
