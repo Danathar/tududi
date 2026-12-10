@@ -41,6 +41,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Webhooks now send `task.updated` when you add or remove a task's tags, and
+  the task in a webhook message lists its tags.
 - Habits restored from an old backup no longer come back marked done, which
   hid them from All tasks and other task lists. Restoring now brings them back
   open, and habits already imported that way are reopened once when the server
