@@ -410,4 +410,20 @@ describe('ProjectDetails timeline after a side panel delete', () => {
         expect(screen.queryByText('Fuel the rocket')).not.toBeInTheDocument();
         expect(screen.getByText('Pack lunch')).toBeInTheDocument();
     });
+
+    it('stops listening for panel deletes once the page is left', () => {
+        const added = jest.spyOn(window, 'addEventListener');
+        const removed = jest.spyOn(window, 'removeEventListener');
+        const { unmount } = render(<ProjectDetails />);
+        const listener = added.mock.calls.find(
+            ([type]) => type === 'taskPanelDeleted'
+        )?.[1];
+        expect(listener).toBeDefined();
+
+        unmount();
+
+        expect(removed).toHaveBeenCalledWith('taskPanelDeleted', listener);
+        added.mockRestore();
+        removed.mockRestore();
+    });
 });

@@ -537,6 +537,26 @@ describe('TaskRow', () => {
         expect(screen.queryByText('Buy tickets')).not.toBeInTheDocument();
     });
 
+    it('keeps the muted resting colour on the row copy link', () => {
+        renderRow(baseTask());
+        expect(screen.getByTestId('task-copy-link')).toHaveClass(
+            'text-gray-300',
+            'dark:text-gray-600'
+        );
+    });
+
+    it('hides a subtask row when the side panel deletes its parent', () => {
+        renderRow(
+            baseTask({
+                parent_task: { id: 9, uid: 'parent-1', name: 'Trip' },
+            })
+        );
+        panelDeletes('other');
+        expect(screen.getByText('Buy tickets')).toBeInTheDocument();
+        panelDeletes('parent-1');
+        expect(screen.queryByText('Buy tickets')).not.toBeInTheDocument();
+    });
+
     it('stays hidden when mounted again after a panel delete', () => {
         const { unmount } = renderRow(baseTask());
         panelDeletes('task-1');

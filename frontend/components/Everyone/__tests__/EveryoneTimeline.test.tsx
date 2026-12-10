@@ -1,5 +1,11 @@
 import React from 'react';
-import { render, act, waitFor } from '@testing-library/react';
+import {
+    render,
+    screen,
+    fireEvent,
+    act,
+    waitFor,
+} from '@testing-library/react';
 import EveryoneTimeline from '../EveryoneTimeline';
 
 jest.mock('react-i18next', () => ({
@@ -59,5 +65,22 @@ describe('EveryoneTimeline', () => {
         unmount();
         deleteFromPanel();
         expect(fetchEveryoneTimeline).toHaveBeenCalledTimes(2);
+    });
+
+    it('reloads the date range on screen after paging to other dates', async () => {
+        fetchEveryoneTimeline.mockReset();
+        fetchEveryoneTimeline.mockReturnValue(new Promise(() => {}));
+        render(<EveryoneTimeline header={null} />);
+        await waitFor(() =>
+            expect(fetchEveryoneTimeline).toHaveBeenCalledTimes(1)
+        );
+        const initial = fetchEveryoneTimeline.mock.calls[0];
+
+        fireEvent.click(screen.getByLabelText('Later'));
+        const paged = fetchEveryoneTimeline.mock.calls[1];
+        expect(paged).not.toEqual(initial);
+
+        deleteFromPanel();
+        expect(fetchEveryoneTimeline.mock.calls[2]).toEqual(paged);
     });
 });

@@ -188,9 +188,12 @@ const TaskRow: React.FC<TaskRowProps> = ({
             window.removeEventListener(TASK_PANEL_SAVED_EVENT, onPanelSaved);
     }, [task.uid, task.is_virtual_occurrence]);
     // A delete from the side panel hides the row; the page's list drops it
-    // on its next load.
-    const panelDeleted = useTaskPanel((state) =>
-        state.deletedUids.includes(task.uid)
+    // on its next load. Deleting a parent deletes its subtasks too.
+    const parentUid = task.parent_task?.uid;
+    const panelDeleted = useTaskPanel(
+        (state) =>
+            state.deletedUids.includes(task.uid) ||
+            (!!parentUid && state.deletedUids.includes(parentUid))
     );
     const displayTask = useMemo(
         () => ({

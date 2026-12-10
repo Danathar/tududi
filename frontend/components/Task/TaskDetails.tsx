@@ -92,25 +92,6 @@ const TaskDetails: React.FC = () => {
         };
     }, [uid]);
 
-    // The side panel can delete the task this page shows; leave the page the
-    // same way the page's own Delete does.
-    useEffect(() => {
-        const onPanelDeleted = (event: Event) => {
-            const detail = (event as CustomEvent<TaskPanelDeletedDetail>)
-                .detail;
-            if (detail?.uid !== uid) return;
-            // Already gone: the abandoned new task cleanup must not run
-            taskModifiedRef.current = true;
-            navigate(location.state?.from || '/today');
-        };
-        window.addEventListener(TASK_PANEL_DELETED_EVENT, onPanelDeleted);
-        return () =>
-            window.removeEventListener(
-                TASK_PANEL_DELETED_EVENT,
-                onPanelDeleted
-            );
-    }, [uid, navigate, location.state]);
-
     const projectsStore = useStore((state: any) => state.projectsStore);
     const tagsStore = useStore((state: any) => state.tagsStore);
     const tasksStore = useStore((state: any) => state.tasksStore);
@@ -143,6 +124,32 @@ const TaskDetails: React.FC = () => {
     );
     const aiInsightsRef = useRef<TaskAIInsightsHandle>(null);
     const [aiInsightsActive, setAiInsightsActive] = useState(false);
+
+    // The side panel can delete the task this page shows, or a parent of it,
+    // which deletes its subtasks too; leave the page the same way the page's
+    // own Delete does.
+    useEffect(() => {
+        const onPanelDeleted = (event: Event) => {
+            const deleted = (event as CustomEvent<TaskPanelDeletedDetail>)
+                .detail?.uid;
+            if (!deleted) return;
+            const gone = [
+                uid,
+                task?.parent_task?.uid,
+                ...ancestorChain.map((ancestor) => ancestor.uid),
+            ];
+            if (!gone.includes(deleted)) return;
+            // Already gone: the abandoned new task cleanup must not run
+            taskModifiedRef.current = true;
+            navigate(location.state?.from || '/today');
+        };
+        window.addEventListener(TASK_PANEL_DELETED_EVENT, onPanelDeleted);
+        return () =>
+            window.removeEventListener(
+                TASK_PANEL_DELETED_EVENT,
+                onPanelDeleted
+            );
+    }, [uid, task?.parent_task?.uid, ancestorChain, navigate, location.state]);
 
     const handleAiInsightsClick = useCallback(() => {
         aiInsightsRef.current?.activate();

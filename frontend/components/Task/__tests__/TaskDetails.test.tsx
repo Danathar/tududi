@@ -9,7 +9,7 @@ import {
 import '@testing-library/jest-dom';
 import TaskDetails from '../TaskDetails';
 import { TASK_PANEL_DELETED_EVENT } from '../../../store/taskPanelStore';
-import { deleteTask } from '../../../utils/tasksService';
+import { deleteTask, fetchTaskByUid } from '../../../utils/tasksService';
 
 jest.mock('../../Shared/MarkdownRenderer', () => ({
     __esModule: true,
@@ -277,6 +277,9 @@ describe('TaskDetails project selection', () => {
 
 describe('TaskDetails side panel delete', () => {
     beforeEach(() => {
+        (fetchTaskByUid as jest.Mock).mockImplementation(() =>
+            Promise.resolve(mockParentTaskInStore)
+        );
         mockTasksInStore = [{ ...mockParentTaskInStore }];
         mockLocationState = {};
     });
@@ -306,6 +309,50 @@ describe('TaskDetails side panel delete', () => {
         mockNavigate.mockClear();
         return view;
     };
+
+    const parentOf = (uid: string) => ({ id: 9, uid, name: uid });
+
+    it('leaves the page when the side panel deletes the parent task', async () => {
+        mockTasksInStore = [
+            { ...mockParentTaskInStore, parent_task: parentOf('parent-1') },
+        ];
+        // The ancestor chain cannot be loaded: the task still names its parent
+        (fetchTaskByUid as jest.Mock).mockImplementation((uid: string) =>
+            uid === 'task-1'
+                ? Promise.resolve(mockTasksInStore[0])
+                : new Promise(() => {})
+        );
+        await renderLoaded();
+
+        panelDeletes('parent-1');
+
+        expect(mockNavigate).toHaveBeenCalledWith('/today');
+    });
+
+    it('leaves the page when the side panel deletes a higher ancestor', async () => {
+        mockTasksInStore = [
+            { ...mockParentTaskInStore, parent_task: parentOf('parent-1') },
+        ];
+        (fetchTaskByUid as jest.Mock).mockImplementation((uid: string) =>
+            Promise.resolve(
+                uid === 'parent-1'
+                    ? { uid, parent_task: parentOf('grandparent-1') }
+                    : uid === 'task-1'
+                      ? mockTasksInStore[0]
+                      : { uid }
+            )
+        );
+        await renderLoaded();
+        await waitFor(() =>
+            expect(fetchTaskByUid).toHaveBeenCalledWith('grandparent-1')
+        );
+        // Let the chain reach state
+        await act(async () => {});
+
+        panelDeletes('grandparent-1');
+
+        expect(mockNavigate).toHaveBeenCalledWith('/today');
+    });
 
     it('ignores a delete event that names no task', async () => {
         const onError = jest.fn((event: ErrorEvent) => event.preventDefault());
