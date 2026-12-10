@@ -546,6 +546,65 @@ describe('TaskRow', () => {
         expect(screen.queryByText('Buy tickets')).not.toBeInTheDocument();
     });
 
+    const panelDeletes = (detail?: object) =>
+        act(() => {
+            window.dispatchEvent(
+                new CustomEvent(TASK_PANEL_DELETED_EVENT, { detail })
+            );
+        });
+
+    it('ignores a delete event that names no task', () => {
+        const onError = jest.fn((event: ErrorEvent) => event.preventDefault());
+        window.addEventListener('error', onError);
+        renderRow(baseTask());
+
+        panelDeletes();
+
+        expect(onError).not.toHaveBeenCalled();
+        expect(screen.getByText('Buy tickets')).toBeInTheDocument();
+        window.removeEventListener('error', onError);
+    });
+
+    it('keeps a row without a uid when a delete event names no task', () => {
+        renderRow(baseTask({ uid: undefined }));
+
+        panelDeletes();
+
+        expect(screen.getByText('Buy tickets')).toBeInTheDocument();
+    });
+
+    it('follows the task uid when the row is given another task', () => {
+        const { rerender } = renderRow(baseTask());
+        rerender(
+            <TaskRowExpansionProvider>
+                <TaskRow
+                    task={baseTask({ uid: 'task-2' })}
+                    projects={[]}
+                    onTaskUpdate={jest.fn()}
+                    onTaskDelete={jest.fn()}
+                />
+            </TaskRowExpansionProvider>
+        );
+
+        panelDeletes({ uid: 'task-2' });
+
+        expect(screen.queryByText('Buy tickets')).not.toBeInTheDocument();
+    });
+
+    it('stops listening for panel deletes once the row is gone', () => {
+        const { unmount } = renderRow(baseTask());
+        unmount();
+        const readUid = jest.fn(() => 'task-1');
+
+        panelDeletes({
+            get uid() {
+                return readUid();
+            },
+        });
+
+        expect(readUid).not.toHaveBeenCalled();
+    });
+
     it('routes habit tasks to the habit page', () => {
         renderRow(baseTask({ habit_mode: true }));
         fireEvent.click(screen.getByText('Buy tickets'));

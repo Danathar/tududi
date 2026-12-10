@@ -452,8 +452,8 @@ const TaskModal: React.FC<TaskModalProps> = ({
     };
 
     const handleDeleteConfirm = async () => {
-        const uid = task.uid;
-        if (!uid) return;
+        // Only reachable from the dialog, which needs a task with a uid
+        const uid = task.uid!;
         try {
             await deleteTask(uid);
             setConfirmDelete(false);
