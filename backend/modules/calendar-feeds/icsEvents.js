@@ -198,7 +198,28 @@ const WEB_LINK = /https?:\/\/[^\s<>"]+/i;
 // 63 characters) so a made-up host cannot make the match expensive.
 const MEETING_LINK =
     /https?:\/\/(?:[\w-]{1,63}\.){0,10}(?:meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si)\/[^\s<>"]*/i;
-const TRAILING_PUNCTUATION = ").,;:!?']";
+const TRAILING_PUNCTUATION = ".,;:!?'";
+const OPENING_BRACKETS = { ')': '(', ']': '[' };
+
+// How much of `link` is the address: trailing punctuation from the surrounding
+// sentence is not part of it, and neither is a closing bracket that nothing in
+// the link opened. Walked by hand, counting the brackets once: an end-anchored
+// pattern takes quadratic time on a long run of punctuation.
+function linkLength(link) {
+    const counts = { '(': 0, ')': 0, '[': 0, ']': 0 };
+    for (const char of link) {
+        if (Object.hasOwn(counts, char)) counts[char]++;
+    }
+    let end = link.length;
+    for (; end > 0; end--) {
+        const char = link[end - 1];
+        if (TRAILING_PUNCTUATION.includes(char)) continue;
+        const opener = OPENING_BRACKETS[char];
+        if (!opener || counts[char] <= counts[opener]) break;
+        counts[char]--;
+    }
+    return end;
+}
 
 // The first http or https link in `value`, or null. Nothing else is ever
 // returned: the browser puts this in an href and anyone who can send an
@@ -207,13 +228,14 @@ function webLink(value) {
     if (typeof value !== 'string') return null;
     const found = value.match(WEB_LINK);
     if (!found) return null;
-    // Trailing punctuation from the surrounding sentence is not part of it.
-    // Walked by hand: an end-anchored pattern takes quadratic time on a long
-    // run of punctuation.
-    let end = found[0].length;
-    while (TRAILING_PUNCTUATION.includes(found[0][end - 1])) end--;
-    const link = found[0].slice(0, end);
+    const link = found[0].slice(0, linkLength(found[0]));
     return URL.canParse(link) ? link : null;
+}
+
+// Descriptions are often HTML: a non-breaking space ends a link, and `&` is
+// written as an entity inside one.
+function decodeEntities(text) {
+    return text.replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
 }
 
 // The link the event opens: its URL, the Google Meet link Google adds, or the
@@ -226,7 +248,9 @@ function findLink(component) {
     const texts = [
         component.getFirstPropertyValue('location'),
         component.getFirstPropertyValue('description'),
-    ].filter((text) => typeof text === 'string');
+    ]
+        .filter((text) => typeof text === 'string')
+        .map(decodeEntities);
     for (const text of texts) {
         const meeting = webLink(text.match(MEETING_LINK)?.[0]);
         if (meeting) return meeting;

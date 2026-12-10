@@ -8,6 +8,7 @@ import NowCard from './NowCard';
 import AgendaList from './AgendaList';
 import NotPlannedDrawer from './NotPlannedDrawer';
 import PlanTips from './PlanTips';
+import { CalendarEventTitles } from './CalendarEventTitle';
 import WrapUpCard from './WrapUpCard';
 import { PlanTip } from './tips';
 import { AiWrapUp } from '../../utils/dailyPlanService';
@@ -68,7 +69,7 @@ const TodayPlanned: React.FC<TodayPlannedProps> = ({
             {allDay.length > 0 && (
                 <p className="text-sm text-gray-600 dark:text-gray-400">
                     {t('dailyPlan.allDay', 'All day')}:{' '}
-                    {allDay.map((e) => e.title).join(', ')}
+                    <CalendarEventTitles events={allDay} />
                 </p>
             )}
 

@@ -261,6 +261,42 @@ describe('event links', () => {
         );
     });
 
+    it.each([
+        'https://en.wikipedia.org/wiki/Mercury_(planet)',
+        'https://example.com/a?ids[]',
+        'https://example.com/a_(b_(c))',
+    ])('keeps the closing bracket that belongs to %s', (url) => {
+        expect(linkOf(`URL:${url}`)).toBe(url);
+        expect(linkOf(`DESCRIPTION:Read ${url}.`)).toBe(url);
+        expect(linkOf(`DESCRIPTION:(see [${url}]).`)).toBe(url);
+    });
+
+    it('drops closing brackets that the link did not open', () => {
+        expect(linkOf('LOCATION:[(https://example.com/a_(b)).])')).toBe(
+            'https://example.com/a_(b)'
+        );
+        expect(linkOf('LOCATION:https://example.com/a(]')).toBe(
+            'https://example.com/a('
+        );
+    });
+
+    it.each(['LOCATION', 'DESCRIPTION'])(
+        'decodes the HTML entities around a link in the %s',
+        (property) => {
+            expect(
+                linkOf(
+                    `${property}:<a href="https://example.com/j?a=1&amp;b=2&AMP;c=3">`
+                )
+            ).toBe('https://example.com/j?a=1&b=2&c=3');
+            expect(
+                linkOf(`${property}:https://zoom.us/j/1?pwd=x&nbsp;now`)
+            ).toBe('https://zoom.us/j/1?pwd=x');
+            expect(linkOf(`${property}:https://example.com/a&NBSP;b`)).toBe(
+                'https://example.com/a'
+            );
+        }
+    );
+
     it('has no link when the event names none', () => {
         expect(linkOf('LOCATION:Office 3', 'URL:javascript:alert(1)')).toBe(
             null

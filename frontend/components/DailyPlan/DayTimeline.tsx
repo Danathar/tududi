@@ -11,7 +11,7 @@ import {
     freeGaps,
 } from './planUtils';
 import CalendarBadge from './CalendarBadge';
-import CalendarEventTitle from './CalendarEventTitle';
+import CalendarEventTitle, { CalendarEventTitles } from './CalendarEventTitle';
 import { openTaskPanel } from '../../store/taskPanelStore';
 
 export const PX_PER_HOUR = 64;
@@ -203,7 +203,7 @@ const DayTimeline: React.FC<DayTimelineProps> = ({
             {allDay.length > 0 && (
                 <p className="text-xs text-gray-500 dark:text-gray-400">
                     {t('dailyPlan.allDay', 'All day')}:{' '}
-                    {allDay.map((e) => e.title).join(', ')}
+                    <CalendarEventTitles events={allDay} />
                 </p>
             )}
 

@@ -28,4 +28,20 @@ const CalendarEventTitle: React.FC<CalendarEventTitleProps> = ({
     );
 };
 
+// Several titles on one line, separated by commas, each opening its own link.
+export const CalendarEventTitles: React.FC<{ events: CalendarEvent[] }> = ({
+    events,
+}) => (
+    <>
+        {events.map((event, index) => (
+            <React.Fragment
+                key={`${event.feed_uid}-${event.uid}-${event.start}`}
+            >
+                {index > 0 && ', '}
+                <CalendarEventTitle event={event} />
+            </React.Fragment>
+        ))}
+    </>
+);
+
 export default CalendarEventTitle;
