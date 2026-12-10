@@ -7,12 +7,16 @@ interface CopyTaskLinkButtonProps {
     // App path of the task page, e.g. /task/<uid> or /habit/<uid>
     path: string;
     className?: string;
+    // Resting icon colour. Replace it here, not through className: two text
+    // colours on one element resolve by stylesheet order, not class order
+    colorClassName?: string;
     iconClassName?: string;
 }
 
 const CopyTaskLinkButton: React.FC<CopyTaskLinkButtonProps> = ({
     path,
     className = '',
+    colorClassName = 'text-gray-300 dark:text-gray-600',
     iconClassName = 'h-4 w-4',
 }) => {
     const { t } = useTranslation();
@@ -36,7 +40,7 @@ const CopyTaskLinkButton: React.FC<CopyTaskLinkButtonProps> = ({
             href={link}
             onClick={handleClick}
             onKeyDown={(e) => e.stopPropagation()}
-            className={`flex-shrink-0 p-1 rounded text-gray-300 hover:text-gray-600 hover:bg-gray-100 dark:text-gray-600 dark:hover:text-gray-300 dark:hover:bg-gray-800 transition-colors ${className}`}
+            className={`flex-shrink-0 p-1 rounded hover:text-gray-600 hover:bg-gray-100 dark:hover:text-gray-300 dark:hover:bg-gray-800 transition-colors ${colorClassName} ${className}`}
             title={
                 copied
                     ? t('task.linkCopied', 'Link copied')

@@ -1,8 +1,17 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+    render,
+    screen,
+    fireEvent,
+    waitFor,
+    act,
+} from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ProjectDetails from '../ProjectDetails';
-import { fetchProjectBySlug, updateProject } from '../../../utils/projectsService';
+import {
+    fetchProjectBySlug,
+    updateProject,
+} from '../../../utils/projectsService';
 
 jest.mock('react-router-dom', () => ({
     useParams: () => ({ uidSlug: 'project-slug-123' }),
@@ -162,6 +171,17 @@ jest.mock('../ProjectOverviewRail', () => ({
             </button>
             <button onClick={() => onUpdate({ area_id: 7 })}>Keep area</button>
         </div>
+    ),
+}));
+
+jest.mock('../Timeline/ProjectTimeline', () => ({
+    __esModule: true,
+    default: ({ tasks }: { tasks: { uid: string; name: string }[] }) => (
+        <ul>
+            {tasks.map((task) => (
+                <li key={task.uid}>{task.name}</li>
+            ))}
+        </ul>
     ),
 }));
 
@@ -357,5 +377,37 @@ describe('ProjectDetails area after a save', () => {
             });
         });
         expect(screen.getByTestId('rail-area')).toHaveTextContent('Home');
+    });
+});
+
+describe('ProjectDetails timeline after a side panel delete', () => {
+    afterEach(() => localStorage.removeItem('project_view'));
+
+    it('drops the deleted task and keeps the rest', async () => {
+        localStorage.setItem('project_view', 'timeline');
+        (fetchProjectBySlug as jest.Mock).mockResolvedValue({
+            id: 99,
+            uid: 'proj-99',
+            name: 'Apollo',
+            status: 'in_progress',
+            tasks: [
+                { id: 1, uid: 't1', name: 'Fuel the rocket' },
+                { id: 2, uid: 't2', name: 'Pack lunch' },
+            ],
+            notes: [],
+        });
+        render(<ProjectDetails />);
+        await screen.findByText('Fuel the rocket');
+
+        act(() => {
+            window.dispatchEvent(
+                new CustomEvent('taskPanelDeleted', {
+                    detail: { uid: 't1' },
+                })
+            );
+        });
+
+        expect(screen.queryByText('Fuel the rocket')).not.toBeInTheDocument();
+        expect(screen.getByText('Pack lunch')).toBeInTheDocument();
     });
 });

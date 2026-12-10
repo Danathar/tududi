@@ -313,7 +313,12 @@ describe('TaskModal', () => {
         Object.assign(navigator, { clipboard: { writeText } });
         renderPanel();
 
-        fireEvent.click(screen.getByTestId('task-copy-link'));
+        const link = screen.getByTestId('task-copy-link');
+        // One resting colour per theme, or the button's default wins in dark
+        expect(
+            link.className.match(/(?<![\w:-])(dark:)?text-gray-\d+/g)
+        ).toEqual(['text-gray-500', 'dark:text-gray-400']);
+        fireEvent.click(link);
 
         await waitFor(() =>
             expect(writeText).toHaveBeenCalledWith(

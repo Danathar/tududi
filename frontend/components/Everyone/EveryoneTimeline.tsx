@@ -21,6 +21,7 @@ import {
 import { updateTask } from '../../utils/tasksService';
 import { useToast } from '../Shared/ToastContext';
 import TaskModal from '../Task/TaskModal';
+import { TASK_PANEL_DELETED_EVENT } from '../../store/taskPanelStore';
 import { columnColors, PersonAvatar } from './PeopleBoard';
 import {
     TimelineItem,
@@ -139,6 +140,12 @@ const EveryoneTimeline: React.FC<{ header: React.ReactNode }> = ({
 
     useEffect(() => {
         load();
+    }, [load]);
+
+    // A delete from the side panel does not call onSaved
+    useEffect(() => {
+        window.addEventListener(TASK_PANEL_DELETED_EVENT, load);
+        return () => window.removeEventListener(TASK_PANEL_DELETED_EVENT, load);
     }, [load]);
 
     const changeDays = (next: number) => {

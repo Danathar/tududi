@@ -495,7 +495,8 @@ const TaskModal: React.FC<TaskModalProps> = ({
                 task.uid ? (
                     <CopyTaskLinkButton
                         path={`/${task.habit_mode ? 'habit' : 'task'}/${encodeURIComponent(task.uid)}`}
-                        className="p-1.5 text-gray-500 dark:text-gray-400"
+                        className="p-1.5"
+                        colorClassName="text-gray-500 dark:text-gray-400"
                         iconClassName="h-5 w-5"
                     />
                 ) : undefined

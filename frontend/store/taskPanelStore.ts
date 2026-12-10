@@ -32,7 +32,8 @@ export interface TaskPanelSavedDetail {
     task: Task;
 }
 
-// Fired after the panel deletes a task, so the task's own page can leave.
+// Fired after the panel deletes a task, so the task's own page can leave and
+// timelines can drop it.
 export const TASK_PANEL_DELETED_EVENT = 'taskPanelDeleted';
 
 export interface TaskPanelDeletedDetail {
