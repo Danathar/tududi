@@ -43,6 +43,8 @@ Notable changes to tududi. Versions match the git tags and the
   Firefox.
 - Copying a code block inside a task no longer saves the task and closes the
   panel.
+- On a Mac, keyboard shortcuts are now shown with the Option key name instead
+  of Alt.
 - Restoring a backup no longer accepts another account's encrypted calendar
   feed addresses or webhook settings. Exports now sign these values for the
   account that made them, and a restore only brings them back into that
