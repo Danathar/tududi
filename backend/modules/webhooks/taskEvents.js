@@ -39,7 +39,7 @@ async function uidOf(model, id) {
     return row?.uid || null;
 }
 
-async function tagNamesOf(taskId) {
+async function tagNamesOf(taskId, { transaction } = {}) {
     if (!taskId) return [];
     const tags = await Tag.findAll({
         attributes: ['name'],
@@ -52,6 +52,7 @@ async function tagNamesOf(taskId) {
             },
         ],
         order: [['name', 'ASC']],
+        transaction,
     });
     return tags.map((tag) => tag.name);
 }
@@ -157,6 +158,19 @@ function onUpdate(task, options) {
     );
 }
 
+// The payload is built after the task row is gone, when its tags can no
+// longer be read, so read them first. A caller that removes the tag rows
+// itself passes tagNames.
+async function beforeDestroy(task, options) {
+    if (skip(task, options) || options.tagNames) return;
+    try {
+        options.tagNames = await tagNamesOf(task.id, options);
+    } catch (error) {
+        // A webhook must not stop the deletion.
+        logError('Failed to read tags for task.deleted:', error);
+    }
+}
+
 function onDestroy(task, options) {
     if (skip(task, options)) return undefined;
     const snapshot = Task.build(task.get({ plain: true }), {
@@ -177,6 +191,7 @@ function register() {
     registered = true;
     Task.addHook('afterCreate', 'webhooks', onCreate);
     Task.addHook('afterUpdate', 'webhooks', onUpdate);
+    Task.addHook('beforeDestroy', 'webhooks', beforeDestroy);
     Task.addHook('afterDestroy', 'webhooks', onDestroy);
 }
 

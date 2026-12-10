@@ -320,6 +320,23 @@ describe('Webhooks', () => {
             expect(task.tags).toEqual(['work']);
         });
 
+        it('lists tags on task.deleted when the model is destroyed directly', async () => {
+            const create = await agent
+                .post('/api/task')
+                .send({ name: 'Gone', tags: [{ name: 'work' }] });
+            await createWebhook({ events: ['task.deleted'] });
+            const task = await Task.findOne({
+                where: { uid: create.body.uid },
+            });
+            // CalDAV sync deletes this way, without passing tag names.
+            await task.destroy();
+
+            const [delivery] = await pending();
+            expect(JSON.parse(delivery.payload).data.task.tags).toEqual([
+                'work',
+            ]);
+        });
+
         it('tells the owner when an import and its undo change only tags', async () => {
             const owner = await createTestUser({
                 email: `owner_${Date.now()}_${Math.random()}@example.com`,
@@ -550,11 +567,12 @@ describe('Webhooks', () => {
                 { where: { id: user.id } }
             );
             await createWebhook({ events: ['daily_summary'], summary_hour: 8 });
-            await Task.create({
+            const late = await Task.create({
                 user_id: user.id,
                 name: 'Late',
                 due_date: new Date('2026-06-25T12:00:00Z'),
             });
+            await updateTaskTags(late, ['work'], user.id, { isNew: true });
 
             // Athens is UTC+3 in summer: 05:30 UTC is 08:30 there.
             const atEight = new Date('2026-07-01T05:30:00Z');
@@ -569,6 +587,7 @@ describe('Webhooks', () => {
             const body = JSON.parse(delivery.payload);
             expect(body.data.date).toBe('2026-07-01');
             expect(body.data.overdue.map((t) => t.name)).toContain('Late');
+            expect(body.data.overdue.map((t) => t.tags)).toEqual([['work']]);
             expect(body.text).toContain('Overdue');
 
             await sendDueSummaries({

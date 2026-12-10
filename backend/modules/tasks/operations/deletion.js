@@ -43,7 +43,7 @@ async function deleteOrDetachRecurringChildren(taskId) {
     for (const child of childTasks) {
         const isFuture = !child.due_date || new Date(child.due_date) > now;
         if (isFuture) {
-            await child.destroy({ tagNames: await tagNamesOf(child.id) });
+            await child.destroy();
         } else {
             await child.update({
                 recurring_parent_id: null,

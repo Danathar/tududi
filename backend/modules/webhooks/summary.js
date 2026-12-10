@@ -48,7 +48,9 @@ async function buildSummary(user, now = new Date()) {
         findTasks(user.id, { status: Task.STATUS.IN_PROGRESS }),
     ]);
 
-    const serialize = (tasks) => Promise.all(tasks.map(taskPayload));
+    // map() would pass the index as taskPayload's tag names.
+    const serialize = (tasks) =>
+        Promise.all(tasks.map((task) => taskPayload(task)));
     const data = {
         date,
         timezone,
