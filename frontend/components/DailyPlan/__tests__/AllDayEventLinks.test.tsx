@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import TodayPlanned from '../TodayPlanned';
 import DayTimeline from '../DayTimeline';
+import { CalendarEventTitles } from '../CalendarEventTitle';
 import { CalendarEvent } from '../../../utils/calendarFeedsService';
 
 jest.mock('react-i18next', () => {
@@ -86,5 +87,18 @@ describe('all-day event links', () => {
             />
         );
         expectLinkedLine();
+    });
+
+    it('keeps each link with its own event when the order changes', () => {
+        const first = allDay('Offsite', 'https://example.com/offsite');
+        const second = allDay('Review', 'https://example.com/review');
+        const { rerender } = render(
+            <CalendarEventTitles events={[first, second]} />
+        );
+        const link = screen.getByRole('link', { name: 'Offsite' });
+
+        rerender(<CalendarEventTitles events={[second, first]} />);
+
+        expect(screen.getByRole('link', { name: 'Offsite' })).toBe(link);
     });
 });
