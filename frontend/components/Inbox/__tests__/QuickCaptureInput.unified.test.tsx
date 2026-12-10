@@ -19,6 +19,8 @@ import {
     analyzeInboxText,
 } from '../../../utils/inboxService';
 
+// Empty unless a test fills it, so every other string uses its fallback
+const mockTranslations: Record<string, string> = {};
 jest.mock('react-i18next', () => ({
     initReactI18next: { type: '3rdParty', init: jest.fn() },
     useTranslation: () => ({
@@ -27,8 +29,9 @@ jest.mock('react-i18next', () => ({
             fallback?: string,
             values?: Record<string, string | number>
         ) =>
-            (fallback || key).replace(/\{\{(\w+)\}\}/g, (_, name) =>
-                String(values?.[name] ?? '')
+            (mockTranslations[key] ?? (fallback || key)).replace(
+                /\{\{(\w+)\}\}/g,
+                (_, name) => String(values?.[name] ?? '')
             ),
     }),
 }));
@@ -132,6 +135,9 @@ describe('QuickCaptureInput unified capture', () => {
         jest.useFakeTimers();
         localStorage.clear();
         resetCaptureSettingsCache();
+        Object.keys(mockTranslations).forEach(
+            (key) => delete mockTranslations[key]
+        );
         (window as any).matchMedia = undefined;
         showErrorToast.mockReset();
         createTaskInStore.mockReset().mockResolvedValue({ uid: 'task-1' });
@@ -176,6 +182,8 @@ describe('QuickCaptureInput unified capture', () => {
             'Saved "buy milk" to Inbox.'
         );
         expect(textarea()).toHaveValue('');
+        // Only a task can be opened in the side panel
+        expect(screen.queryByTestId('capture-open')).not.toBeInTheDocument();
 
         await act(async () => {
             fireEvent.click(screen.getByTestId('capture-undo'));
@@ -237,7 +245,10 @@ describe('QuickCaptureInput unified capture', () => {
         type('Call Sam');
         await clickAdd();
 
-        fireEvent.click(screen.getByTestId('capture-open'));
+        const open = screen.getByTestId('capture-open');
+        expect(open).toHaveTextContent(/^Open$/);
+        expect(open).toHaveClass('ml-2');
+        fireEvent.click(open);
         expect(useTaskPanel.getState().uid).toBe('task-1');
     });
 
@@ -259,6 +270,22 @@ describe('QuickCaptureInput unified capture', () => {
             'Type / to add a project, area, date or tags.'
         );
         expect(screen.queryByTestId('capture-open')).not.toBeInTheDocument();
+    });
+
+    it('translates the / menu hint and the Open link', async () => {
+        mockTranslations['capture.hintSlash'] = 'Translated slash hint.';
+        mockTranslations['common.open'] = 'Translated open';
+        renderBox();
+        expect(screen.getByTestId('capture-status')).toHaveTextContent(
+            'Translated slash hint.'
+        );
+
+        chooseTarget('task');
+        type('Call Sam');
+        await clickAdd();
+        expect(screen.getByTestId('capture-open')).toHaveTextContent(
+            'Translated open'
+        );
     });
 
     it('makes the first line the title and the other lines the notes', async () => {
