@@ -18,6 +18,9 @@ Notable changes to tududi. Versions match the git tags and the
   hide columns; search titles and content; and filter by several tags and
   projects at once. Search and filters stay in the address, so Back returns
   to the same view.
+- Calendar event titles on Today, Plan my day and the timeline now open the
+  event's meeting or web link in a new tab when the calendar feed gives one,
+  so you can join a meeting from tududi.
 
 ### Changed
 

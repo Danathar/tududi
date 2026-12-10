@@ -192,6 +192,62 @@ function isCancelled(event) {
     return typeof status === 'string' && status.toUpperCase() === 'CANCELLED';
 }
 
+const WEB_LINK = /https?:\/\/[^\s<>"]+/i;
+// Meeting services first, so a Meet or Zoom link wins over the first link in
+// a long invitation text. The subdomains are bounded (a DNS label is at most
+// 63 characters) so a made-up host cannot make the match expensive.
+const MEETING_LINK =
+    /https?:\/\/(?:[\w-]{1,63}\.){0,10}(?:meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si)\/[^\s<>"]*/i;
+const TRAILING_PUNCTUATION = ").,;:!?']";
+
+// The first http or https link in `value`, or null. Nothing else is ever
+// returned: the browser puts this in an href and anyone who can send an
+// invitation can write it.
+function webLink(value) {
+    if (typeof value !== 'string') return null;
+    const found = value.match(WEB_LINK);
+    if (!found) return null;
+    // Trailing punctuation from the surrounding sentence is not part of it.
+    // Walked by hand: an end-anchored pattern takes quadratic time on a long
+    // run of punctuation.
+    let end = found[0].length;
+    while (TRAILING_PUNCTUATION.includes(found[0][end - 1])) end--;
+    const link = found[0].slice(0, end);
+    return URL.canParse(link) ? link : null;
+}
+
+// The link the event opens: its URL, the Google Meet link Google adds, or the
+// first meeting link (or else any web link) in the location or description.
+function findLink(component) {
+    const direct =
+        webLink(component.getFirstPropertyValue('url')) ||
+        webLink(component.getFirstPropertyValue('x-google-conference'));
+    if (direct) return direct;
+    const texts = [
+        component.getFirstPropertyValue('location'),
+        component.getFirstPropertyValue('description'),
+    ].filter((text) => typeof text === 'string');
+    for (const text of texts) {
+        const meeting = webLink(text.match(MEETING_LINK)?.[0]);
+        if (meeting) return meeting;
+    }
+    for (const text of texts) {
+        const link = webLink(text);
+        if (link) return link;
+    }
+    return null;
+}
+
+// A series asks once per date and the feed decides how long the text is, so
+// each event's text is searched only once.
+const eventLinks = new WeakMap();
+function eventLink(event) {
+    if (!eventLinks.has(event)) {
+        eventLinks.set(event, findLink(event.component));
+    }
+    return eventLinks.get(event);
+}
+
 function isBusy(event) {
     const transp = event.component.getFirstPropertyValue('transp');
     return !(
@@ -239,6 +295,7 @@ function occurrencesByDay(event, start, end, dayBounds, userTimezone, tzid) {
             results.push({
                 uid: event.uid,
                 title: event.summary || '',
+                link: eventLink(event),
                 all_day: true,
                 busy: false,
                 start: first,
@@ -271,6 +328,7 @@ function occurrencesByDay(event, start, end, dayBounds, userTimezone, tzid) {
         results.push({
             uid: event.uid,
             title: event.summary || '',
+            link: eventLink(event),
             all_day: false,
             busy: isBusy(event),
             start: startAt.toISOString(),
