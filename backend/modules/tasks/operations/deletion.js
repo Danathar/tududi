@@ -7,6 +7,7 @@ const {
 const taskRepository = require('../repository');
 const { deleteAttachmentFiles } = require('../../../utils/attachment-utils');
 const { logError } = require('../../../services/logService');
+const { tagNamesOf } = require('../../webhooks/taskEvents');
 
 // The one way to delete a task. The REST route, the MCP delete_task tool and
 // the CalDAV DELETE handler all call it, so every path does the same cleanup.
@@ -42,7 +43,7 @@ async function deleteOrDetachRecurringChildren(taskId) {
     for (const child of childTasks) {
         const isFuture = !child.due_date || new Date(child.due_date) > now;
         if (isFuture) {
-            await child.destroy();
+            await child.destroy({ tagNames: await tagNamesOf(child.id) });
         } else {
             await child.update({
                 recurring_parent_id: null,
@@ -80,6 +81,9 @@ async function removeTaskRows(task, { skipWebhooks = false } = {}) {
 
     await TaskEvent.destroy({ where: { task_id: taskId }, force: true });
 
+    // Read now: the task.deleted payload is built after these rows are gone.
+    const tagNames = await tagNamesOf(taskId);
+
     await sequelize.query('DELETE FROM tasks_tags WHERE task_id = ?', {
         replacements: [taskId],
     });
@@ -104,7 +108,7 @@ async function removeTaskRows(task, { skipWebhooks = false } = {}) {
     await deleteAttachmentFiles(attachments);
     await TaskAttachment.destroy({ where: { task_id: taskId }, force: true });
 
-    await task.destroy({ force: true, skipWebhooks });
+    await task.destroy({ force: true, skipWebhooks, tagNames });
 }
 
 // Deletes the task and its subtasks (docs/00-tasks-behavior.md: "Deleting the

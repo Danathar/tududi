@@ -246,6 +246,34 @@ async function tagsByName(userId, names, transaction) {
     return { map, created };
 }
 
+const idSet = (ids) => [...new Set(ids)].sort((a, b) => a - b).join(',');
+
+// Writes an import's change (or its undo) to an existing task. Someone else's
+// task changed through a shared project: its owner's webhooks hear about it as
+// they would from the app, in one event. Tags live in a join table, so a tag
+// change is flagged with tagsChanged and saved along with the other fields.
+async function writeExistingTask(task, attrs, tags, userId, transaction) {
+    const shared = task.user_id !== userId;
+    let tagsChanged = false;
+    if (tags !== undefined) {
+        const before = await task.getTags({
+            attributes: ['id'],
+            transaction,
+        });
+        await task.setTags(tags, { transaction });
+        tagsChanged =
+            idSet(before.map((t) => t.id)) !== idSet(tags.map((t) => t.id));
+    }
+
+    if (shared && tagsChanged) {
+        task.set(attrs);
+        task.changed('updated_at', true);
+        await task.save({ transaction, tagsChanged: true });
+    } else {
+        await task.update(attrs, { transaction, skipWebhooks: !shared });
+    }
+}
+
 function completedAtFor(row, timezone) {
     const value = row.completedAt;
     if (!value) return new Date();
@@ -422,20 +450,14 @@ async function writePlan(user, job, plan) {
             if (parentId !== undefined && parentId !== task.id) {
                 attrs.parent_task_id = parentId;
             }
-            // Someone else's task changed through a shared project: its
-            // owner's webhooks hear about it as they would from the app.
-            await task.update(attrs, {
-                transaction,
-                skipWebhooks: task.user_id === userId,
-            });
-            row.taskId = task.id;
-            const entry = { id: task.id, before };
             let newTags;
+            const entry = { id: task.id, before };
             if (row.tags !== undefined) {
                 entry.tags_before = tagsSnapshot(task);
                 newTags = tagsFor(row.tags);
-                await task.setTags(newTags, { transaction });
             }
+            await writeExistingTask(task, attrs, newTags, userId, transaction);
+            row.taskId = task.id;
             result.updated.push(entry);
             followUps.push({
                 task,
@@ -592,15 +614,10 @@ async function undoWrites(user, job) {
             kept++;
             continue;
         }
-        await task.update(entry.before, {
-            skipWebhooks: task.user_id === userId,
-        });
-        if (entry.tags_before) {
-            const tags = await Tag.findAll({
-                where: { id: entry.tags_before },
-            });
-            await task.setTags(tags);
-        }
+        const tags = entry.tags_before
+            ? await Tag.findAll({ where: { id: entry.tags_before } })
+            : undefined;
+        await writeExistingTask(task, entry.before, tags, userId);
     }
 
     for (const projectId of result.created_project_ids || []) {

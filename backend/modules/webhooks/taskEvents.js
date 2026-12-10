@@ -56,7 +56,8 @@ async function tagNamesOf(taskId) {
     return tags.map((tag) => tag.name);
 }
 
-async function taskPayload(task) {
+// `tagNames` is for a caller whose tag rows are already gone (a deletion).
+async function taskPayload(task, tagNames) {
     return {
         uid: task.uid,
         name: task.name,
@@ -71,7 +72,7 @@ async function taskPayload(task) {
         completed_at: iso(task.completed_at),
         project_uid: await uidOf(Project, task.project_id),
         parent_task_uid: await uidOf(Task, task.parent_task_id),
-        tags: await tagNamesOf(task.id),
+        tags: tagNames ?? (await tagNamesOf(task.id)),
         url: `${getConfig().frontendUrl.replace(/\/+$/, '')}/task/${task.uid}`,
     };
 }
@@ -83,9 +84,9 @@ const TEXT = {
     'task.deleted': (name) => `Task deleted: ${name}`,
 };
 
-async function send(event, task, extra = {}) {
+async function send(event, task, extra = {}, tagNames = undefined) {
     try {
-        const data = { task: await taskPayload(task), ...extra };
+        const data = { task: await taskPayload(task, tagNames), ...extra };
         await dispatcher.emit(task.user_id, event, {
             text: TEXT[event](task.name),
             data,
@@ -161,7 +162,9 @@ function onDestroy(task, options) {
     const snapshot = Task.build(task.get({ plain: true }), {
         isNewRecord: false,
     });
-    return afterCommit(options, () => send('task.deleted', snapshot));
+    return afterCommit(options, () =>
+        send('task.deleted', snapshot, {}, options?.tagNames)
+    );
 }
 
 let registered = false;
@@ -177,4 +180,10 @@ function register() {
     Task.addHook('afterDestroy', 'webhooks', onDestroy);
 }
 
-module.exports = { register, taskPayload, emitCreated, WATCHED_FIELDS };
+module.exports = {
+    register,
+    taskPayload,
+    tagNamesOf,
+    emitCreated,
+    WATCHED_FIELDS,
+};

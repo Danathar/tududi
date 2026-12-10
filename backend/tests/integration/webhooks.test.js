@@ -17,6 +17,8 @@ const {
     User,
     Webhook,
     WebhookDelivery,
+    Project,
+    Permission,
 } = require('../../models');
 const { safeRequest } = require('../../modules/caldav/services/safe-request');
 const dispatcher = require('../../modules/webhooks/dispatcher');
@@ -305,15 +307,76 @@ describe('Webhooks', () => {
 
         it('sends task.deleted', async () => {
             await createWebhook({ events: ['task.deleted'] });
-            const create = await agent.post('/api/task').send({ name: 'Gone' });
+            const create = await agent
+                .post('/api/task')
+                .send({ name: 'Gone', tags: [{ name: 'work' }] });
             const del = await agent.delete(`/api/task/${create.body.uid}`);
             expect(del.status).toBe(200);
 
             const [delivery] = await pending();
             expect(delivery.event).toBe('task.deleted');
-            expect(JSON.parse(delivery.payload).data.task.uid).toBe(
-                create.body.uid
-            );
+            const { task } = JSON.parse(delivery.payload).data;
+            expect(task.uid).toBe(create.body.uid);
+            expect(task.tags).toEqual(['work']);
+        });
+
+        it('tells the owner when an import and its undo change only tags', async () => {
+            const owner = await createTestUser({
+                email: `owner_${Date.now()}_${Math.random()}@example.com`,
+            });
+            const project = await Project.create({
+                name: 'Shared',
+                user_id: owner.id,
+            });
+            await Permission.create({
+                user_id: user.id,
+                resource_type: 'project',
+                resource_uid: project.uid,
+                access_level: 'rw',
+                propagation: 'direct',
+                granted_by_user_id: owner.id,
+                status: 'accepted',
+            });
+            const task = await Task.create({
+                name: 'Theirs',
+                user_id: owner.id,
+                project_id: project.id,
+            });
+            dispatcher.invalidate(owner.id);
+            const ownerAgent = await login(owner);
+            await ownerAgent
+                .post('/api/webhooks')
+                .send({ name: 'n8n', url: URL, events: ['task.updated'] })
+                .expect(200);
+
+            const upload = await agent
+                .post('/api/imports')
+                .attach(
+                    'file',
+                    Buffer.from(`UID,Name,Tags\n${task.uid},Theirs,work`),
+                    'tags.csv'
+                );
+            expect(upload.status).toBe(201);
+            const options = {
+                sheet: 0,
+                header_row: upload.body.sheets[0].header_row,
+                mapping: upload.body.sheets[0].suggested_mapping,
+                target: { mode: 'column' },
+                hierarchy: 'auto',
+                date_order: 'auto',
+            };
+            await agent
+                .post(`/api/imports/${upload.body.uid}/commit`)
+                .send(options)
+                .expect(200);
+            await agent.post(`/api/imports/${upload.body.uid}/undo`).expect(200);
+
+            const bodies = (await pending()).map((d) => JSON.parse(d.payload));
+            expect(bodies.map((b) => b.data.changed)).toEqual([
+                ['tags'],
+                ['tags'],
+            ]);
+            expect(bodies.map((b) => b.data.task.tags)).toEqual([['work'], []]);
         });
 
         it('sends nothing from a turned-off webhook', async () => {
