@@ -200,6 +200,12 @@ const MEETING_LINK =
     /https?:\/\/(?:[\w-]{1,63}\.){0,10}(?:meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si)\/[^\s<>"]*/i;
 const TRAILING_PUNCTUATION = ".,;:!?'";
 const OPENING_BRACKETS = { ')': '(', ']': '[' };
+// Node 22 takes quadratic time to read a long non-ASCII host, so a link is
+// measured before it is parsed. 253 is the longest DNS name. The authority
+// must not be empty: URL skips extra slashes and reads the host after them.
+const MAX_LINK_LENGTH = 2048;
+const MAX_AUTHORITY_LENGTH = 253;
+const AUTHORITY = /^https?:\/\/([^/\\?#]*)/i;
 
 // How much of `link` is the address: trailing punctuation from the surrounding
 // sentence is not part of it, and neither is a closing bracket that nothing in
@@ -229,13 +235,17 @@ function webLink(value) {
     const found = value.match(WEB_LINK);
     if (!found) return null;
     const link = found[0].slice(0, linkLength(found[0]));
+    if (link.length > MAX_LINK_LENGTH) return null;
+    const authority = AUTHORITY.exec(link)?.[1];
+    if (!authority || authority.length > MAX_AUTHORITY_LENGTH) return null;
     return URL.canParse(link) ? link : null;
 }
 
-// Descriptions are often HTML: a non-breaking space ends a link, and `&` is
-// written as an entity inside one.
+// Descriptions are often HTML: a non-breaking space, angle bracket or quote
+// ends a link, and `&` is written as an entity inside one. `&` is decoded last
+// so that nothing is decoded twice.
 function decodeEntities(text) {
-    return text.replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
+    return text.replace(/&(?:nbsp|lt|gt|quot);/gi, ' ').replace(/&amp;/gi, '&');
 }
 
 // The link the event opens: its URL, the Google Meet link Google adds, or the

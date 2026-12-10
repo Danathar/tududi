@@ -297,6 +297,20 @@ describe('event links', () => {
         }
     );
 
+    it.each(['LOCATION', 'DESCRIPTION'])(
+        'ends a link in the %s at an angle bracket or quote entity',
+        (property) => {
+            const link = 'https://zoom.us/j/1?pwd=abc';
+            for (const [open, close] of [
+                ['&lt;', '&gt;'],
+                ['&quot;', '&quot;'],
+                ['&LT;', '&GT;'],
+            ]) {
+                expect(linkOf(`${property}:${open}${link}${close}`)).toBe(link);
+            }
+        }
+    );
+
     it('has no link when the event names none', () => {
         expect(linkOf('LOCATION:Office 3', 'URL:javascript:alert(1)')).toBe(
             null
@@ -339,6 +353,28 @@ describe('event links', () => {
             eventsForDate(event, '2026-09-24', 'UTC');
         }
         expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it.each(['http://', 'https://zoom.us@', 'http:////', 'http://\\\\'])(
+        'stays fast on a long non-ASCII host after %s',
+        (start) => {
+            const events = linkFeed(
+                `DESCRIPTION:${start}${'\u00e9'.repeat(1000000)}`
+            );
+            const started = Date.now();
+            const [event] = eventsForDate(events, '2026-09-24', 'UTC');
+            expect(Date.now() - started).toBeLessThan(2000);
+            expect(event.link).toBe(null);
+        }
+    );
+
+    it('links up to 2048 characters and a 253 character authority', () => {
+        const link = `https://example.com/${'a'.repeat(2028)}`;
+        expect(linkOf(`URL:${link}`)).toBe(link);
+        expect(linkOf(`URL:${link}a`)).toBe(null);
+        const host = `https://${'a'.repeat(249)}.com`;
+        expect(linkOf(`URL:${host}`)).toBe(host);
+        expect(linkOf(`URL:https://a${host.slice(8)}`)).toBe(null);
     });
 
     it('searches the text of a repeating event only once', () => {
