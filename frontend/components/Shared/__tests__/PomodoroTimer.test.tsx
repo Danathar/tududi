@@ -62,6 +62,27 @@ describe('PomodoroTimer', () => {
         expect(showPomodoroNotification).toHaveBeenCalledTimes(1);
     });
 
+    it('restarts a finished timer from a full session without replaying the alarm', () => {
+        const { container } = render(<PomodoroTimer />);
+        fireEvent.click(container.firstChild as HTMLElement);
+        fireEvent.click(screen.getByLabelText('pomodoro.play'));
+        act(() => {
+            jest.setSystemTime(new Date('2026-12-09T10:25:00Z'));
+            jest.advanceTimersByTime(1000);
+        });
+        expect(playPomodoroAlarm).toHaveBeenCalledTimes(1);
+
+        fireEvent.click(screen.getByLabelText('pomodoro.play'));
+        act(() => {
+            jest.advanceTimersByTime(1000);
+        });
+
+        expect(playPomodoroAlarm).toHaveBeenCalledTimes(1);
+        expect(showPomodoroNotification).toHaveBeenCalledTimes(1);
+        expect(screen.getByLabelText('pomodoro.pause')).toBeInTheDocument();
+        expect(screen.queryByText(/pomodoro.complete$/)).toBeNull();
+    });
+
     it('shows the time left at once when it starts, without waiting a second', () => {
         const { container } = render(<PomodoroTimer />);
         fireEvent.click(container.firstChild as HTMLElement);

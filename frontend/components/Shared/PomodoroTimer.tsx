@@ -136,7 +136,13 @@ const PomodoroTimer: React.FC<PomodoroTimerProps> = ({ className = '' }) => {
             // A click is the only time sound and notifications can be enabled
             primePomodoroAlert();
             // Starting the timer - set start time based on current progress
-            const elapsedTime = DEFAULT_TIME - timeLeft;
+            // A finished timer restarts from a full session, not from zero
+            const finished = timeLeft <= 0;
+            const elapsedTime = finished ? 0 : DEFAULT_TIME - timeLeft;
+            if (finished) {
+                setTimeLeft(DEFAULT_TIME);
+                setShowCompletionMessage(false);
+            }
             setStartTime(Date.now() - elapsedTime * 1000);
         }
         setIsRunning(!isRunning);
