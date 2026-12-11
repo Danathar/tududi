@@ -55,6 +55,8 @@ Notable changes to tududi. Versions match the git tags and the
   panel.
 - On a Mac, keyboard shortcuts are now shown with the Option key name instead
   of Alt.
+- Checklists written in Markdown are readable in dark mode again. Their text
+  no longer turns dark on a dark background.
 - Restoring a backup no longer accepts another account's encrypted calendar
   feed addresses or webhook settings. Exports now sign these values for the
   account that made them, and a restore only brings them back into that
