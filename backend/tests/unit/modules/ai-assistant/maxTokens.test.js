@@ -1,3 +1,4 @@
+const dns = require('dns');
 const mockCreate = jest.fn();
 
 jest.mock('openai', () => jest.fn());
@@ -5,6 +6,7 @@ jest.mock('openai', () => jest.fn());
 const OpenAI = require('openai');
 const { createTestUser } = require('../../../helpers/testUtils');
 const aiAssistantService = require('../../../../modules/ai-assistant/service');
+const secretCipher = require('../../../../shared/crypto/secretCipher');
 
 describe('AI Assistant - configurable max_tokens', () => {
     const savedEnv = {};
@@ -14,6 +16,8 @@ describe('AI Assistant - configurable max_tokens', () => {
         'LLM_MAX_TOKENS_TASK_INSIGHTS',
         'LLM_MAX_TOKENS_PROJECT_INSIGHTS',
         'LLM_DISABLE_THINKING',
+        'LLM_EXTRA_BODY',
+        'TUDUDI_SESSION_SECRET',
     ];
 
     beforeEach(() => {
@@ -22,6 +26,7 @@ describe('AI Assistant - configurable max_tokens', () => {
             delete process.env[key];
         });
         process.env.LLM_API_KEY = 'test-key';
+        process.env.TUDUDI_SESSION_SECRET = 'x'.repeat(64);
 
         mockCreate.mockResolvedValue({
             choices: [{ message: { content: '{"insight":"ok"}' } }],
@@ -148,6 +153,86 @@ describe('AI Assistant - configurable max_tokens', () => {
                 chat_template_kwargs: { enable_thinking: false },
             })
         );
+    });
+
+    const projectInsightsParams = async (userId = null) => {
+        await aiAssistantService.generateProjectInsights(
+            { projectName: 'Website redesign' },
+            userId
+        );
+        return mockCreate.mock.calls[0][0];
+    };
+
+    it('adds LLM_EXTRA_BODY to the request body', async () => {
+        process.env.LLM_EXTRA_BODY = '{"thinking":{"type":"disabled"}}';
+
+        const params = await projectInsightsParams();
+
+        expect(params.thinking).toEqual({ type: 'disabled' });
+    });
+
+    it('lets LLM_EXTRA_BODY win over LLM_DISABLE_THINKING', async () => {
+        process.env.LLM_DISABLE_THINKING = 'true';
+        process.env.LLM_EXTRA_BODY =
+            '{"chat_template_kwargs":{"enable_thinking":true}}';
+
+        const params = await projectInsightsParams();
+
+        expect(params.chat_template_kwargs).toEqual({ enable_thinking: true });
+    });
+
+    it('does not let LLM_EXTRA_BODY replace fields tududi sets', async () => {
+        process.env.LLM_EXTRA_BODY = JSON.stringify({
+            model: 'other-model',
+            messages: [],
+            max_tokens: 99999,
+            max_completion_tokens: 99999,
+            response_format: { type: 'text' },
+            stream: true,
+            temperature: 0.1,
+        });
+
+        const params = await projectInsightsParams();
+
+        expect(params.model).not.toBe('other-model');
+        expect(params.messages).toHaveLength(2);
+        expect(params.max_tokens).toBe(600);
+        expect(params.max_completion_tokens).toBeUndefined();
+        expect(params.response_format.type).toBe('json_schema');
+        expect(params.stream).toBeUndefined();
+        expect(params.temperature).toBe(0.1);
+    });
+
+    it.each(['["not", "an", "object"]', '{broken', 'null', '"text"'])(
+        'ignores LLM_EXTRA_BODY set to %p',
+        async (value) => {
+            process.env.LLM_EXTRA_BODY = value;
+
+            const params = await projectInsightsParams();
+
+            expect(Object.keys(params).sort()).toEqual([
+                'max_tokens',
+                'messages',
+                'model',
+                'response_format',
+            ]);
+        }
+    );
+
+    it("does not send LLM_EXTRA_BODY to a user's own base URL", async () => {
+        process.env.LLM_EXTRA_BODY = '{"gateway_key":"operator-secret"}';
+        jest.spyOn(dns.promises, 'lookup').mockResolvedValue([
+            { address: '93.184.216.34', family: 4 },
+        ]);
+        const user = await createTestUser({
+            email: 'extra-body-user-url@example.com',
+            ai_api_key: secretCipher.encrypt('user-key'),
+            ai_base_url: 'https://user.example.com/v1',
+        });
+
+        const params = await projectInsightsParams(user.id);
+
+        expect(params.gateway_key).toBeUndefined();
     });
 
     it('falls back to message.reasoning when content is null', async () => {

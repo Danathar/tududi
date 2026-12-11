@@ -153,6 +153,7 @@ LLM_MAX_TOKENS_DAILY_BRIEF=1500      # per-feature completion token caps,
 LLM_MAX_TOKENS_TASK_INSIGHTS=1000    # raise if a reasoning model exhausts
 LLM_MAX_TOKENS_PROJECT_INSIGHTS=600  # its budget before answering
 LLM_DISABLE_THINKING=false    # true to send chat_template_kwargs.enable_thinking=false
+# LLM_EXTRA_BODY={"thinking":{"type":"disabled"}}  # extra request fields (docs/13-ai-assistant.md)
 
 # Optional - Integrations
 DISABLE_TELEGRAM=false
