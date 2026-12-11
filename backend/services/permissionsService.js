@@ -160,7 +160,6 @@ async function getAccess(
                 attributes: ['user_id'],
                 raw: true,
                 transaction,
-                transaction,
             });
             if (area && area.user_id === userId) return ACCESS.RW;
         }
