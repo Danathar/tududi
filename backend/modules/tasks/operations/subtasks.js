@@ -171,7 +171,6 @@ async function accessChangesAfterMove(subtask, task, transaction) {
 
 // What a move can change on a subtask, and so what it held before.
 const MOVE_FIELDS = [
-    'id',
     'user_id',
     'assigned_to',
     'project_id',
@@ -180,17 +179,22 @@ const MOVE_FIELDS = [
 ];
 
 // Files one subtask where `task`, its parent, is. Returns what it held
-// before, for revokeSharesAfterMove and for undo.
-async function moveSubtaskUnder(subtask, task, { transaction } = {}) {
-    const changes = await accessChangesAfterMove(subtask, task, transaction);
+// before, for revokeSharesAfterMove and for undo. With `staysInProject`
+// nobody's access is in question, so owner and assignee are left alone.
+async function moveSubtaskUnder(
+    subtask,
+    task,
+    { transaction, staysInProject = false } = {}
+) {
+    const changes = staysInProject
+        ? {}
+        : await accessChangesAfterMove(subtask, task, transaction);
     await taskRepository.bulkUpdate(
         { ...placementOf(task), ...changes },
         { where: { id: subtask.id }, transaction }
     );
     const before = {};
-    for (const field of MOVE_FIELDS) {
-        if (field !== 'id') before[field] = subtask[field];
-    }
+    for (const field of MOVE_FIELDS) before[field] = subtask[field];
     return {
         id: subtask.id,
         before,
@@ -200,19 +204,33 @@ async function moveSubtaskUnder(subtask, task, { transaction } = {}) {
 
 // Call after a task was saved, with its placement from before the save:
 // when the task moved, its subtasks move with it. Returns what each moved
-// subtask held before.
+// subtask held before. `projectsBefore` maps the id of a subtask the caller
+// already wrote in the same change to the project it was in until then.
 async function moveSubtasksWithParent(task, placementBefore, options = {}) {
     if (samePlacement(placementOf(task), placementBefore)) return [];
 
-    const { transaction } = options;
+    const { transaction, projectsBefore } = options;
+    // A goal or area change inside a project changes nobody's access.
+    const projectKept =
+        task.project_id !== null &&
+        task.project_id === placementBefore.project_id;
     const subtasks = await taskRepository.findAll(
         { parent_task_id: task.id },
-        { attributes: MOVE_FIELDS, transaction, raw: true }
+        { attributes: ['id', ...MOVE_FIELDS], transaction, raw: true }
     );
 
     const moved = [];
     for (const subtask of subtasks) {
-        moved.push(await moveSubtaskUnder(subtask, task, { transaction }));
+        const projectBefore = projectsBefore?.has(subtask.id)
+            ? projectsBefore.get(subtask.id)
+            : subtask.project_id;
+        const staysInProject = projectKept && projectBefore === task.project_id;
+        moved.push(
+            await moveSubtaskUnder(subtask, task, {
+                transaction,
+                staysInProject,
+            })
+        );
     }
     return moved;
 }
@@ -375,6 +393,7 @@ async function updateSubtasks(taskId, subtasks, userId, { keepIds = [] } = {}) {
 }
 
 module.exports = {
+    MOVE_FIELDS,
     validateSubtasksInput,
     placementOf,
     samePlacement,

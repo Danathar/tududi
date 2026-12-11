@@ -33,6 +33,7 @@ const {
     samePlacement,
     moveSubtaskUnder,
     moveSubtasksWithParent,
+    MOVE_FIELDS,
     revokeSharesAfterMove,
 } = require('../tasks/operations/subtasks');
 const { assertCanPlaceUnder } = require('../tasks/utils/validation');
@@ -512,16 +513,21 @@ async function writePlan(user, job, plan) {
 // subtask the file puts, or moves, under a task that stayed where it was.
 async function settleSubtasks(moves, result, userId, transaction) {
     const settled = new Set();
-    const record = async (moved) => {
+    const projectsBefore = new Map(
+        moves.map((m) => [m.task.id, m.placementBefore.project_id])
+    );
+    // `followed` is the moved parent that took the subtask along, if one did.
+    const record = async (moved, followed) => {
         const { id, before } = moved;
         settled.add(id);
         const entry = result.updated.find((e) => e.id === id);
         if (!entry) {
-            result.moved.push({ id, before });
+            result.moved.push({ id, before, parent_id: followed });
             return;
         }
         // What the row itself changed is older than the move.
         entry.before = { ...before, ...entry.before };
+        if (followed) entry.parent_id = followed;
         // History, notices and share cleanup read the row's own instance.
         await moves.find((m) => m.task.id === id).task.reload({ transaction });
     };
@@ -530,9 +536,11 @@ async function settleSubtasks(moves, result, userId, transaction) {
         move.subtasks = await moveSubtasksWithParent(
             move.task,
             move.placementBefore,
-            { transaction }
+            { transaction, projectsBefore }
         );
-        for (const moved of move.subtasks) await record(moved);
+        for (const moved of move.subtasks) {
+            await record(moved, move.task.id);
+        }
     }
 
     for (const move of moves) {
@@ -697,25 +705,50 @@ async function undoWrites(user, job) {
         }
     }
 
-    for (const entry of [...(result.updated || []), ...(result.moved || [])]) {
-        const task = await Task.findByPk(entry.id);
-        if (!task) continue;
-        // Access may have changed in the days since the import.
-        if (task.user_id !== userId) {
-            const access = await permissionsService.getAccess(
-                userId,
-                'task',
-                task.uid
-            );
-            if (access !== 'rw' && access !== 'admin') continue;
+    // Access may have changed in the days since the import.
+    const canRestore = async (task) => {
+        if (task.user_id === userId) return true;
+        const access = await permissionsService.getAccess(
+            userId,
+            'task',
+            task.uid
+        );
+        return access === 'rw' || access === 'admin';
+    };
+    // Edited since the import: putting the old values back would throw that
+    // work away.
+    const editedSince = (task) =>
+        new Date(task.updated_at).getTime() > committedAt + 5000;
+
+    const entries = [...(result.updated || []), ...(result.moved || [])];
+    // Parents that stay where the import put them. Their subtasks stay too.
+    // Read before anything is put back, while updated_at still tells.
+    const parentsKept = new Set();
+    for (const id of new Set(entries.map((e) => e.parent_id))) {
+        const parent = id && (await Task.findByPk(id));
+        if (!parent) continue;
+        if (editedSince(parent) || !(await canRestore(parent))) {
+            parentsKept.add(id);
         }
-        // Edited since the import: putting the old values back would throw
-        // that work away.
-        if (new Date(task.updated_at).getTime() > committedAt + 5000) {
+    }
+
+    const movedOnly = new Set(result.moved || []);
+    for (const entry of entries) {
+        const task = await Task.findByPk(entry.id);
+        if (!task || !(await canRestore(task))) continue;
+        const follows = parentsKept.has(entry.parent_id);
+        // A subtask the file did not list has nothing but the move to undo.
+        if (editedSince(task) || (follows && movedOnly.has(entry))) {
             kept++;
             continue;
         }
-        await task.update(entry.before, {
+        const before = { ...entry.before };
+        if (follows) {
+            // The row's own changes are undone; where it is, and who has it
+            // there, stay with the parent.
+            for (const field of MOVE_FIELDS) delete before[field];
+        }
+        await task.update(before, {
             skipWebhooks: task.user_id === userId,
         });
         if (entry.tags_before) {

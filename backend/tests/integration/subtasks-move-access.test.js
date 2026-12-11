@@ -1,6 +1,13 @@
 const request = require('supertest');
 const app = require('../../app');
-const { Area, Permission, Project, Task } = require('../../models');
+const {
+    Area,
+    Goal,
+    Permission,
+    Project,
+    Task,
+    sequelize,
+} = require('../../models');
 const peopleService = require('../../modules/people/service');
 const { createApiToken } = require('../../modules/users/apiTokenService');
 const {
@@ -210,6 +217,60 @@ describe('Access to subtasks that move with their parent (#785)', () => {
             expect(await bobRows(stray)).toBe(0);
         });
     });
+
+    it('leaves owner and assignee alone when only the goal changes', async () => {
+        const goal = await Goal.create({ title: 'Goal', user_id: owner.id });
+        const parent = await task({ project_id: secret.id });
+        const step = await task({
+            project_id: secret.id,
+            parent_task_id: parent.id,
+            user_id: bob.id,
+            assigned_to: bobSelf.uid,
+        });
+
+        await ownerAgent
+            .patch(`/api/task/${parent.uid}`)
+            .send({ goal_id: goal.id })
+            .expect(200);
+
+        await step.reload();
+        expect(step.goal_id).toBe(goal.id);
+        expect(step.user_id).toBe(bob.id);
+        expect(step.assigned_to).toBe(bobSelf.uid);
+    });
+
+    it.each([
+        ['not listed', false],
+        ['listed', true],
+    ])(
+        'undo leaves a subtask (%s) with a parent edited after the import',
+        async (_label, listed) => {
+            const parent = await task({ project_id: shared.id });
+            const step = await task({
+                name: 'Step',
+                project_id: shared.id,
+                parent_task_id: parent.id,
+            });
+            const job = await importCsv(ownerAgent, [
+                csvHeader,
+                `${parent.uid},Task,Secret,`,
+                ...(listed ? [`${step.uid},Renamed,,${parent.uid}`] : []),
+            ]);
+            // As if someone edited the parent a minute later.
+            await sequelize.query(
+                "UPDATE tasks SET updated_at = now() + interval '1 minute' WHERE id = ?",
+                { replacements: [parent.id] }
+            );
+
+            await ownerAgent.post(`/api/imports/${job}/undo`).expect(200);
+
+            await parent.reload();
+            await step.reload();
+            expect(parent.project_id).toBe(secret.id);
+            expect(step.project_id).toBe(secret.id);
+            expect(step.name).toBe('Step');
+        }
+    );
 
     it('cleans up a listed subtask the import pulls under its parent', async () => {
         const area = await Area.create({ name: 'Area', user_id: owner.id });

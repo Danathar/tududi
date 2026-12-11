@@ -155,7 +155,8 @@ This document explains how tasks work in tududi from a user behavior perspective
     - A new subtask takes its parent's project, area and goal, and subtasks
       move with the parent when the parent moves
     - A moved subtask whose owner cannot write where it lands goes to the
-      parent's owner, and an assignee who cannot write there is removed
+      parent's owner, and an assignee who cannot write there is removed. A
+      goal or area change inside the same project leaves both as they are
     - You cannot add a subtask under your own task if it sits somewhere you can
       no longer write to
 
