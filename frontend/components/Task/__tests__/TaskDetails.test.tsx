@@ -400,6 +400,38 @@ describe('TaskDetails side panel delete', () => {
         expect(deleteTask).not.toHaveBeenCalled();
     });
 
+    describe('before the task has loaded', () => {
+        // Opened from a link, the task is not in the store yet: the page
+        // shows the loading screen until the fetch returns
+        beforeEach(() => {
+            mockTasksInStore = [];
+            mockNavigate.mockClear();
+            (fetchTaskByUid as jest.Mock).mockImplementation(
+                () => new Promise(() => {})
+            );
+        });
+
+        it('shows the loading screen', () => {
+            render(<TaskDetails />);
+
+            expect(screen.getByTestId('loading-screen')).toBeInTheDocument();
+        });
+
+        it('leaves the page when the side panel deletes its task', () => {
+            const onError = jest.fn((event: ErrorEvent) =>
+                event.preventDefault()
+            );
+            window.addEventListener('error', onError);
+            render(<TaskDetails />);
+
+            panelDeletes('task-1');
+
+            window.removeEventListener('error', onError);
+            expect(onError).not.toHaveBeenCalled();
+            expect(mockNavigate).toHaveBeenCalledWith('/today');
+        });
+    });
+
     it('stops listening for panel deletes once the page is left', async () => {
         const { unmount } = await renderLoaded();
         unmount();
