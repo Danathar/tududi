@@ -1308,6 +1308,71 @@ describe('MCP Tools Integration', () => {
                 ]);
             });
 
+            it('should move updated_at and the CalDAV ETag on a tag-only edit', async () => {
+                const {
+                    generateETag,
+                } = require('../../../modules/caldav/utils/etag-generator');
+                const task = await Task.create({
+                    user_id: user.id,
+                    name: 'Tag Only Task',
+                    status: 0,
+                });
+                const oldTag = await Tag.create({
+                    user_id: user.id,
+                    name: 'before-tag',
+                });
+                await task.setTags([oldTag]);
+                const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+                await Task.update(
+                    { updated_at: longAgo },
+                    { where: { id: task.id }, silent: true }
+                );
+                await task.reload();
+                const etagBefore = generateETag(task);
+
+                const response = await callMcpTool(
+                    apiTokenValue,
+                    'update_task',
+                    { id: task.id, tags: ['after-tag'] }
+                );
+
+                expect(response.status).toBe(200);
+                expect(getToolContent(response).isError).toBeFalsy();
+                await task.reload();
+                expect(task.updated_at.getTime()).toBeGreaterThan(
+                    longAgo.getTime() + 1000
+                );
+                expect(generateETag(task)).not.toBe(etagBefore);
+            });
+
+            it('should leave updated_at alone when the tags are unchanged', async () => {
+                const task = await Task.create({
+                    user_id: user.id,
+                    name: 'Same Tags Task',
+                    status: 0,
+                });
+                const tag = await Tag.create({
+                    user_id: user.id,
+                    name: 'same-tag',
+                });
+                await task.setTags([tag]);
+                const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+                await Task.update(
+                    { updated_at: longAgo },
+                    { where: { id: task.id }, silent: true }
+                );
+
+                const response = await callMcpTool(
+                    apiTokenValue,
+                    'update_task',
+                    { id: task.id, tags: ['same-tag'] }
+                );
+
+                expect(response.status).toBe(200);
+                await task.reload();
+                expect(task.updated_at.getTime()).toBe(longAgo.getTime());
+            });
+
             it('should accept tags sent as a JSON-encoded array string', async () => {
                 const task = await Task.create({
                     user_id: user.id,

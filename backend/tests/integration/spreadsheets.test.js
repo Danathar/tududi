@@ -344,6 +344,50 @@ describe('Spreadsheet import and export', () => {
             expect(await Project.findByPk(project.id)).not.toBeNull();
         });
 
+        it('moves updated_at when an import or its undo changes only tags', async () => {
+            const oldTag = await Tag.create({ name: 'old', user_id: user.id });
+            const task = await Task.create({
+                name: 'Order windows',
+                user_id: user.id,
+            });
+            await task.setTags([oldTag]);
+            const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+            await Task.update(
+                { updated_at: longAgo },
+                { where: { id: task.id }, silent: true }
+            );
+
+            const job = await uploadCsv(
+                ['UID,Name,Tags', `${task.uid},Order windows,fresh`],
+                'tags-only.csv'
+            );
+            const options = optionsFor(job);
+            await agent
+                .post(`/api/imports/${job.uid}/commit`)
+                .send(options)
+                .expect(200);
+
+            await task.reload();
+            expect((await task.getTags()).map((t) => t.name)).toEqual([
+                'fresh',
+            ]);
+            expect(task.updated_at.getTime()).toBeGreaterThan(
+                longAgo.getTime() + 1000
+            );
+
+            await Task.update(
+                { updated_at: longAgo },
+                { where: { id: task.id }, silent: true }
+            );
+            await agent.post(`/api/imports/${job.uid}/undo`).expect(200);
+
+            await task.reload();
+            expect((await task.getTags()).map((t) => t.name)).toEqual(['old']);
+            expect(task.updated_at.getTime()).toBeGreaterThan(
+                longAgo.getTime() + 1000
+            );
+        });
+
         it('reads Excel files, including indented rows as subtasks', async () => {
             const workbook = new ExcelJS.Workbook();
             const sheet = workbook.addWorksheet('Schedule');

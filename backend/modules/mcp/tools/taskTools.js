@@ -54,6 +54,7 @@ const permissionsService = require('../../../services/permissionsService');
 const { resolveTagsForTransaction } = require('./tagResolver');
 const relationsService = require('../../tasks/relations/service');
 const { deleteTask } = require('../../tasks/operations/deletion');
+const { setTagsAndTouch } = require('../../tasks/operations/tags');
 const dailyPlanService = require('../../daily-plan/service');
 const {
     computeTaskMetrics,
@@ -1035,7 +1036,7 @@ function registerTaskTools(server, context, tools) {
                     transaction
                 );
                 if (tagInstances !== undefined) {
-                    await task.setTags(tagInstances, { transaction });
+                    await setTagsAndTouch(task, tagInstances, { transaction });
                 }
             });
 
