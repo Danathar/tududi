@@ -12,6 +12,7 @@ describe('AI Assistant - configurable max_tokens', () => {
     const savedEnv = {};
     const ENV_KEYS = [
         'LLM_API_KEY',
+        'LLM_BASE_URL',
         'LLM_MAX_TOKENS_DAILY_BRIEF',
         'LLM_MAX_TOKENS_TASK_INSIGHTS',
         'LLM_MAX_TOKENS_PROJECT_INSIGHTS',
@@ -218,6 +219,15 @@ describe('AI Assistant - configurable max_tokens', () => {
             ]);
         }
     );
+
+    it("sends LLM_EXTRA_BODY to the operator's own base URL", async () => {
+        process.env.LLM_BASE_URL = 'http://localhost:11434/v1';
+        process.env.LLM_EXTRA_BODY = '{"gateway_key":"operator-secret"}';
+
+        const params = await projectInsightsParams();
+
+        expect(params.gateway_key).toBe('operator-secret');
+    });
 
     it("does not send LLM_EXTRA_BODY to a user's own base URL", async () => {
         process.env.LLM_EXTRA_BODY = '{"gateway_key":"operator-secret"}';
