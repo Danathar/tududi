@@ -224,6 +224,8 @@ Get a single task by ID (number) or UID (string).
 
 Create a new task.
 
+With `parent_task_id` the new task is a subtask, but unlike `add_subtask` it does not inherit from its parent: it keeps only the project, area and goal you send, and does not check that you can still write where the parent is. Use `add_subtask` to inherit them.
+
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
