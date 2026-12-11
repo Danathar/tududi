@@ -3400,6 +3400,7 @@
       "estimate_out_of_range": "预估“{{value}}”不在 5 分钟到 12 小时的范围内，已留空。",
       "invalid_tag": "标签“{{value}}”含有标签不能使用的字符，已省略。",
       "parent_not_found": "找不到父任务“{{value}}”，所以这是一个顶级任务。",
+      "parent_other_owner": "此任务属于其他用户，因此未设为子任务。",
       "flattened": "子任务只有一层，所以这一项会放在顶层任务之下。",
       "moved_to_parent_project": "会放入其父任务所在的项目。"
     },

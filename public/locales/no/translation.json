@@ -3408,6 +3408,7 @@
       "estimate_out_of_range": "Estimatet «{{value}}» er utenfor 5 minutter til 12 timer, latt stå tomt.",
       "invalid_tag": "Merkelappen «{{value}}» har tegn som merkelapper ikke kan bruke, utelatt.",
       "parent_not_found": "Overordnet «{{value}}» ble ikke funnet, så dette blir en oppgave på øverste nivå.",
+      "parent_other_owner": "Oppgaven tilhører en annen, så den ble ikke gjort til en deloppgave.",
       "flattened": "Deloppgaver kan bare være ett nivå dype, så denne havner under hovedoppgaven.",
       "moved_to_parent_project": "Havner i prosjektet til den overordnede oppgaven."
     },

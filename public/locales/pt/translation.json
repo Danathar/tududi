@@ -3406,6 +3406,7 @@
       "estimate_out_of_range": "A estimativa “{{value}}” está fora do intervalo de 5 minutos a 12 horas, deixada vazia.",
       "invalid_tag": "A etiqueta “{{value}}” tem caracteres que as etiquetas não podem usar, deixada de fora.",
       "parent_not_found": "Tarefa principal “{{value}}” não encontrada, por isso esta é uma tarefa de topo.",
+      "parent_other_owner": "Esta tarefa pertence a outra pessoa, por isso não se tornou uma subtarefa.",
       "flattened": "As subtarefas só têm um nível, por isso esta fica sob a tarefa de topo.",
       "moved_to_parent_project": "Vai para o projeto da tarefa principal."
     },

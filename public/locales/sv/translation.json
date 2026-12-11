@@ -3403,6 +3403,7 @@
       "estimate_out_of_range": "Uppskattningen ”{{value}}” ligger utanför 5 minuter till 12 timmar, lämnas tom.",
       "invalid_tag": "Taggen ”{{value}}” har tecken som taggar inte kan ha, utelämnas.",
       "parent_not_found": "Överordnad ”{{value}}” hittades inte, så det här blir en uppgift på toppnivå.",
+      "parent_other_owner": "Uppgiften tillhör någon annan, så den gjordes inte till en deluppgift.",
       "flattened": "Deluppgifter är bara en nivå djupa, så den här hamnar under toppuppgiften.",
       "moved_to_parent_project": "Hamnar i den överordnade uppgiftens projekt."
     },

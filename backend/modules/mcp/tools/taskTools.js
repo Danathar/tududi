@@ -891,11 +891,9 @@ function registerTaskTools(server, context, tools) {
             if (params.parent_task_id !== undefined) {
                 const parentId = await validateParentTaskAccess(
                     params.parent_task_id,
-                    context.userId
+                    context.userId,
+                    task.id
                 );
-                if (parentId !== null && Number(parentId) === task.id) {
-                    throw new Error('A task cannot be its own parent');
-                }
                 updates.parent_task_id = parentId;
             }
             if (params.goal_id !== undefined) {

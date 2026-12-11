@@ -3403,6 +3403,7 @@
       "estimate_out_of_range": "Schatting “{{value}}” valt buiten 5 minuten tot 12 uur, leeg gelaten.",
       "invalid_tag": "Tag “{{value}}” bevat tekens die tags niet mogen hebben, weggelaten.",
       "parent_not_found": "Bovenliggende taak “{{value}}” niet gevonden, dus dit wordt een taak op het hoogste niveau.",
+      "parent_other_owner": "Deze taak is van iemand anders en is daarom geen subtaak geworden.",
       "flattened": "Subtaken kunnen maar één niveau diep, dus dit komt onder de hoofdtaak.",
       "moved_to_parent_project": "Komt in het project van de bovenliggende taak."
     },

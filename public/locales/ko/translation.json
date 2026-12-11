@@ -3400,6 +3400,7 @@
       "estimate_out_of_range": "예상 시간 “{{value}}”은(는) 5분에서 12시간 범위를 벗어나서 비워 두었습니다.",
       "invalid_tag": "태그 “{{value}}”에 태그에 쓸 수 없는 문자가 있어 제외했습니다.",
       "parent_not_found": "상위 작업 “{{value}}”을(를) 찾을 수 없어서 최상위 작업이 됩니다.",
+      "parent_other_owner": "이 작업은 다른 사용자의 것이므로 하위 작업으로 만들지 않았습니다.",
       "flattened": "하위 작업은 한 단계까지만 가능해서 최상위 작업 아래로 들어갑니다.",
       "moved_to_parent_project": "상위 작업의 프로젝트로 들어갑니다."
     },

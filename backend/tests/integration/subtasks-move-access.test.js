@@ -469,6 +469,91 @@ describe('Access to subtasks that move with their parent (#785)', () => {
         expect(step.user_id).toBe(owner.id);
     });
 
+    describe("putting another user's task under your own", () => {
+        let victim, mine, bobToken;
+
+        beforeEach(async () => {
+            await share(shared);
+            victim = await task({ name: 'Victim', project_id: shared.id });
+            mine = await task({
+                name: 'Mine',
+                project_id: shared.id,
+                user_id: bob.id,
+            });
+            bobToken = (
+                await createApiToken({
+                    userId: bob.id,
+                    name: 'MCP',
+                    expiresAt: null,
+                })
+            ).rawToken;
+        });
+
+        const expectUntouched = async () => {
+            await victim.reload();
+            expect(victim.parent_task_id).toBeNull();
+            expect(victim.user_id).toBe(owner.id);
+        };
+
+        it('is refused by PATCH', async () => {
+            await bobAgent
+                .patch(`/api/task/${victim.uid}`)
+                .send({ parent_task_id: mine.id })
+                .expect(400);
+            await expectUntouched();
+        });
+
+        it('is refused by MCP update_task', async () => {
+            const result = await mcp(
+                'update_task',
+                { id: victim.id, parent_task_id: mine.id },
+                bobToken
+            );
+            expect(result.isError).toBe(true);
+            await expectUntouched();
+        });
+
+        it.each([
+            ['an existing parent', false],
+            ['a parent listed in the file', true],
+        ])('is skipped by an import with %s', async (_label, listed) => {
+            const own = await Project.create({
+                name: 'Bob private',
+                user_id: bob.id,
+            });
+            await importCsv(bobAgent, [
+                csvHeader,
+                ...(listed ? [`${mine.uid},Mine,${own.name},`] : []),
+                `${victim.uid},Victim,,${mine.uid}`,
+            ]);
+
+            await expectUntouched();
+            expect(victim.project_id).toBe(shared.id);
+        });
+    });
+
+    it("takes a re-parented task's own subtasks to the new area", async () => {
+        const area = await Area.create({ name: 'Area', user_id: owner.id });
+        const parent = await task({ project_id: secret.id, area_id: area.id });
+        const moved = await task({ name: 'Moved', project_id: secret.id });
+        const below = await task({
+            project_id: secret.id,
+            parent_task_id: moved.id,
+        });
+
+        const job = await importCsv(ownerAgent, [
+            csvHeader,
+            `${moved.uid},Moved,Secret,${parent.uid}`,
+        ]);
+
+        await below.reload();
+        expect(below.area_id).toBe(area.id);
+
+        await ownerAgent.post(`/api/imports/${job}/undo`).expect(200);
+        await below.reload();
+        expect(below.area_id).toBeNull();
+    });
+
     describe('adding a subtask under your own task after losing the share', () => {
         let parent, bobToken;
 

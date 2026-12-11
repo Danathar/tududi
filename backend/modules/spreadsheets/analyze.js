@@ -609,6 +609,7 @@ async function analyze(user, sheets, rawOptions) {
     resolveParents(rows, options, existingByUid, projectKey);
     await resolveParentsByName(rows, userId);
     await dropForeignParents(rows, userId, projects);
+    await dropOtherOwnersTasks(rows, userId);
 
     // Subtasks live in their parent's project.
     for (const row of rows) {
@@ -848,6 +849,35 @@ async function dropForeignParents(rows, userId, projects) {
             code: 'parent_not_found',
             value: String(row.parentText || '').slice(0, 80),
         });
+        row.parent = undefined;
+    }
+}
+
+// Moving a parent can hand its subtasks to the parent's owner, so an import
+// does not newly put a task under a task someone else owns it apart from.
+async function dropOtherOwnersTasks(rows, userId) {
+    for (const row of rows) {
+        const { parent, existing } = row;
+        if (row.action !== 'update' || !parent) continue;
+        let parentId = parent.taskId;
+        let ownerId;
+        if (parent.row) {
+            parentId = parent.row.existing?.id;
+            ownerId =
+                parent.row.action === 'update'
+                    ? parent.row.existing.user_id
+                    : userId;
+        } else {
+            const task = await Task.findByPk(parentId, {
+                attributes: ['user_id'],
+                raw: true,
+            });
+            ownerId = task.user_id;
+        }
+        if (ownerId === existing.user_id) continue;
+        if (parentId && parentId === existing.parent_task_id) continue;
+        row.warnings = row.warnings.filter((w) => w.code !== 'flattened');
+        row.warnings.push({ code: 'parent_other_owner' });
         row.parent = undefined;
     }
 }

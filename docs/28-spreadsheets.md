@@ -50,7 +50,7 @@ Picked automatically, or chosen in the review:
 - **WBS / outline numbers**: `1`, `1.1`, `1.2` (`1.0` counts as `1`).
 - **Indented rows** in Excel: cell indentation or grouped (outline) rows, as Smartsheet and MS Project exports have.
 
-Subtasks in tududi are one level deep, so a third level goes under its top-level ancestor, with a warning. A subtask always moves into its parent's project.
+Subtasks in tududi are one level deep, so a third level goes under its top-level ancestor, with a warning. A subtask always moves into its parent's project. A task that exists already is not newly put under a task with a different owner: the row is imported without the parent, with a warning.
 
 ### Updating tasks
 

@@ -562,11 +562,21 @@ async function settleSubtasks(moves, result, userId, transaction) {
             transaction,
         });
         if (!(await canPlaceUnder(parent, userId, transaction))) continue;
+        const placementBefore = placementOf(task);
         await record(
             await moveSubtaskUnder(task.get({ plain: true }), parent, {
                 transaction,
             })
         );
+        // Its own steps go on with it.
+        const below = await moveSubtasksWithParent(task, placementBefore, {
+            transaction,
+            projectsBefore,
+        });
+        for (const moved of below) {
+            await record(moved, task.id);
+        }
+        move.subtasks.push(...below);
     }
 }
 

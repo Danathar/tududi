@@ -3400,6 +3400,7 @@
       "estimate_out_of_range": "Ước tính “{{value}}” nằm ngoài khoảng từ 5 phút đến 12 giờ, để trống.",
       "invalid_tag": "Thẻ “{{value}}” có ký tự mà thẻ không thể dùng, bị bỏ qua.",
       "parent_not_found": "Không tìm thấy việc cha “{{value}}”, nên đây là công việc cấp cao nhất.",
+      "parent_other_owner": "Công việc này thuộc về người khác nên không được chuyển thành công việc con.",
       "flattened": "Công việc con chỉ sâu một cấp, nên dòng này nằm dưới công việc trên cùng.",
       "moved_to_parent_project": "Được đưa vào dự án của công việc cha."
     },

@@ -159,6 +159,8 @@ This document explains how tasks work in tududi from a user behavior perspective
       goal or area change inside the same project leaves both as they are
     - You cannot add a subtask under your own task if it sits somewhere you can
       no longer write to
+    - An existing task cannot be newly made a subtask of a task with a
+      different owner (web, MCP or spreadsheet import)
 
 20. **Subtask visibility rules:**
     - Subtasks don't appear in main task lists (only under parent)

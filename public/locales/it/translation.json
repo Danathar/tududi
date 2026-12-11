@@ -3406,6 +3406,7 @@
       "estimate_out_of_range": "La stima «{{value}}» è fuori dall'intervallo da 5 minuti a 12 ore, lasciata vuota.",
       "invalid_tag": "Il tag «{{value}}» contiene caratteri non consentiti, escluso.",
       "parent_not_found": "Padre «{{value}}» non trovato, quindi è un'attività di primo livello.",
+      "parent_other_owner": "Questa attività appartiene a un'altra persona, quindi non è diventata una sottoattività.",
       "flattened": "Le sottoattività hanno un solo livello, quindi questa va sotto l'attività principale.",
       "moved_to_parent_project": "Va nel progetto della sua attività padre."
     },

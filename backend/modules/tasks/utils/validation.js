@@ -90,9 +90,28 @@ async function validateParentTaskAccess(parentTaskId, userId, taskId = null) {
 
     if (taskId !== null && taskId !== undefined) {
         await assertNoParentCycle(parentTask, taskId);
+        await assertSameOwnerAsParent(parentTask, taskId);
     }
 
     return parentTaskId;
+}
+
+// Moving a parent can hand its subtasks to the parent's owner, so an editor
+// who put someone else's task under their own could take it from its owner.
+// A task already under this parent stays as it is.
+async function assertSameOwnerAsParent(parentTask, taskId) {
+    const task = await Task.findByPk(taskId, {
+        attributes: ['user_id', 'parent_task_id'],
+    });
+    if (
+        task &&
+        task.user_id !== parentTask.user_id &&
+        task.parent_task_id !== parentTask.id
+    ) {
+        throw new ValidationError(
+            "Invalid parent task. Another user's task cannot become your subtask."
+        );
+    }
 }
 
 async function assertNoParentCycle(parentTask, taskId) {
