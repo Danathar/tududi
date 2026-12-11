@@ -227,6 +227,19 @@ async function validateGoalAccess(goalIdOrUid, userId) {
     return goal.id;
 }
 
+// A new subtask is filed where its parent is. Owning the parent does not keep
+// that place open: someone removed from a share must not keep adding to it.
+// A parent owned by someone else was reached through a grant the caller checks.
+async function assertCanPlaceUnder(parent, userId) {
+    if (!parent || parent.user_id !== userId) return;
+    if (parent.project_id) {
+        await validateProjectAccess(parent.project_id, userId);
+        return;
+    }
+    await validateAreaAccess(parent.area_id, userId);
+    await validateGoalAccess(parent.goal_id, userId);
+}
+
 // Assigning a task hands the assignee's account write access to it and sends
 // them a notification, so the person must be one the caller could pick in the
 // assignee list: one of their own cards, or the self-person of someone they
@@ -304,5 +317,6 @@ module.exports = {
     validateAreaAccess,
     validateGoalAccess,
     validateAssignee,
+    assertCanPlaceUnder,
     getRecurringParentEndDate,
 };

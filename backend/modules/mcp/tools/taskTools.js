@@ -33,12 +33,14 @@ const {
     validateDeferUntilAndDueDate,
     validateAreaAccess,
     validateAssignee,
+    assertCanPlaceUnder,
     getRecurringParentEndDate,
 } = require('../../tasks/utils/validation');
 const { notifyAssignee } = require('../../tasks/operations/assignment');
 const {
     placementOf,
     moveSubtasksWithParent,
+    revokeSharesAfterMove,
 } = require('../../tasks/operations/subtasks');
 const {
     handleParentChildOnStatusChange,
@@ -1031,11 +1033,15 @@ function registerTaskTools(server, context, tools) {
 
             let tagInstances;
             const placementBefore = placementOf(task);
+            const oldProjectId = task.project_id;
+            let movedSubtasks = [];
             await sequelize.transaction(async (transaction) => {
                 await task.update(updates, { transaction });
-                await moveSubtasksWithParent(task, placementBefore, {
-                    transaction,
-                });
+                movedSubtasks = await moveSubtasksWithParent(
+                    task,
+                    placementBefore,
+                    { transaction }
+                );
 
                 tagInstances = await resolveTagsForTransaction(
                     params.tags,
@@ -1046,6 +1052,10 @@ function registerTaskTools(server, context, tools) {
                     await task.setTags(tagInstances, { transaction });
                 }
             });
+
+            // Leaving a shared project ends its members' access, same as
+            // PATCH /api/task/:uid
+            await revokeSharesAfterMove(task, oldProjectId, movedSubtasks);
 
             // Subtasks follow the parent's status, same as PATCH /api/task/:uid
             if (updates.status !== undefined) {
@@ -1433,6 +1443,8 @@ function registerTaskTools(server, context, tools) {
             if (!canWrite) {
                 throw new Error('Access denied');
             }
+
+            await assertCanPlaceUnder(parentTask, context.userId);
 
             const subtaskData = {
                 user_id: context.userId,

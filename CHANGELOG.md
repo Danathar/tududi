@@ -43,7 +43,13 @@ Notable changes to tududi. Versions match the git tags and the
 
 - Subtasks now stay with their parent task. A new subtask takes the parent's
   project, area and goal, and moving the parent moves its subtasks too. Ones
-  already left elsewhere line up the next time the parent moves.
+  already left elsewhere line up the next time the parent moves. A spreadsheet
+  import that moves a task takes its subtasks too.
+- Moving a task no longer leaves people with access they should have lost. A
+  subtask whose owner or assignee cannot write where it lands goes to the
+  task's owner or is unassigned, moves through MCP and spreadsheet import end
+  the old project's access as the app does, and you can no longer add a
+  subtask in a project you were removed from.
 - Webhooks now send `task.updated` when you add or remove a task's tags, and
   the task in a webhook message lists its tags.
 - Habits restored from an old backup no longer come back marked done, which

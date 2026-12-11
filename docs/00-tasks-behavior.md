@@ -154,6 +154,10 @@ This document explains how tasks work in tududi from a user behavior perspective
     - Deleting the parent deletes all subtasks (cascade)
     - A new subtask takes its parent's project, area and goal, and subtasks
       move with the parent when the parent moves
+    - A moved subtask whose owner cannot write where it lands goes to the
+      parent's owner, and an assignee who cannot write there is removed
+    - You cannot add a subtask under your own task if it sits somewhere you can
+      no longer write to
 
 20. **Subtask visibility rules:**
     - Subtasks don't appear in main task lists (only under parent)

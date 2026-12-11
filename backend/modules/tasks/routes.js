@@ -7,7 +7,7 @@ const eventsRouter = require('./events');
 const relationsRouter = require('./relations/routes');
 const orderRouter = require('./order/routes');
 
-const { Task, Project } = require('../../models');
+const { Task, Project, sequelize } = require('../../models');
 const { numericIdParam } = require('../../middleware/numericIdParam');
 const taskRepository = require('./repository');
 const {
@@ -37,9 +37,6 @@ const {
     getUpcomingRangeInUTC,
 } = require('../../utils/timezone-utils');
 const permissionsService = require('../../services/permissionsService');
-const {
-    revokeProjectSharesForItem,
-} = require('../../services/containerShareSync');
 const habitService = require('../habits/habitService');
 
 // The board and matrix views ask for up to 10000 tasks in one request.
@@ -53,6 +50,7 @@ const {
     validateAreaAccess,
     validateGoalAccess,
     validateAssignee,
+    assertCanPlaceUnder,
     getRecurringParentEndDate,
 } = require('./utils/validation');
 const {
@@ -66,6 +64,7 @@ const {
     updateSubtasks,
     placementOf,
     moveSubtasksWithParent,
+    revokeSharesAfterMove,
 } = require('./operations/subtasks');
 const { requireQuota } = require('../../middleware/entitlements');
 const { handleCompletionStatus } = require('./operations/completion');
@@ -581,6 +580,11 @@ router.post(
                 const parent = await taskRepository.findById(
                     taskAttributes.parent_task_id
                 );
+                try {
+                    await assertCanPlaceUnder(parent, req.currentUser.id);
+                } catch (error) {
+                    return respondToClientError(res, error);
+                }
                 Object.assign(taskAttributes, placementOf(parent));
             }
 
@@ -957,8 +961,30 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
         if (task.example_of) taskAttributes.example_of = null;
 
         const placementBefore = placementOf(task);
-        await task.update(taskAttributes);
-        await moveSubtasksWithParent(task, placementBefore);
+        // Checked before anything is saved, against where the task will be.
+        if (Array.isArray(subtasks) && subtasks.some((s) => s.isNew)) {
+            try {
+                await assertCanPlaceUnder(
+                    {
+                        user_id: task.user_id,
+                        ...placementOf({ ...task.get(), ...taskAttributes }),
+                    },
+                    req.currentUser.id
+                );
+            } catch (error) {
+                return respondToClientError(res, error);
+            }
+        }
+
+        let movedSubtasks = [];
+        await sequelize.transaction(async (transaction) => {
+            await task.update(taskAttributes, { transaction });
+            movedSubtasks = await moveSubtasksWithParent(
+                task,
+                placementBefore,
+                { transaction }
+            );
+        });
 
         console.log('[routes.js] After task.update - task values:', {
             id: task.id,
@@ -1005,17 +1031,14 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
         }
 
         await updateTaskTags(task, tagsData, req.currentUser.id);
-        await updateSubtasks(task.id, subtasks, req.currentUser.id);
+        await updateSubtasks(task.id, subtasks, req.currentUser.id, {
+            // Handed to this owner by the move above, so not in their list.
+            keepIds: movedSubtasks.filter((m) => m.newOwner).map((m) => m.id),
+        });
 
         // Moving the task out of a shared project takes away the access that
         // project's (or its area's or goal's) collaborators had to it.
-        if (
-            taskAttributes.project_id !== undefined &&
-            oldProjectId &&
-            taskAttributes.project_id !== oldProjectId
-        ) {
-            await revokeProjectSharesForItem('task', task.id, oldProjectId);
-        }
+        await revokeSharesAfterMove(task, oldProjectId, movedSubtasks);
 
         if (typeof req.body.today === 'boolean') {
             await dailyPlanService.setTaskOnToday(

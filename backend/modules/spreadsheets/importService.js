@@ -17,6 +17,7 @@ const { logError } = require('../../services/logService');
 const {
     NotFoundError,
     ValidationError,
+    ForbiddenError,
     ConflictError,
 } = require('../../shared/errors');
 const {
@@ -27,6 +28,12 @@ const { handleCompletionStatus } = require('../tasks/operations/completion');
 const { destroyTaskRows } = require('../tasks/operations/deletion');
 const { captureOldValues, logTaskChanges } = require('../tasks/utils/logging');
 const { notifyAssignee } = require('../tasks/operations/assignment');
+const {
+    placementOf,
+    moveSubtasksWithParent,
+    revokeSharesAfterMove,
+} = require('../tasks/operations/subtasks');
+const { assertCanPlaceUnder } = require('../tasks/utils/validation');
 const {
     dueDateTimeToUTC,
     dateStringToUTC,
@@ -307,6 +314,7 @@ async function commit(user, uid, options) {
     await claim(job, 'parsed', 'committing');
     try {
         const outcome = await writePlan(user, job, plan);
+        await revokeAfterMoves(outcome.moves);
         await afterCommit(user, outcome.followUps);
         return {
             uid: job.uid,
@@ -339,8 +347,11 @@ async function writePlan(user, job, plan) {
         created_area_ids: [],
         created_tag_ids: [],
         updated: [],
+        // Subtasks that followed a parent the file moved.
+        moved: [],
     };
     const followUps = [];
+    const moves = [];
 
     await sequelize.transaction(async (transaction) => {
         for (const area of plan.new_areas) {
@@ -370,6 +381,10 @@ async function writePlan(user, job, plan) {
         result.created_tag_ids = tags.created;
         const tagsFor = (names) => names.map((n) => tags.map.get(n));
 
+        const newSubtasks = [];
+        // Tasks whose row names their project: the file decides for them.
+        const placedByFile = [];
+
         for (const row of writeOrder(plan.rows)) {
             const projectId = row.project ? row.project.id : row.project;
             const parentId = row.parent
@@ -394,6 +409,7 @@ async function writePlan(user, job, plan) {
                 });
                 row.taskId = task.id;
                 result.created_task_ids.push(task.id);
+                if (parentId) newSubtasks.push({ task, parentId });
                 if (row.tags?.length) {
                     await task.setTags(tagsFor(row.tags), { transaction });
                 }
@@ -418,10 +434,14 @@ async function writePlan(user, job, plan) {
                     attrs.completed_at = completedAtFor(row, timezone);
                 }
             }
-            if (projectId !== undefined) attrs.project_id = projectId;
+            if (projectId !== undefined) {
+                attrs.project_id = projectId;
+                placedByFile.push(task.id);
+            }
             if (parentId !== undefined && parentId !== task.id) {
                 attrs.parent_task_id = parentId;
             }
+            const placementBefore = placementOf(task);
             // Someone else's task changed through a shared project: its
             // owner's webhooks hear about it as they would from the app.
             await task.update(attrs, {
@@ -429,6 +449,7 @@ async function writePlan(user, job, plan) {
                 skipWebhooks: task.user_id === userId,
             });
             row.taskId = task.id;
+            moves.push({ task, placementBefore });
             const entry = { id: task.id, before };
             let newTags;
             if (row.tags !== undefined) {
@@ -453,6 +474,24 @@ async function writePlan(user, job, plan) {
             });
         }
 
+        // After every row is written, so that parents are where they end up.
+        for (const move of moves) {
+            move.subtasks = await moveSubtasksWithParent(
+                move.task,
+                move.placementBefore,
+                { transaction, exceptIds: placedByFile }
+            );
+            for (const { id, before } of move.subtasks) {
+                const entry = result.updated.find((e) => e.id === id);
+                // What the row itself changed is older than the move.
+                if (entry) entry.before = { ...before, ...entry.before };
+                else result.moved.push({ id, before });
+            }
+        }
+        for (const { task, parentId } of newSubtasks) {
+            await placeUnderParent(task, parentId, userId, transaction);
+        }
+
         result.counts = {
             created: result.created_task_ids.length,
             updated: result.updated.length,
@@ -473,7 +512,44 @@ async function writePlan(user, job, plan) {
         );
     });
 
-    return { result, followUps };
+    return { result, followUps, moves };
+}
+
+// A new subtask lives where its parent lives, whatever its row says. Under a
+// parent filed somewhere the importer can no longer write, the row's own
+// place stands.
+async function placeUnderParent(task, parentId, userId, transaction) {
+    const parent = await Task.findByPk(parentId, { transaction });
+    try {
+        await assertCanPlaceUnder(parent, userId);
+    } catch (error) {
+        if (
+            error instanceof ValidationError ||
+            error instanceof ForbiddenError
+        ) {
+            return;
+        }
+        throw error;
+    }
+    await task.update(placementOf(parent), {
+        transaction,
+        skipWebhooks: true,
+    });
+}
+
+// Leaving a shared project ends its members' access, as in the task API.
+async function revokeAfterMoves(moves) {
+    for (const { task, placementBefore, subtasks } of moves) {
+        try {
+            await revokeSharesAfterMove(
+                task,
+                placementBefore.project_id,
+                subtasks
+            );
+        } catch (error) {
+            logError('Import: could not revoke access after a move', error);
+        }
+    }
 }
 
 // Task history and assignment notices, written once the import is in.
@@ -574,7 +650,7 @@ async function undoWrites(user, job) {
         }
     }
 
-    for (const entry of result.updated || []) {
+    for (const entry of [...(result.updated || []), ...(result.moved || [])]) {
         const task = await Task.findByPk(entry.id);
         if (!task) continue;
         // Access may have changed in the days since the import.

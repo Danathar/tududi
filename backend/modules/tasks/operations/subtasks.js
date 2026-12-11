@@ -1,6 +1,10 @@
-const { Task, Tag, Project } = require('../../../models');
+const { Task, Tag, Project, Area, Goal, Person } = require('../../../models');
 const taskRepository = require('../repository');
 const permissionsService = require('../../../services/permissionsService');
+const permissionSources = require('../../../services/permissionSources');
+const {
+    revokeProjectSharesForItem,
+} = require('../../../services/containerShareSync');
 const { logError } = require('../../../services/logService');
 const { serializeTask } = require('../core/serializers');
 const { parsePriority, parseStatus } = require('../core/parsers');
@@ -89,15 +93,127 @@ function samePlacement(a, b) {
     );
 }
 
+async function canWriteContainer(userId, model, resourceType, id) {
+    if (!id) return false;
+    const row = await model.findByPk(id, { attributes: ['uid'], raw: true });
+    if (!row) return false;
+    const access = await permissionsService.getAccess(
+        userId,
+        resourceType,
+        row.uid
+    );
+    return access === 'rw' || access === 'admin';
+}
+
+// Whether the user may still write where `task` now lives: its project, or
+// without one its area or goal, or the task itself because it was shared with
+// them directly or assigned to them. Inherited task rows are not counted:
+// right after a move they can still describe the place the task just left.
+async function canWriteAfterMove(userId, task) {
+    const inContainer = task.project_id
+        ? await canWriteContainer(userId, Project, 'project', task.project_id)
+        : (await canWriteContainer(userId, Area, 'area', task.area_id)) ||
+          (await canWriteContainer(userId, Goal, 'goal', task.goal_id));
+    if (inContainer) return true;
+
+    const direct = await permissionSources.findAccepted(
+        {
+            user_id: userId,
+            resource_type: 'task',
+            resource_uid: task.uid,
+            propagation: 'direct',
+            access_level: 'rw',
+        },
+        ['resource_uid']
+    );
+    if (direct.length > 0) return true;
+
+    if (!task.assigned_to) return false;
+    const myPersonUids = await permissionsService.getMyPersonUids(userId);
+    return myPersonUids.includes(task.assigned_to);
+}
+
+// Owning a task, or being assigned to it, gives write access by itself. A
+// subtask that moves somewhere its owner or assignee cannot write would take
+// that access along, so it goes to the parent's owner or loses the assignee.
+async function accessChangesAfterMove(subtask, task) {
+    const changes = {};
+    if (
+        subtask.user_id !== task.user_id &&
+        !(await canWriteAfterMove(subtask.user_id, task))
+    ) {
+        changes.user_id = task.user_id;
+    }
+    if (subtask.assigned_to) {
+        const person = await Person.findOne({
+            where: { uid: subtask.assigned_to },
+            attributes: ['linked_user_id'],
+            raw: true,
+        });
+        const assigneeId = person?.linked_user_id;
+        if (
+            assigneeId &&
+            assigneeId !== task.user_id &&
+            !(await canWriteAfterMove(assigneeId, task))
+        ) {
+            changes.assigned_to = null;
+        }
+    }
+    return changes;
+}
+
 // Call after a task was saved, with its placement from before the save:
-// when the task moved, its subtasks move with it.
+// when the task moved, its subtasks move with it. Returns what each moved
+// subtask held before, for revokeSharesAfterMove and for undo.
 async function moveSubtasksWithParent(task, placementBefore, options = {}) {
     const placement = placementOf(task);
-    if (samePlacement(placement, placementBefore)) return;
-    await taskRepository.bulkUpdate(placement, {
-        where: { parent_task_id: task.id },
-        transaction: options.transaction,
-    });
+    if (samePlacement(placement, placementBefore)) return [];
+
+    const { transaction, exceptIds = [] } = options;
+    const subtasks = await taskRepository.findAll(
+        { parent_task_id: task.id },
+        {
+            attributes: [
+                'id',
+                'user_id',
+                'assigned_to',
+                'project_id',
+                'area_id',
+                'goal_id',
+            ],
+            transaction,
+            raw: true,
+        }
+    );
+
+    const moved = [];
+    for (const subtask of subtasks) {
+        if (exceptIds.includes(subtask.id)) continue;
+        const changes = await accessChangesAfterMove(subtask, task);
+        await taskRepository.bulkUpdate(
+            { ...placement, ...changes },
+            { where: { id: subtask.id }, transaction }
+        );
+        const { id, ...before } = subtask;
+        moved.push({ id, before, newOwner: changes.user_id !== undefined });
+    }
+    return moved;
+}
+
+// Call once a move is committed. Drops the access that came from sharing the
+// project the task left, and any other project one of its subtasks left.
+async function revokeSharesAfterMove(task, oldProjectId, movedSubtasks = []) {
+    const left = [{ id: task.id, projectId: oldProjectId }].concat(
+        movedSubtasks.map((m) => ({
+            id: m.id,
+            projectId: m.before.project_id,
+        }))
+    );
+    for (const { id, projectId } of left) {
+        if (projectId && projectId !== task.project_id) {
+            await revokeProjectSharesForItem('task', id, projectId);
+        }
+    }
 }
 
 async function createSubtasks(parentTaskId, subtasks, userId) {
@@ -144,14 +260,17 @@ async function createSubtasks(parentTaskId, subtasks, userId) {
     await taskRepository.createMany(subtasksData);
 }
 
-async function updateSubtasks(taskId, subtasks, userId) {
+// `keepIds` are subtasks the caller's list could not have meant to drop.
+async function updateSubtasks(taskId, subtasks, userId, { keepIds = [] } = {}) {
     if (!subtasks || !Array.isArray(subtasks)) return;
 
     const existingSubtasks = await taskRepository.findChildren(taskId, userId);
 
     const subtasksToKeep = subtasks.filter((s) => s.id && !s.isNew);
     const subtasksToDelete = existingSubtasks.filter(
-        (existing) => !subtasksToKeep.find((keep) => keep.id === existing.id)
+        (existing) =>
+            !keepIds.includes(existing.id) &&
+            !subtasksToKeep.find((keep) => keep.id === existing.id)
     );
 
     if (subtasksToDelete.length > 0) {
@@ -242,6 +361,7 @@ module.exports = {
     validateSubtasksInput,
     placementOf,
     moveSubtasksWithParent,
+    revokeSharesAfterMove,
     getSubtasks,
     createSubtasks,
     updateSubtasks,

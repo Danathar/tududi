@@ -298,6 +298,48 @@ describe('Spreadsheet import and export', () => {
             expect(byName.Structure.start_date).not.toBeNull();
         });
 
+        it('moves the subtasks of a moved task, and undo puts them back', async () => {
+            const from = await Project.create({
+                name: 'From',
+                user_id: user.id,
+            });
+            const to = await Project.create({ name: 'To', user_id: user.id });
+            const parent = await Task.create({
+                name: 'Parent',
+                user_id: user.id,
+                project_id: from.id,
+            });
+            const step = await Task.create({
+                name: 'Step',
+                user_id: user.id,
+                project_id: from.id,
+                parent_task_id: parent.id,
+            });
+
+            const job = await uploadCsv([
+                'UID,Name,Project,Parent UID',
+                `${parent.uid},Parent,To,`,
+                `,New step,From,${parent.uid}`,
+            ]);
+            await agent
+                .post(`/api/imports/${job.uid}/commit`)
+                .send(optionsFor(job))
+                .expect(200);
+
+            await step.reload();
+            expect(step.project_id).toBe(to.id);
+            const added = await Task.findOne({
+                where: { name: 'New step', user_id: user.id },
+            });
+            expect(added.project_id).toBe(to.id);
+
+            await agent.post(`/api/imports/${job.uid}/undo`).expect(200);
+            await step.reload();
+            await parent.reload();
+            expect(parent.project_id).toBe(from.id);
+            expect(step.project_id).toBe(from.id);
+        });
+
         it('updates exported tasks by uid on re-import and undoes the update', async () => {
             const project = await Project.create({
                 name: 'Lot 7',
