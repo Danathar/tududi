@@ -11,3 +11,12 @@ if (typeof (globalThis as any).TextEncoder === 'undefined') {
 if (typeof (globalThis as any).TextDecoder === 'undefined') {
     (globalThis as any).TextDecoder = TextDecoder;
 }
+
+// jsdom has no fetch. i18n.ts calls it once the first translation load
+// settles, which a test file can now outlive because a failed load is retried
+// only once. Reject like an unreachable server; tests that care about requests
+// set their own mock.
+if (typeof (globalThis as any).fetch === 'undefined') {
+    (globalThis as any).fetch = () =>
+        Promise.reject(new TypeError('fetch is not available in tests'));
+}

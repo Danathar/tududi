@@ -64,6 +64,8 @@ Notable changes to tududi. Versions match the git tags and the
   panel.
 - On a Mac, keyboard shortcuts are now shown with the Option key name instead
   of Alt.
+- Checklists written in Markdown are readable in dark mode again. Their text
+  no longer turns dark on a dark background.
 - Restoring a backup no longer accepts another account's encrypted calendar
   feed addresses or webhook settings. Exports now sign these values for the
   account that made them, and a restore only brings them back into that
@@ -86,6 +88,9 @@ Notable changes to tududi. Versions match the git tags and the
 - Typing a very long run of punctuation after an @name in the inbox no longer
   freezes parsing. Trimming the punctuation at the end of the name now stays
   fast.
+- Opening tududi on a slow connection now shows a loading screen instead of a
+  blank page while translations load, and gives up on a stalled translation
+  request after about 5 seconds.
 - A complimentary Pro plan that has an end date now shows the subscribe
   option on the billing page, so you can subscribe before it ends.
   Previously the option was hidden while the free access lasted.
