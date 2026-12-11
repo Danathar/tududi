@@ -3820,7 +3820,7 @@
       "estimate_out_of_range": "Estimate “{{value}}” is outside 5 minutes to 12 hours, left empty.",
       "invalid_tag": "Tag “{{value}}” has characters tags cannot use, left out.",
       "parent_not_found": "Parent “{{value}}” not found, so this is a top-level task.",
-      "parent_other_owner": "This task belongs to someone else, so it was not made a subtask.",
+      "parent_other_owner": "This task and the parent task have different owners, so it was not made a subtask.",
       "flattened": "Subtasks are one level deep, so this goes under the top task.",
       "moved_to_parent_project": "Goes into its parent task's project.",
       "too_many_new_tags": "This would create more than {{value}} tags. Check that the Tags column is the right one.",

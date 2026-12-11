@@ -109,7 +109,7 @@ async function assertSameOwnerAsParent(parentTask, taskId) {
         task.parent_task_id !== parentTask.id
     ) {
         throw new ValidationError(
-            "Invalid parent task. Another user's task cannot become your subtask."
+            'Invalid parent task. The task and its parent have different owners.'
         );
     }
 }

@@ -412,6 +412,7 @@ module.exports = {
     validateSubtasksInput,
     placementOf,
     samePlacement,
+    canWriteContainer,
     accessChangesAfterMove,
     moveSubtaskUnder,
     moveSubtasksWithParent,

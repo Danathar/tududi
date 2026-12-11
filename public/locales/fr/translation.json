@@ -3406,7 +3406,7 @@
       "estimate_out_of_range": "L'estimation « {{value}} » est hors de la plage de 5 minutes à 12 heures, laissée vide.",
       "invalid_tag": "L'étiquette « {{value}} » contient des caractères non autorisés, elle est ignorée.",
       "parent_not_found": "Parent « {{value}} » introuvable, c'est donc une tâche de premier niveau.",
-      "parent_other_owner": "Cette tâche appartient à quelqu'un d'autre, elle n'est donc pas devenue une sous-tâche.",
+      "parent_other_owner": "Cette tâche et la tâche parente ont des propriétaires différents, elle n'est donc pas devenue une sous-tâche.",
       "flattened": "Les sous-tâches n'ont qu'un seul niveau, celle-ci va donc sous la tâche principale.",
       "moved_to_parent_project": "Va dans le projet de sa tâche parente."
     },

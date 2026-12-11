@@ -8,6 +8,7 @@ const {
     TaskAttachment,
     Project,
     Area,
+    Goal,
     Tag,
     sequelize,
 } = require('../../models');
@@ -36,6 +37,7 @@ const {
     MOVE_FIELDS,
     accessChangesAfterMove,
     revokeSharesAfterMove,
+    canWriteContainer,
 } = require('../tasks/operations/subtasks');
 const { assertCanPlaceUnder } = require('../tasks/utils/validation');
 const {
@@ -525,7 +527,11 @@ async function settleSubtasks(moves, result, userId, transaction) {
         if (!entry) {
             // Moved twice when a task above and one below both moved: the
             // first record holds where it really was.
-            if (!result.moved.some((e) => e.id === id)) {
+            // One the import created is undone by deleting it.
+            if (
+                !result.created_task_ids.includes(id) &&
+                !result.moved.some((e) => e.id === id)
+            ) {
                 result.moved.push({ id, before, parent_id: followed });
             }
             return;
@@ -687,6 +693,12 @@ async function undoWrites(user, job) {
     const committedAt = new Date(job.committed_at).getTime();
     let kept = 0;
     const createdIds = result.created_task_ids || [];
+    // Edited since the import: putting the old values back would throw that
+    // work away.
+    const changedSince = (task) =>
+        new Date(task.updated_at).getTime() > committedAt + 5000;
+    // Untouched until undo itself detached them below.
+    const detachedIds = new Set();
 
     if (createdIds.length > 0) {
         const tasks = await Task.findAll({
@@ -694,23 +706,21 @@ async function undoWrites(user, job) {
             include: [{ model: TaskAttachment, as: 'Attachments' }],
         });
         // Worked on since the import: kept, so nobody's changes are lost.
-        const doomed = tasks.filter(
-            (task) => new Date(task.updated_at).getTime() <= committedAt + 5000
-        );
+        const doomed = tasks.filter((task) => !changedSince(task));
         kept += tasks.length - doomed.length;
         const doomedIds = doomed.map((task) => task.id);
         if (doomedIds.length > 0) {
             // Subtasks that stay (added later, or kept above) move to the
             // top level rather than point at a deleted task.
-            await Task.update(
-                { parent_task_id: null },
-                {
-                    where: {
-                        parent_task_id: doomedIds,
-                        id: { [Op.notIn]: doomedIds },
-                    },
-                }
-            );
+            const where = {
+                parent_task_id: doomedIds,
+                id: { [Op.notIn]: doomedIds },
+            };
+            const children = await Task.findAll({ where });
+            for (const child of children) {
+                if (!changedSince(child)) detachedIds.add(child.id);
+            }
+            await Task.update({ parent_task_id: null }, { where });
         }
         doomed.sort(
             (a, b) => (b.parent_task_id ? 1 : 0) - (a.parent_task_id ? 1 : 0)
@@ -730,24 +740,28 @@ async function undoWrites(user, job) {
         );
         return access === 'rw' || access === 'admin';
     };
-    // Edited since the import: putting the old values back would throw that
-    // work away.
     const editedSince = (task) =>
-        new Date(task.updated_at).getTime() > committedAt + 5000;
+        !detachedIds.has(task.id) && changedSince(task);
 
     const entries = [...(result.updated || []), ...(result.moved || [])];
+    // Tasks whose old project, area or goal the importer has since lost.
+    const lockedIds = await findLocked(entries, userId);
     // Subtasks under a task that stays where the import put it stay too.
     // Read before anything is put back, while updated_at still tells.
     const stayingIds = await findStaying(
         entries,
-        async (task) => editedSince(task) || !(await canRestore(task))
+        async (task) =>
+            editedSince(task) ||
+            lockedIds.has(task.id) ||
+            !(await canRestore(task))
     );
 
     const movedOnly = new Set(result.moved || []);
     for (const entry of entries) {
         const task = await Task.findByPk(entry.id);
         if (!task || !(await canRestore(task))) continue;
-        const follows = stayingIds.has(entry.id);
+        const locked = lockedIds.has(entry.id);
+        const follows = locked || stayingIds.has(entry.id);
         // A subtask the file did not list has nothing but the move to undo.
         if (editedSince(task) || (follows && movedOnly.has(entry))) {
             kept++;
@@ -758,6 +772,8 @@ async function undoWrites(user, job) {
             // The row's own changes are undone; where it is, and who has it
             // there, stay with the parent.
             for (const field of MOVE_FIELDS) delete before[field];
+            // Nor back under a parent in the place it cannot return to.
+            if (locked) delete before.parent_task_id;
         } else {
             await dropLostAccess(task, before);
         }
@@ -804,6 +820,30 @@ async function undoWrites(user, job) {
     }
 
     return kept;
+}
+
+// The ids of entries that undo would return to a project, area or goal the
+// user can no longer write to.
+async function findLocked(entries, userId) {
+    const containers = [
+        ['project_id', Project, 'project'],
+        ['area_id', Area, 'area'],
+        ['goal_id', Goal, 'goal'],
+    ];
+    const locked = new Set();
+    for (const { id, before } of entries) {
+        const task = await Task.findByPk(id);
+        if (!task) continue;
+        for (const [field, model, type] of containers) {
+            const target = before[field];
+            if (!target || target === task[field]) continue;
+            if (!(await canWriteContainer(userId, model, type, target))) {
+                locked.add(id);
+                break;
+            }
+        }
+    }
+    return locked;
 }
 
 // The ids of entries that followed a parent which is being kept. Looks at

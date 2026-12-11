@@ -342,6 +342,75 @@ describe('Access to subtasks that move with their parent (#785)', () => {
         });
     });
 
+    it('undo does not return your task to a project you were removed from', async () => {
+        await share(shared);
+        const own = await Project.create({ name: 'Bob own', user_id: bob.id });
+        const parent = await task({ project_id: shared.id, user_id: bob.id });
+        const step = await task({
+            project_id: shared.id,
+            parent_task_id: parent.id,
+            user_id: bob.id,
+        });
+        const job = await importCsv(bobAgent, [
+            csvHeader,
+            `${parent.uid},Renamed,${own.name},`,
+        ]);
+        await unshare(shared);
+
+        await bobAgent.post(`/api/imports/${job}/undo`).expect(200);
+
+        await parent.reload();
+        await step.reload();
+        expect(parent.name).toBe('Task');
+        expect(parent.project_id).toBe(own.id);
+        expect(step.project_id).toBe(own.id);
+    });
+
+    it('undo restores a task it detaches from a parent it created', async () => {
+        const existing = await task({ name: 'Old name' });
+        const job = await importCsv(ownerAgent, [
+            'UID,Name,Parent',
+            ',New parent,',
+            `${existing.uid},New name,New parent`,
+        ]);
+        await existing.reload();
+        expect(existing.parent_task_id).not.toBeNull();
+        // As if undone an hour later, past the grace period.
+        await sequelize.query(
+            "UPDATE tasks SET updated_at = now() - interval '1 hour'"
+        );
+        await sequelize.query(
+            "UPDATE import_jobs SET committed_at = now() - interval '1 hour'"
+        );
+
+        const res = await ownerAgent
+            .post(`/api/imports/${job}/undo`)
+            .expect(200);
+
+        await existing.reload();
+        expect(res.body.kept_changed).toBe(0);
+        expect(existing.name).toBe('Old name');
+        expect(existing.parent_task_id).toBeNull();
+    });
+
+    it('undo counts an edited new subtask of a moved task once', async () => {
+        const parent = await task({ project_id: shared.id });
+        const job = await importCsv(ownerAgent, [
+            csvHeader,
+            `${parent.uid},Task,Secret,`,
+            `,New step,,${parent.uid}`,
+        ]);
+        await sequelize.query(
+            "UPDATE tasks SET updated_at = now() + interval '1 minute' WHERE name = 'New step'"
+        );
+
+        const res = await ownerAgent
+            .post(`/api/imports/${job}/undo`)
+            .expect(200);
+
+        expect(res.body.kept_changed).toBe(1);
+    });
+
     it('leaves owner and assignee alone when only the goal changes', async () => {
         const goal = await Goal.create({ title: 'Goal', user_id: owner.id });
         const parent = await task({ project_id: secret.id });

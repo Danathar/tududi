@@ -3393,7 +3393,7 @@
       "estimate_out_of_range": "La estimación «{{value}}» está fuera del rango de 5 minutos a 12 horas, se deja vacía.",
       "invalid_tag": "La etiqueta «{{value}}» tiene caracteres que no se pueden usar, se omite.",
       "parent_not_found": "No se encontró el padre «{{value}}», así que es una tarea de nivel superior.",
-      "parent_other_owner": "Esta tarea pertenece a otra persona, así que no se convirtió en subtarea.",
+      "parent_other_owner": "Esta tarea y la tarea principal tienen propietarios distintos, así que no se convirtió en subtarea.",
       "flattened": "Las subtareas tienen un solo nivel, así que esta va bajo la tarea principal.",
       "moved_to_parent_project": "Va al proyecto de su tarea padre."
     },

@@ -3410,7 +3410,7 @@
       "estimate_out_of_range": "Estimarea „{{value}}” este în afara intervalului de la 5 minute la 12 ore, lăsată goală.",
       "invalid_tag": "Eticheta „{{value}}” are caractere pe care etichetele nu le pot folosi, omisă.",
       "parent_not_found": "Sarcina părinte „{{value}}” nu a fost găsită, deci aceasta este o sarcină de nivel superior.",
-      "parent_other_owner": "Această sarcină aparține altcuiva, așa că nu a devenit subsarcină.",
+      "parent_other_owner": "Această sarcină și sarcina părinte au proprietari diferiți, așa că nu a devenit subsarcină.",
       "flattened": "Subsarcinile au un singur nivel, deci aceasta intră sub sarcina de sus.",
       "moved_to_parent_project": "Merge în proiectul sarcinii părinte."
     },

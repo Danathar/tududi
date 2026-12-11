@@ -3403,7 +3403,7 @@
       "estimate_out_of_range": "Arvio “{{value}}” on alueen 5 minuuttia - 12 tuntia ulkopuolella, jätetty tyhjäksi.",
       "invalid_tag": "Tunnisteessa “{{value}}” on merkkejä, joita tunnisteissa ei voi käyttää, jätetty pois.",
       "parent_not_found": "Yläatehtävää “{{value}}” ei löytynyt, joten tämä on ylimmän tason tehtävä.",
-      "parent_other_owner": "Tehtävä kuuluu toiselle käyttäjälle, joten siitä ei tehty alitehtävää.",
+      "parent_other_owner": "Tehtävällä ja ylätehtävällä on eri omistajat, joten siitä ei tehty alitehtävää.",
       "flattened": "Alatehtäviä on vain yksi taso, joten tämä menee ylimmän tehtävän alle.",
       "moved_to_parent_project": "Menee yläatehtävänsä projektiin."
     },

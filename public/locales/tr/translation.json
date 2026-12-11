@@ -3403,7 +3403,7 @@
       "estimate_out_of_range": "“{{value}}” tahmini 5 dakika ile 12 saat aralığının dışında, boş bırakıldı.",
       "invalid_tag": "“{{value}}” etiketinde etiketlerin kullanamayacağı karakterler var, dışarıda bırakıldı.",
       "parent_not_found": "Üst görev “{{value}}” bulunamadı, bu yüzden bu bir üst düzey görev olur.",
-      "parent_other_owner": "Bu görev başkasına ait olduğu için alt görev yapılmadı.",
+      "parent_other_owner": "Bu görevin ve üst görevin sahipleri farklı olduğu için alt görev yapılmadı.",
       "flattened": "Alt görevler yalnızca bir seviye derinliğinde olur, bu yüzden bu en üstteki görevin altına gider.",
       "moved_to_parent_project": "Üst görevin projesine gider."
     },

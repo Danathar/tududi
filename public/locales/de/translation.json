@@ -3412,7 +3412,7 @@
       "estimate_out_of_range": "Die Schätzung „{{value}}“ liegt außerhalb von 5 Minuten bis 12 Stunden, bleibt leer.",
       "invalid_tag": "Der Tag „{{value}}“ enthält Zeichen, die Tags nicht verwenden können, wird weggelassen.",
       "parent_not_found": "Übergeordnete Aufgabe „{{value}}“ nicht gefunden, deshalb ist dies eine Aufgabe der obersten Ebene.",
-      "parent_other_owner": "Diese Aufgabe gehört jemand anderem und wurde daher nicht zur Unteraufgabe.",
+      "parent_other_owner": "Diese Aufgabe und die übergeordnete Aufgabe haben verschiedene Eigentümer, daher wurde sie nicht zur Unteraufgabe.",
       "flattened": "Unteraufgaben gehen nur eine Ebene tief, deshalb kommt diese unter die oberste Aufgabe.",
       "moved_to_parent_project": "Kommt in das Projekt der übergeordneten Aufgabe."
     },

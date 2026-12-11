@@ -3428,7 +3428,7 @@
             "estimate_out_of_range": "Odhad „{{value}}“ je mimo rozsahu od 5 minút do 12 hodín, pole zostalo prázdne.",
             "invalid_tag": "Štítok „{{value}}“ obsahuje znaky, ktoré štítky nemôžu používať, vynechaný.",
             "parent_not_found": "Nadradená úloha „{{value}}“ sa nenašla, preto ide o úlohu najvyššej úrovne.",
-            "parent_other_owner": "Táto úloha patrí niekomu inému, preto sa nestala podúlohou.",
+            "parent_other_owner": "Táto úloha a nadradená úloha majú rôznych vlastníkov, preto sa nestala podúlohou.",
             "flattened": "Podúlohy majú len jednu úroveň, preto sa táto zaradí pod úlohu najvyššej úrovne.",
             "moved_to_parent_project": "Ide do projektu nadradenej úlohy."
         },

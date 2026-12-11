@@ -3403,7 +3403,7 @@
       "estimate_out_of_range": "Estimatet »{{value}}« ligger uden for 5 minutter til 12 timer, lades tomt.",
       "invalid_tag": "Tagget »{{value}}« har tegn, som tags ikke kan bruge, udelades.",
       "parent_not_found": "Overordnet »{{value}}« blev ikke fundet, så dette er en opgave på øverste niveau.",
-      "parent_other_owner": "Opgaven tilhører en anden, så den blev ikke gjort til en underopgave.",
+      "parent_other_owner": "Opgaven og den overordnede opgave har forskellige ejere, så den blev ikke gjort til en underopgave.",
       "flattened": "Underopgaver er kun ét niveau dybe, så denne placeres under den øverste opgave.",
       "moved_to_parent_project": "Kommer i den overordnede opgaves projekt."
     },

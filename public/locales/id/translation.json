@@ -3400,7 +3400,7 @@
       "estimate_out_of_range": "Perkiraan “{{value}}” di luar rentang 5 menit sampai 12 jam, dikosongkan.",
       "invalid_tag": "Tag “{{value}}” memiliki karakter yang tidak dapat dipakai tag, dihilangkan.",
       "parent_not_found": "Induk “{{value}}” tidak ditemukan, jadi ini menjadi tugas tingkat atas.",
-      "parent_other_owner": "Tugas ini milik orang lain, jadi tidak dijadikan subtugas.",
+      "parent_other_owner": "Tugas ini dan tugas induknya memiliki pemilik yang berbeda, jadi tidak dijadikan subtugas.",
       "flattened": "Subtugas hanya satu tingkat, jadi tugas ini ditempatkan di bawah tugas teratas.",
       "moved_to_parent_project": "Masuk ke proyek tugas induknya."
     },

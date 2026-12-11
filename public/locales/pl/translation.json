@@ -3413,7 +3413,7 @@
       "estimate_out_of_range": "Szacunek „{{value}}” wykracza poza zakres od 5 minut do 12 godzin, pole zostaje puste.",
       "invalid_tag": "Tag „{{value}}” zawiera znaki niedozwolone w tagach, pominięto.",
       "parent_not_found": "Nie znaleziono zadania nadrzędnego „{{value}}”, więc to zadanie jest na najwyższym poziomie.",
-      "parent_other_owner": "To zadanie należy do kogoś innego, więc nie zostało podzadaniem.",
+      "parent_other_owner": "To zadanie i zadanie nadrzędne mają różnych właścicieli, więc nie zostało podzadaniem.",
       "flattened": "Podzadania mają tylko jeden poziom, więc to trafia pod zadanie najwyższego poziomu.",
       "moved_to_parent_project": "Trafia do projektu zadania nadrzędnego."
     },

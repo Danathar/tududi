@@ -3413,7 +3413,7 @@
       "estimate_out_of_range": "Ocena „{{value}}“ je zunaj razpona od 5 minut do 12 ur, polje je ostalo prazno.",
       "invalid_tag": "Oznaka „{{value}}“ vsebuje znake, ki jih oznake ne smejo imeti, izpuščena.",
       "parent_not_found": "Nadrejena naloga „{{value}}“ ni bila najdena, zato je to naloga najvišje ravni.",
-      "parent_other_owner": "Ta naloga pripada nekomu drugemu, zato ni postala podnaloga.",
+      "parent_other_owner": "Ta naloga in nadrejena naloga imata različna lastnika, zato ni postala podnaloga.",
       "flattened": "Podnaloge imajo le eno raven, zato ta gre pod nalogo najvišje ravni.",
       "moved_to_parent_project": "Gre v projekt nadrejene naloge."
     },

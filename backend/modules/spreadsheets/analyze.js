@@ -854,7 +854,7 @@ async function dropForeignParents(rows, userId, projects) {
 }
 
 // Moving a parent can hand its subtasks to the parent's owner, so an import
-// does not newly put a task under a task someone else owns it apart from.
+// does not newly put a task under a task with a different owner.
 async function dropOtherOwnersTasks(rows, userId) {
     for (const row of rows) {
         const { parent, existing } = row;

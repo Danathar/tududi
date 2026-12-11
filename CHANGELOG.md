@@ -45,13 +45,17 @@ Notable changes to tududi. Versions match the git tags and the
   project, area and goal, and moving the parent moves its subtasks too. Ones
   already left elsewhere line up the next time the parent moves. A spreadsheet
   import that moves a task takes its subtasks too, as does moving it to
-  another project's calendar over CalDAV. Nested subtasks move as well.
+  another project's calendar over CalDAV. Nested subtasks move as well. The
+  exception is MCP `create_task` with a parent task, which still files the new
+  subtask where the request says.
 - Moving a task no longer leaves people with access they should have lost. A
   subtask whose owner or assignee cannot write where it lands goes to the
   task's owner or is unassigned, moves through MCP and spreadsheet import end
-  the old project's access as the app does, and you can no longer add a
-  subtask in a project you were removed from. A task can no longer be made a
-  subtask of a task someone else owns.
+  the old project's access as the app does, and adding a subtask (other than
+  through MCP `create_task`) is refused in a project you were removed from.
+  Undoing an import no longer puts a task back somewhere you can no longer
+  write to. An existing task can no longer be newly made a subtask of a task
+  with a different owner.
 - Webhooks now send `task.updated` when you add or remove a task's tags, and
   the task in a webhook message lists its tags.
 - Habits restored from an old backup no longer come back marked done, which
