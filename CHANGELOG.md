@@ -57,6 +57,8 @@ Notable changes to tududi. Versions match the git tags and the
   of Alt.
 - Checklists written in Markdown are readable in dark mode again. Their text
   no longer turns dark on a dark background.
+- On a Mac, shortcuts that use Option with a letter now work, and recording
+  one stores the letter instead of the symbol Option types.
 - Restoring a backup no longer accepts another account's encrypted calendar
   feed addresses or webhook settings. Exports now sign these values for the
   account that made them, and a restore only brings them back into that

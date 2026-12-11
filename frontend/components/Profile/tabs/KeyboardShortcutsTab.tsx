@@ -11,6 +11,7 @@ import {
     getDefaultShortcuts,
     getDefaultConfig,
     shortcutToString,
+    getShortcutKey,
 } from '../../../utils/keyboardShortcutsService';
 import CaptureSettingsCard from './CaptureSettingsCard';
 
@@ -101,7 +102,7 @@ const KeyboardShortcutsTab: React.FC<KeyboardShortcutsTabProps> = ({
 
             const newShortcut: KeyboardShortcut = {
                 action: editingAction,
-                key: key.length === 1 ? key : key,
+                key: getShortcutKey(event),
                 modifiers: {
                     ctrl: event.ctrlKey,
                     alt: event.altKey,

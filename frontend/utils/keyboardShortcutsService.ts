@@ -72,11 +72,34 @@ export const formatShortcutDisplay = (shortcut: KeyboardShortcut): string => {
 };
 
 /**
+ * The letter on the pressed key, if it is a letter key. keyCode follows the
+ * keyboard layout (the AZERTY A key is 65); code names the US position and
+ * covers events without a letter keyCode, such as dead keys.
+ */
+const pressedLetter = (event: KeyboardEvent): string | undefined => {
+    if (event.keyCode >= 65 && event.keyCode <= 90) {
+        return String.fromCharCode(event.keyCode).toLowerCase();
+    }
+    return /^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase();
+};
+
+/**
+ * The key a shortcut stores for this event. On a Mac, Option turns letters
+ * into symbols (Option+Shift+T reports "ˇ"), so use the key pressed.
+ */
+export const getShortcutKey = (event: KeyboardEvent): string => {
+    if (isMac() && event.altKey && !/^[a-z]$/i.test(event.key)) {
+        return pressedLetter(event) ?? event.key.toLowerCase();
+    }
+    return event.key.toLowerCase();
+};
+
+/**
  * Parses a keyboard event into a normalized format
  */
 export const parseKeyboardEvent = (event: KeyboardEvent) => {
     return {
-        key: event.key.toLowerCase(),
+        key: getShortcutKey(event),
         modifiers: {
             alt: event.altKey,
             shift: event.shiftKey,
@@ -94,8 +117,10 @@ export const matchesShortcut = (
     shortcut: KeyboardShortcut
 ): boolean => {
     const parsed = parseKeyboardEvent(event);
+    const wanted = shortcut.key.toLowerCase();
     return (
-        parsed.key === shortcut.key.toLowerCase() &&
+        // The raw key keeps shortcuts recorded as Mac symbols working
+        (parsed.key === wanted || event.key.toLowerCase() === wanted) &&
         parsed.modifiers.alt === shortcut.modifiers.alt &&
         parsed.modifiers.shift === shortcut.modifiers.shift &&
         parsed.modifiers.ctrl === shortcut.modifiers.ctrl &&
