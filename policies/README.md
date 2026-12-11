@@ -13,7 +13,8 @@ This repository is a fork. Pull requests and issues go to `Danathar/tududi`
 here."
 
 Changing a policy is a Tier 1 change in [docs/risk-tiers.md](../docs/risk-tiers.md)
-and needs the owner.
+and merges on CI plus the hive's reviewer. Loosening a policy still needs the
+owner (AGENTS.md, "Owner's standing decisions").
 
 ## fork-target.json
 
