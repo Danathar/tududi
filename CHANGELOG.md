@@ -41,6 +41,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- A subtask now takes its parent's project, area and goal however it is
+  added (from a task row, the task page or the MCP `add_subtask` tool), and
+  moves with the parent when you change the parent's project, area or goal
+  on the web or through MCP `update_task`. Subtasks already sitting
+  elsewhere line up the next time their parent moves.
 - Sign-up now refuses an email address longer than 254 characters before
   checking its format, so a crafted, very long value can no longer stall the
   server.
