@@ -13,6 +13,13 @@ jest.mock('react-i18next', () => ({
     }),
 }));
 
+// The real module loads translation files through whatever global.fetch is at
+// the time, which would add to the requests counted below.
+jest.mock('../../../i18n', () => ({
+    __esModule: true,
+    default: { language: 'en' },
+}));
+
 jest.mock('../../Shared/ToastContext', () => ({
     useToast: () => ({
         showSuccessToast: jest.fn(),
