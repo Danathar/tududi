@@ -10,6 +10,9 @@
 // `scripts/check-policies.mjs`, `.claude/settings.json` and `.claude/hooks/`,
 // so each classified as the default Tier 3 with CI review only, while
 // CODEOWNERS and these pages said the owner reads every change to them.
+// Since the owner decision of 2026-11-23 those tiers are reviewed by the
+// hive's reviewer (`hive`), not the owner, but they must still not fall back
+// to CI review only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -101,12 +104,12 @@ test(`${SECURITY} section 5 names every file that bounds agents ${CODEOWNERS} na
     );
 });
 
-test(`every file that bounds agents ${CODEOWNERS} names for the owner needs the owner's review in risk-config.json`, () => {
+test(`every file that bounds agents ${CODEOWNERS} names for the owner needs more than CI review in risk-config.json`, () => {
     const owned = new Set(namedForOwner());
     // A directory stands for any file in it.
     const ciReviewed = boundingFiles()
         .filter((p) => owned.has(p))
         .map((p) => (p.endsWith('/') ? `${p}x` : p))
-        .filter((p) => classify(config, p).review !== 'owner');
+        .filter((p) => classify(config, p).review === 'ci');
     assert.deepEqual(ciReviewed, []);
 });

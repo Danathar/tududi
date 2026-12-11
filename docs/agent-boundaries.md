@@ -13,7 +13,7 @@ Agents open pull requests against `Danathar/tududi` only
 | Tier | Agent may | Agent may not |
 | ---- | --------- | ------------- |
 | 1 critical | Propose a change in a pull request when the owner asked for it, and run the required commands. | Merge it, change it as part of unrelated work, or edit files that bound agents (`AGENTS.md`, `policies/`, `scripts/check-policies.mjs`, `risk-config.json`, `.github/CODEOWNERS`, `.github/workflows/`, `.claude/settings.json`, `.claude/hooks/`) at all unless the owner told it to. |
-| 2 high | Open a pull request with the required commands run and reported. | Merge it. The owner reviews it. |
+| 2 high | Open a pull request with the required commands run and reported. | Merge it. CI plus the hive's reviewer is the gate. |
 | 3 medium | Open a pull request; CI (`test-sqlite`, `test-postgres`, `agent-tooling`) is the gate. | Skip or loosen a failing check. |
 | 4 low | Open a pull request; CI is the gate. | Use a docs-only label to hide code changes. |
 
@@ -25,9 +25,12 @@ the tier of a path.
 
 `.github/CODEOWNERS` assigns `@Danathar` to everything (`*`) and repeats the
 Tier 1 and Tier 2 paths explicitly, so an owner review request is created for
-them and the path list is easy to find. When branch protection requires code
-owner review, Tier 1 and Tier 2 paths cannot merge without the owner. Until it
-does, the table above is the rule and CODEOWNERS is the review request.
+them and the path list is easy to find. The branch ruleset does not require
+code owner review, so CODEOWNERS is a review request, not a merge gate: Tier 1
+and Tier 2 changes merge on CI plus the hive's reviewer. The owner still
+reviews and merges the few changes [risk-tiers.md](risk-tiers.md) lists (a new
+permission, token scope or secret, `.github/rulesets/**`, `.github/CODEOWNERS`,
+anything that reads, moves or uses a signing key, and `LICENSE*`).
 Keep the CODEOWNERS paths in step with the tier table in
 [risk-tiers.md](risk-tiers.md).
 
@@ -46,8 +49,9 @@ tier:
 
 ## Files that bound agents
 
-Changing these relaxes the agent boundary itself, so a green CI run is not
-enough and the owner reads the diff:
+Changing these can relax the agent boundary itself, so a green CI run is not
+enough: the hive's reviewer reads the whole diff, and loosening one still needs
+the owner (AGENTS.md, "Owner's standing decisions"):
 
 - `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/`,
   `.github/prompts/`, `.claude/skills/`, `.claude/memory/`

@@ -2,7 +2,7 @@
 
 How to classify a change to this fork, and what each tier requires before it
 merges. Reviewers and agents use it. [Agent boundaries](agent-boundaries.md)
-maps the tiers to what an agent may change without the owner.
+maps the tiers to what an agent may change on its own.
 
 The tier is set by **what the change can break**, not by diff size. A one-line
 change to a Sequelize migration is Tier 1. A 300-line docs change is Tier 4.
@@ -18,16 +18,24 @@ directory level.
 
 | Tier | Name | Covers | Required commands | Review |
 | ---- | ---- | ------ | ----------------- | ------ |
-| 1 | critical | `backend/migrations/**`, `backend/models/**`, `backend/middleware/**`, `backend/services/backupService.js`, `Dockerfile`, `scripts/docker-entrypoint.sh`, `.github/workflows/**`, `.github/CODEOWNERS`, `policies/**`, `scripts/check-policies.mjs`, `risk-config.json`, `LICENSE*`, `package.json`, `package-lock.json`, `AGENTS.md`, `.claude/settings.json`, `.claude/hooks/**` | `npm run lint`, `npm run backend:test` | `owner` |
-| 2 | high | `backend/modules/auth/**`, `backend/modules/oidc/**`, `backend/modules/oauth/**`, `backend/modules/backup/**`, `backend/modules/telegram/**`, `backend/modules/mcp/**`, `backend/modules/ai-assistant/**`, `backend/config/**`, `backend/services/permissionsService.js`, `backend/services/sessionService.js`, `docker-compose.yml`, `docker-compose.dev.yml` | `npm run lint`, `npm run backend:test` | `owner` |
+| 1 | critical | `backend/migrations/**`, `backend/models/**`, `backend/middleware/**`, `backend/services/backupService.js`, `Dockerfile`, `scripts/docker-entrypoint.sh`, `.github/workflows/**`, `.github/CODEOWNERS`, `policies/**`, `scripts/check-policies.mjs`, `risk-config.json`, `LICENSE*`, `package.json`, `package-lock.json`, `AGENTS.md`, `.claude/settings.json`, `.claude/hooks/**` | `npm run lint`, `npm run backend:test` | `hive` |
+| 2 | high | `backend/modules/auth/**`, `backend/modules/oidc/**`, `backend/modules/oauth/**`, `backend/modules/backup/**`, `backend/modules/telegram/**`, `backend/modules/mcp/**`, `backend/modules/ai-assistant/**`, `backend/config/**`, `backend/services/permissionsService.js`, `backend/services/sessionService.js`, `docker-compose.yml`, `docker-compose.dev.yml` | `npm run lint`, `npm run backend:test` | `hive` |
 | 3 | medium | `backend/modules/**`, `backend/services/**`, `backend/utils/**`, `backend/tests/**`, `frontend/**`, `e2e/**`, `CLAUDE.md` | `npm run lint`, `npm run backend:test`, `npm run frontend:test` | `ci` |
 | 4 | low | `docs/**`, `public/locales/**`, `*.md`, `.editorconfig` | none | `ci` |
 
-Review values: `owner` means the repository owner (Danathar) reads the diff and
-merges it, and a green CI run alone is not enough. `ci` means the required CI
+Review values: `hive` means CI plus the hive's reviewer: the required CI checks
+must pass, and the hive's reviewer reads the whole diff before the hive merges
+it, so a green CI run alone is not enough. `ci` means the required CI
 checks (`test-sqlite` and `test-postgres` in `.github/workflows/ci.yml`, and
 `agent-tooling` in `.github/workflows/agent-tooling.yml`) must pass, and an
 agent may open and, under the Hive merge strategy, queue the pull request.
+
+Whatever the tier, the repository owner (Danathar) still reviews and merges a
+change that adds a permission, token scope or secret, changes
+`.github/rulesets/**` or `.github/CODEOWNERS`, reads, moves or uses a signing
+key, or changes `LICENSE*`.
+
+Owner decision 2026-11-23, applied here 2026-12-11: routine changes merge on CI and the hive's review.
 
 ## How to apply it
 
@@ -67,8 +75,8 @@ path table assigns to each path.
   text and identifiers are fixed by [AGENTS.md](../AGENTS.md), and the version
   must not be bumped. Dependency changes alter what runs in the image.
 - **`AGENTS.md`, `policies/**`, `risk-config.json`, `.github/CODEOWNERS`.** The
-  rules that bound agents. They are changed by the owner, never by the agent
-  they constrain.
+  rules that bound agents. The hive's reviewer reads every change to them, and
+  an agent never loosens one for itself; AGENTS.md says who decides that.
 - **Tier 2 modules.** Features that handle credentials or call out to other
   systems: sign-in (`auth`, `oidc`, `oauth`), backups, the Telegram bot, MCP,
   and the AI assistant. A bug is contained to that feature but can leak a
