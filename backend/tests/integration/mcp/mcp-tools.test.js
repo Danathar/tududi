@@ -2517,6 +2517,95 @@ describe('MCP Tools Integration', () => {
         });
 
         describe('add_subtask', () => {
+            it('should put the subtask in the parent project, area and goal', async () => {
+                const project = await Project.create({
+                    name: 'Move',
+                    user_id: user.id,
+                });
+                const area = await Area.create({
+                    name: 'Home',
+                    user_id: user.id,
+                });
+                const goal = await Goal.create({
+                    title: 'Fit',
+                    user_id: user.id,
+                    area_id: area.id,
+                });
+                const parent = await Task.create({
+                    user_id: user.id,
+                    name: 'Parent Task',
+                    status: 0,
+                    project_id: project.id,
+                    area_id: area.id,
+                    goal_id: goal.id,
+                });
+
+                const response = await callMcpTool(
+                    apiTokenValue,
+                    'add_subtask',
+                    { parent_id: parent.id, name: 'Child' }
+                );
+
+                expect(response.status).toBe(200);
+                const { content } = getToolContent(response);
+                const subtask = await Task.findByPk(content.subtask.id);
+                expect(subtask.project_id).toBe(project.id);
+                expect(subtask.area_id).toBe(area.id);
+                expect(subtask.goal_id).toBe(goal.id);
+            });
+
+            describe('when update_task moves the parent', () => {
+                let project, parent, child;
+
+                beforeEach(async () => {
+                    project = await Project.create({
+                        name: 'Move',
+                        user_id: user.id,
+                    });
+                    parent = await Task.create({
+                        user_id: user.id,
+                        name: 'Parent Task',
+                        status: 0,
+                    });
+                    child = await Task.create({
+                        user_id: user.id,
+                        name: 'Child',
+                        status: 0,
+                        parent_task_id: parent.id,
+                    });
+                });
+
+                it('moves the subtasks with it', async () => {
+                    const response = await callMcpTool(
+                        apiTokenValue,
+                        'update_task',
+                        { id: parent.id, project_id: project.id }
+                    );
+
+                    expect(getToolContent(response).isError).toBe(false);
+                    await child.reload();
+                    expect(child.project_id).toBe(project.id);
+                });
+
+                it('moves nothing when the rest of the update fails', async () => {
+                    const response = await callMcpTool(
+                        apiTokenValue,
+                        'update_task',
+                        {
+                            id: parent.id,
+                            project_id: project.id,
+                            tags: ['not#allowed'],
+                        }
+                    );
+
+                    expect(getToolContent(response).isError).toBe(true);
+                    await parent.reload();
+                    await child.reload();
+                    expect(parent.project_id).toBeNull();
+                    expect(child.project_id).toBeNull();
+                });
+            });
+
             it('should create subtask under parent', async () => {
                 const parent = await Task.create({
                     user_id: user.id,

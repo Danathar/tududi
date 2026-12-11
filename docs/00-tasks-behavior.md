@@ -152,6 +152,8 @@ This document explains how tasks work in tududi from a user behavior perspective
     - Completing the parent completes its subtasks; cancelling it cancels the
       open ones, and reopening or un-cancelling it restores them (see 33)
     - Deleting the parent deletes all subtasks (cascade)
+    - A new subtask takes its parent's project, area and goal, and subtasks
+      move with the parent when the parent moves
 
 20. **Subtask visibility rules:**
     - Subtasks don't appear in main task lists (only under parent)

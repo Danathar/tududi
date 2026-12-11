@@ -41,6 +41,9 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Subtasks now stay with their parent task. A new subtask takes the parent's
+  project, area and goal, and moving the parent moves its subtasks too. Ones
+  already left elsewhere line up the next time the parent moves.
 - Webhooks now send `task.updated` when you add or remove a task's tags, and
   the task in a webhook message lists its tags.
 - Habits restored from an old backup no longer come back marked done, which
