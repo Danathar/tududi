@@ -41,6 +41,13 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Webhooks now send `task.updated` when you add or remove a task's tags, and
+  the task in a webhook message lists its tags.
+- Habits restored from an old backup no longer come back marked done, which
+  hid them from All tasks and other task lists. Restoring now brings them back
+  open, and habits already imported that way are reopened once when the server
+  next starts. Their check-in history is not changed, and archived or
+  cancelled habits stay as they are.
 - The sidebar now scrolls when the pointer is over an item in an expanded
   section. Before, the mouse wheel could do nothing there, most visibly in
   Firefox.
@@ -48,6 +55,8 @@ Notable changes to tududi. Versions match the git tags and the
   panel.
 - On a Mac, keyboard shortcuts are now shown with the Option key name instead
   of Alt.
+- Checklists written in Markdown are readable in dark mode again. Their text
+  no longer turns dark on a dark background.
 - On a Mac, shortcuts that use Option with a letter now work, and recording
   one stores the letter instead of the symbol Option types.
 - Restoring a backup no longer accepts another account's encrypted calendar
@@ -72,6 +81,9 @@ Notable changes to tududi. Versions match the git tags and the
 - Typing a very long run of punctuation after an @name in the inbox no longer
   freezes parsing. Trimming the punctuation at the end of the name now stays
   fast.
+- Opening tududi on a slow connection now shows a loading screen instead of a
+  blank page while translations load, and gives up on a stalled translation
+  request after about 5 seconds.
 - A complimentary Pro plan that has an end date now shows the subscribe
   option on the billing page, so you can subscribe before it ends.
   Previously the option was hidden while the free access lasted.

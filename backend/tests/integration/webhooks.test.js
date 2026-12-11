@@ -17,9 +17,11 @@ const {
     User,
     Webhook,
     WebhookDelivery,
+    Tag,
 } = require('../../models');
 const { safeRequest } = require('../../modules/caldav/services/safe-request');
 const dispatcher = require('../../modules/webhooks/dispatcher');
+const { taskPayload } = require('../../modules/webhooks/taskEvents');
 const { sendDueSummaries } = require('../../modules/webhooks/summary');
 const { createTestUser } = require('../helpers/testUtils');
 
@@ -54,6 +56,9 @@ describe('Webhooks', () => {
 
     const pending = (where = {}) =>
         WebhookDelivery.findAll({ where, order: [['id', 'ASC']] });
+
+    const pendingBodies = async () =>
+        (await pending()).map((d) => JSON.parse(d.payload));
 
     beforeEach(async () => {
         safeRequest.mockReset();
@@ -223,6 +228,75 @@ describe('Webhooks', () => {
             expect(body.event).toBe('task.updated');
             expect(body.data.changed).toEqual(['name']);
             expect(body.data.task.name).toBe('B');
+        });
+
+        it('sends task.updated when tags are added or removed', async () => {
+            // Another task's tag must not show up in this task's list. It
+            // also makes `work` older than `home`, so the list has to be
+            // sorted to come out in name order.
+            await agent.post('/api/task').send({
+                name: 'Other',
+                tags: [{ name: 'work' }, { name: 'other' }],
+            });
+            await createWebhook({ events: ['task.updated'] });
+            const create = await agent.post('/api/task').send({ name: 'A' });
+
+            await agent
+                .patch(`/api/task/${create.body.uid}`)
+                .send({ tags: [{ name: 'work' }, { name: 'home' }] });
+            await agent
+                .patch(`/api/task/${create.body.uid}`)
+                .send({ tags: [{ name: 'work' }] });
+
+            const bodies = await pendingBodies();
+            expect(bodies).toHaveLength(2);
+            expect(bodies[0].data.changed).toEqual(['tags']);
+            expect(bodies[0].data.task.tags).toEqual(['home', 'work']);
+            expect(bodies[1].data.changed).toEqual(['tags']);
+            expect(bodies[1].data.task.tags).toEqual(['work']);
+        });
+
+        it('sends nothing when the tags stay the same', async () => {
+            const create = await agent
+                .post('/api/task')
+                .send({ name: 'A', tags: [{ name: 'work' }] });
+            await createWebhook({ events: ['task.updated'] });
+            await agent
+                .patch(`/api/task/${create.body.uid}`)
+                .send({ tags: [{ name: 'work' }] });
+            expect(await pending()).toHaveLength(0);
+        });
+
+        it('sends only task.created, with the tags, for a tagged new task', async () => {
+            await createWebhook({ events: ['task.created', 'task.updated'] });
+            const create = await agent
+                .post('/api/task')
+                .send({ name: 'A', tags: [{ name: 'work' }] });
+            expect(create.status).toBe(201);
+
+            const bodies = await pendingBodies();
+            expect(bodies.map((b) => b.event)).toEqual(['task.created']);
+            expect(bodies[0].data.task.tags).toEqual(['work']);
+        });
+
+        it('sends task.created even if saving the tags fails', async () => {
+            await createWebhook({ events: ['task.created'] });
+            jest.spyOn(Tag, 'create').mockRejectedValueOnce(
+                new Error('tag not saved')
+            );
+            const create = await agent
+                .post('/api/task')
+                .send({ name: 'A', tags: [{ name: 'work' }] });
+            expect(create.status).toBeGreaterThanOrEqual(400);
+
+            const bodies = await pendingBodies();
+            expect(bodies.map((b) => b.event)).toEqual(['task.created']);
+            expect(bodies[0].data.task.tags).toEqual([]);
+        });
+
+        it('lists no tags for a task that has no id', async () => {
+            const payload = await taskPayload({ name: 'A' });
+            expect(payload.tags).toEqual([]);
         });
 
         it('sends task.deleted', async () => {
