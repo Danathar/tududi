@@ -10,6 +10,12 @@ const { deleteTask } = require('../../tasks/operations/deletion');
 const { canReadTask, canWriteTask } = require('../access');
 const { STATUS_TUDUDI_TO_ICAL } = require('../icalendar/field-mappings');
 const { buildHref } = require('./utils');
+const { sequelize } = require('../../../models');
+const {
+    placementOf,
+    moveSubtasksWithParent,
+    revokeSharesAfterMove,
+} = require('../../tasks/operations/subtasks');
 
 // RFC 4791 5.3.2.1: a UID may be used by one resource in a calendar only.
 function uidConflictResponse(res, username, task) {
@@ -198,7 +204,7 @@ async function handlePutTask(req, res) {
 
         let task;
         if (existingTask) {
-            await existingTask.update(taskData);
+            await updateAndMoveSubtasks(existingTask, taskData);
             task = existingTask;
         } else {
             await entitlements.assertCanCreate(userId, 'task');
@@ -217,6 +223,24 @@ async function handlePutTask(req, res) {
         console.error('PUT task error:', error);
         return res.status(500).send('Internal Server Error');
     }
+}
+
+// Filing a task in another project's calendar moves it, so its subtasks and
+// the old project's access follow as they do for a move in the app.
+async function updateAndMoveSubtasks(task, taskData) {
+    const placementBefore = placementOf(task);
+    let movedSubtasks = [];
+    await sequelize.transaction(async (transaction) => {
+        await task.update(taskData, { transaction });
+        movedSubtasks = await moveSubtasksWithParent(task, placementBefore, {
+            transaction,
+        });
+    });
+    await revokeSharesAfterMove(
+        task,
+        placementBefore.project_id,
+        movedSubtasks
+    );
 }
 
 async function handleDeleteTask(req, res) {

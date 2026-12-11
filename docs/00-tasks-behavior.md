@@ -153,7 +153,7 @@ This document explains how tasks work in tududi from a user behavior perspective
       open ones, and reopening or un-cancelling it restores them (see 33)
     - Deleting the parent deletes all subtasks (cascade)
     - A new subtask takes its parent's project, area and goal, and subtasks
-      move with the parent when the parent moves
+      move with the parent when the parent moves, nested ones included
     - A moved subtask whose owner cannot write where it lands goes to the
       parent's owner, and an assignee who cannot write there is removed. A
       goal or area change inside the same project leaves both as they are
@@ -260,7 +260,7 @@ Task responses include `is_blocked` and `blocked_by_count`. Names of blockers co
     - Can move task from one project to another
     - Can remove task from project (makes it standalone)
     - Subtasks inherit parent task's project
-    - Changing parent's project doesn't automatically update subtasks
+    - Changing parent's project moves its subtasks to the new project too (see 19)
 
 ### Goal Assignment
 

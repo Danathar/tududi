@@ -202,9 +202,27 @@ async function moveSubtaskUnder(
     };
 }
 
+// Every step under a task, however deep, parents before their own steps.
+async function findDescendants(taskId, transaction) {
+    const seen = new Set([taskId]);
+    const found = [];
+    let parentIds = [taskId];
+    while (parentIds.length > 0) {
+        const children = await taskRepository.findAll(
+            { parent_task_id: parentIds },
+            { attributes: ['id', ...MOVE_FIELDS], transaction, raw: true }
+        );
+        const fresh = children.filter((child) => !seen.has(child.id));
+        fresh.forEach((child) => seen.add(child.id));
+        found.push(...fresh);
+        parentIds = fresh.map((child) => child.id);
+    }
+    return found;
+}
+
 // Call after a task was saved, with its placement from before the save:
-// when the task moved, its subtasks move with it. Returns what each moved
-// subtask held before. `projectsBefore` maps the id of a subtask the caller
+// when the task moved, its subtasks and theirs move with it. Returns what
+// each moved subtask held before. `projectsBefore` maps the id of a subtask the caller
 // already wrote in the same change to the project it was in until then.
 async function moveSubtasksWithParent(task, placementBefore, options = {}) {
     if (samePlacement(placementOf(task), placementBefore)) return [];
@@ -214,10 +232,7 @@ async function moveSubtasksWithParent(task, placementBefore, options = {}) {
     const projectKept =
         task.project_id !== null &&
         task.project_id === placementBefore.project_id;
-    const subtasks = await taskRepository.findAll(
-        { parent_task_id: task.id },
-        { attributes: ['id', ...MOVE_FIELDS], transaction, raw: true }
-    );
+    const subtasks = await findDescendants(task.id, transaction);
 
     const moved = [];
     for (const subtask of subtasks) {
@@ -397,6 +412,7 @@ module.exports = {
     validateSubtasksInput,
     placementOf,
     samePlacement,
+    accessChangesAfterMove,
     moveSubtaskUnder,
     moveSubtasksWithParent,
     revokeSharesAfterMove,

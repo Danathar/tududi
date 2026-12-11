@@ -218,6 +218,130 @@ describe('Access to subtasks that move with their parent (#785)', () => {
         });
     });
 
+    const nest = async (project) => {
+        const parent = await task({ project_id: project.id });
+        const step = await task({
+            project_id: project.id,
+            parent_task_id: parent.id,
+        });
+        const nested = await task({
+            project_id: project.id,
+            parent_task_id: step.id,
+            user_id: bob.id,
+            assigned_to: bobSelf.uid,
+        });
+        return { parent, step, nested };
+    };
+
+    it('takes nested subtasks along, with the same access check', async () => {
+        const { parent, nested } = await nest(shared);
+        await share(shared);
+
+        await moves.web(parent, secret);
+
+        await nested.reload();
+        expect(nested.project_id).toBe(secret.id);
+        expect(nested.user_id).toBe(owner.id);
+        expect(nested.assigned_to).toBeNull();
+        expect(await bobRows(nested)).toBe(0);
+        await bobAgent.get(`/api/task/${nested.uid}`).expect(403);
+    });
+
+    it('takes subtasks along when a calendar app moves the task', async () => {
+        const { parent, nested } = await nest(shared);
+        await share(shared);
+        process.env.CALDAV_PROJECTS_AS_CALENDARS = 'true';
+        try {
+            const email = encodeURIComponent(owner.email);
+            await request(app)
+                .put(
+                    `/caldav/${email}/projects/${secret.uid}/${parent.uid}.ics`
+                )
+                .auth(owner.email, 'password123')
+                .set('Content-Type', 'text/calendar')
+                .send(
+                    [
+                        'BEGIN:VCALENDAR',
+                        'VERSION:2.0',
+                        'BEGIN:VTODO',
+                        `UID:${parent.uid}`,
+                        'SUMMARY:Task',
+                        'END:VTODO',
+                        'END:VCALENDAR',
+                    ].join('\r\n')
+                )
+                .expect(204);
+        } finally {
+            delete process.env.CALDAV_PROJECTS_AS_CALENDARS;
+        }
+
+        await nested.reload();
+        expect(nested.project_id).toBe(secret.id);
+        expect(nested.user_id).toBe(owner.id);
+        expect(await bobRows(nested)).toBe(0);
+    });
+
+    describe('undoing an import that moved nested subtasks', () => {
+        // Both levels are listed, so the file moves the step twice over.
+        const moveByImport = ({ parent, step }, listStep) =>
+            importCsv(ownerAgent, [
+                csvHeader,
+                `${parent.uid},Task,${secret.name},`,
+                ...(listStep ? [`${step.uid},Task,,${parent.uid}`] : []),
+            ]);
+        const undo = (uid) =>
+            ownerAgent.post(`/api/imports/${uid}/undo`).expect(200);
+
+        it.each([false, true])(
+            'puts them back (step listed: %s)',
+            async (listStep) => {
+                const tree = await nest(shared);
+                await share(shared);
+
+                await undo(await moveByImport(tree, listStep));
+
+                await tree.nested.reload();
+                expect(tree.nested.project_id).toBe(shared.id);
+                expect(tree.nested.user_id).toBe(bob.id);
+                expect(tree.nested.assigned_to).toBe(bobSelf.uid);
+            }
+        );
+
+        it('does not hand one back to someone removed since', async () => {
+            const tree = await nest(shared);
+            await share(shared);
+            const job = await moveByImport(tree, false);
+            await unshare(shared);
+
+            await undo(job);
+
+            await tree.nested.reload();
+            expect(tree.nested.project_id).toBe(shared.id);
+            expect(tree.nested.user_id).toBe(owner.id);
+            expect(tree.nested.assigned_to).toBeNull();
+            await bobAgent.get(`/api/task/${tree.nested.uid}`).expect(403);
+        });
+
+        it('leaves them under a step edited since', async () => {
+            const tree = await nest(shared);
+            const job = await moveByImport(tree, false);
+            await sequelize.query(
+                'UPDATE tasks SET updated_at = :later WHERE id = :id',
+                {
+                    replacements: {
+                        later: new Date(Date.now() + 60000),
+                        id: tree.step.id,
+                    },
+                }
+            );
+
+            await undo(job);
+
+            await tree.nested.reload();
+            expect(tree.nested.project_id).toBe(secret.id);
+        });
+    });
+
     it('leaves owner and assignee alone when only the goal changes', async () => {
         const goal = await Goal.create({ title: 'Goal', user_id: owner.id });
         const parent = await task({ project_id: secret.id });

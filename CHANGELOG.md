@@ -44,7 +44,8 @@ Notable changes to tududi. Versions match the git tags and the
 - Subtasks now stay with their parent task. A new subtask takes the parent's
   project, area and goal, and moving the parent moves its subtasks too. Ones
   already left elsewhere line up the next time the parent moves. A spreadsheet
-  import that moves a task takes its subtasks too.
+  import that moves a task takes its subtasks too, as does moving it to
+  another project's calendar over CalDAV. Nested subtasks move as well.
 - Moving a task no longer leaves people with access they should have lost. A
   subtask whose owner or assignee cannot write where it lands goes to the
   task's owner or is unassigned, moves through MCP and spreadsheet import end

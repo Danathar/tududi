@@ -58,7 +58,7 @@ When a UID column is mapped and **Update tasks that are already in tududi** is o
 
 ### Undo
 
-Available for 7 days, from the wizard's last step or **Profile → Import & export**. It deletes the tasks the import created, puts updated tasks back to their earlier fields and tags, and removes projects and areas the import created if nothing is left in them. Tags it created stay. A task someone changed after the import is left as it is (created or updated), and the response says how many were kept; subtasks left behind move to the top level. Subtasks that moved along with a task that is kept stay with it.
+Available for 7 days, from the wizard's last step or **Profile → Import & export**. It deletes the tasks the import created, puts updated tasks back to their earlier fields and tags, and removes projects and areas the import created if nothing is left in them. Tags it created stay. A task someone changed after the import is left as it is (created or updated), and the response says how many were kept; subtasks left behind move to the top level. Subtasks that moved along with a task that is kept stay with it. A subtask does not go back to an owner or assignee who can no longer write where it was.
 
 ## Limits and safeguards
 

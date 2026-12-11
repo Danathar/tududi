@@ -34,6 +34,7 @@ const {
     moveSubtaskUnder,
     moveSubtasksWithParent,
     MOVE_FIELDS,
+    accessChangesAfterMove,
     revokeSharesAfterMove,
 } = require('../tasks/operations/subtasks');
 const { assertCanPlaceUnder } = require('../tasks/utils/validation');
@@ -522,7 +523,11 @@ async function settleSubtasks(moves, result, userId, transaction) {
         settled.add(id);
         const entry = result.updated.find((e) => e.id === id);
         if (!entry) {
-            result.moved.push({ id, before, parent_id: followed });
+            // Moved twice when a task above and one below both moved: the
+            // first record holds where it really was.
+            if (!result.moved.some((e) => e.id === id)) {
+                result.moved.push({ id, before, parent_id: followed });
+            }
             return;
         }
         // What the row itself changed is older than the move.
@@ -721,22 +726,18 @@ async function undoWrites(user, job) {
         new Date(task.updated_at).getTime() > committedAt + 5000;
 
     const entries = [...(result.updated || []), ...(result.moved || [])];
-    // Parents that stay where the import put them. Their subtasks stay too.
+    // Subtasks under a task that stays where the import put it stay too.
     // Read before anything is put back, while updated_at still tells.
-    const parentsKept = new Set();
-    for (const id of new Set(entries.map((e) => e.parent_id))) {
-        const parent = id && (await Task.findByPk(id));
-        if (!parent) continue;
-        if (editedSince(parent) || !(await canRestore(parent))) {
-            parentsKept.add(id);
-        }
-    }
+    const stayingIds = await findStaying(
+        entries,
+        async (task) => editedSince(task) || !(await canRestore(task))
+    );
 
     const movedOnly = new Set(result.moved || []);
     for (const entry of entries) {
         const task = await Task.findByPk(entry.id);
         if (!task || !(await canRestore(task))) continue;
-        const follows = parentsKept.has(entry.parent_id);
+        const follows = stayingIds.has(entry.id);
         // A subtask the file did not list has nothing but the move to undo.
         if (editedSince(task) || (follows && movedOnly.has(entry))) {
             kept++;
@@ -747,6 +748,8 @@ async function undoWrites(user, job) {
             // The row's own changes are undone; where it is, and who has it
             // there, stay with the parent.
             for (const field of MOVE_FIELDS) delete before[field];
+        } else {
+            await dropLostAccess(task, before);
         }
         await task.update(before, {
             skipWebhooks: task.user_id === userId,
@@ -791,6 +794,52 @@ async function undoWrites(user, job) {
     }
 
     return kept;
+}
+
+// The ids of entries that followed a parent which is being kept. Looks at
+// every task between a subtask and the one it followed.
+async function findStaying(entries, isKept) {
+    const followedBy = new Map(entries.map((e) => [e.id, e.parent_id]));
+    const staying = new Set();
+    for (const entry of entries) {
+        let followed = entry.parent_id;
+        if (!followed) continue;
+        const seen = new Set([entry.id]);
+        let id = (await Task.findByPk(entry.id))?.parent_task_id;
+        while (id && !seen.has(id)) {
+            seen.add(id);
+            const above = await Task.findByPk(id);
+            if (!above) break;
+            if (await isKept(above)) {
+                staying.add(entry.id);
+                break;
+            }
+            // The task it followed may itself have followed one higher up.
+            if (id === followed) followed = followedBy.get(id);
+            if (!followed) break;
+            id = above.parent_task_id;
+        }
+    }
+    return staying;
+}
+
+// A move can take a subtask from its owner or assignee. Giving it back returns
+// their access, so they must still be able to write where it is returning to.
+async function dropLostAccess(task, before) {
+    // Only a move records an owner. Nothing shared to lose outside a
+    // project, area or goal.
+    if (before.user_id === undefined) return;
+    if (!before.project_id && !before.area_id && !before.goal_id) return;
+    const lost = await accessChangesAfterMove(
+        { user_id: before.user_id, assigned_to: before.assigned_to },
+        {
+            ...task.get({ plain: true }),
+            project_id: before.project_id,
+            area_id: before.area_id,
+            goal_id: before.goal_id,
+        }
+    );
+    for (const field of Object.keys(lost)) delete before[field];
 }
 
 async function list(user) {
