@@ -35,4 +35,5 @@ Task: merge upstream release `<version>` into the fork.
    every upstream file the fork still changes and nothing upstream now matches.
 6. Push the branch to `origin` and open the PR with
    `gh pr create --repo Danathar/tududi --base main --head sync/upstream-<version>`.
-   Do not merge it yourself; the owner does.
+   Do not merge it yourself; the hive's merge lane does, on CI plus its
+   reviewer.

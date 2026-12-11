@@ -157,12 +157,13 @@ No agent merges its own pull request unless the owner has set that up.
   `ghcr.io/danathar/tududi` ([`docker-publish.yml`](../.github/workflows/docker-publish.yml)),
   so a merge is a release. That is the reason for the serial lane and for the
   runbook's [bad `:latest`](ai-ops-runbook.md#a-bad-latest-image-on-ghcr) section.
-- **An agent's permission boundary needs the owner.** Changes to
-  `.claude/settings.json`, `.claude/hooks/**`, `policies/` or
-  `.github/CODEOWNERS` are read and merged by the owner, whoever wrote them. An
-  agent must not widen its own boundary ([`agent-boundaries.md`](agent-boundaries.md),
+- **An agent's permission boundary gets a full review.** Changes to
+  `.claude/settings.json`, `.claude/hooks/**` or `policies/` merge on CI plus
+  the hive's reviewer, who reads the whole diff. `.github/CODEOWNERS` and
+  `.github/rulesets/**` are still read and merged by the owner, whoever wrote
+  them. An agent must not widen its own boundary ([`agent-boundaries.md`](agent-boundaries.md),
   [`security/SECURITY-AI.md`](security/SECURITY-AI.md)).
-- **Risk tiers set how hard the owner looks.** See
+- **Risk tiers set how hard the reviewer looks.** See
   [`risk-tiers.md`](risk-tiers.md).
 - **Upstream sync is run by the hive.** Its upstream watch files an issue per
   upstream release, the scanner opens the sync PR following
@@ -178,4 +179,5 @@ No agent merges its own pull request unless the owner has set that up.
 3. Claim the issue, branch from `origin/main`, one branch per issue.
 4. Run the checks for the files you changed; say in the PR which you ran and
    which you did not.
-5. Leave the merge to the lane and the owner.
+5. Leave the merge to the lane (and to the owner, for the few changes
+   [`risk-tiers.md`](risk-tiers.md) still gives them).

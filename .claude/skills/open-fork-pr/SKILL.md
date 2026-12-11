@@ -28,4 +28,6 @@ happens here."
    `Closes #<n>` lines, checks run with real results, and what was not verified.
 7. Check that the printed URL starts with `https://github.com/Danathar/tududi/`.
    If it points at `chrisvel/tududi`, stop, close it, and tell the owner.
-8. Do not merge the PR; the owner does.
+8. Do not merge the PR yourself. The hive merges it on CI plus its
+   reviewer, or the owner does for the few changes `docs/risk-tiers.md` still
+   gives them.
