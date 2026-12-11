@@ -909,6 +909,42 @@ describe('MCP Tools Integration', () => {
         });
 
         describe('update_task', () => {
+            it('should move direct subtasks with the parent', async () => {
+                const oldArea = await Area.create({
+                    name: 'Old',
+                    user_id: user.id,
+                });
+                const newArea = await Area.create({
+                    name: 'New',
+                    user_id: user.id,
+                });
+                const parent = await Task.create({
+                    user_id: user.id,
+                    name: 'Parent',
+                    status: 0,
+                    area_id: oldArea.id,
+                });
+                const child = await Task.create({
+                    user_id: user.id,
+                    name: 'Child',
+                    status: 0,
+                    area_id: oldArea.id,
+                    parent_task_id: parent.id,
+                });
+
+                const response = await callMcpTool(
+                    apiTokenValue,
+                    'update_task',
+                    { id: parent.id, area_uid: newArea.uid }
+                );
+
+                expect(response.status).toBe(200);
+                const { isError } = getToolContent(response);
+                expect(isError).toBe(false);
+                await child.reload();
+                expect(child.area_id).toBe(newArea.id);
+            });
+
             it('should update task name', async () => {
                 const task = await Task.create({
                     user_id: user.id,
