@@ -1,3 +1,4 @@
+import React from 'react';
 import { act, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
@@ -5,9 +6,13 @@ import '@testing-library/jest-dom';
 jest.mock('../App', () => () => {
     throw new Promise(() => {});
 });
-jest.mock('../components/Shared/LoadingScreen', () => () => (
-    <div>Translations loading</div>
-));
+jest.mock(
+    '../components/Shared/LoadingScreen',
+    () =>
+        function MockLoadingScreen() {
+            return <div>Translations loading</div>;
+        }
+);
 jest.mock('../i18n', () => ({}));
 jest.mock('../components/Blog/BlogApp', () => () => null);
 jest.mock('../components/Shared/ToastContext', () => ({
@@ -29,7 +34,7 @@ describe('first render of the app', () => {
         document.body.innerHTML = '<div id="root"></div>';
 
         await act(async () => {
-            require('../index');
+            jest.requireActual('../index');
         });
 
         expect(screen.getByText('Translations loading')).toBeInTheDocument();

@@ -13,9 +13,13 @@ const mockI18n = {
 jest.mock('react-i18next', () => ({
     useTranslation: () => ({ i18n: mockI18n }),
 }));
-jest.mock('../components/Shared/LoadingScreen', () => () => (
-    <div>Translations loading</div>
-));
+jest.mock(
+    '../components/Shared/LoadingScreen',
+    () =>
+        function MockLoadingScreen() {
+            return <div>Translations loading</div>;
+        }
+);
 
 // The pages are not under test.
 jest.mock('../components/Login', () => () => null);
