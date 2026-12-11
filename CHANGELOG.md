@@ -41,6 +41,12 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Sign-up now refuses an email address longer than 254 characters before
+  checking its format, so a crafted, very long value can no longer stall the
+  server.
+- The account created at startup from `TUDUDI_USER_EMAIL`, and
+  `npm run user:create`, no longer write the full email address to the log;
+  it is shown as `j***@example.com`.
 - Webhooks now send `task.updated` when you add or remove a task's tags, and
   the task in a webhook message lists its tags.
 - Habits restored from an old backup no longer come back marked done, which
