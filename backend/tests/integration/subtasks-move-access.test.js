@@ -1,6 +1,6 @@
 const request = require('supertest');
 const app = require('../../app');
-const { Permission, Project, Task } = require('../../models');
+const { Area, Permission, Project, Task } = require('../../models');
 const peopleService = require('../../modules/people/service');
 const { createApiToken } = require('../../modules/users/apiTokenService');
 const {
@@ -69,7 +69,38 @@ describe('Access to subtasks that move with their parent (#785)', () => {
         return JSON.parse(line.slice(6)).result;
     };
 
+    // Lists the parent and its subtasks, as re-importing an export does.
+    const importCsv = async (agent, lines) => {
+        const job = await agent
+            .post('/api/imports')
+            .attach('file', Buffer.from(lines.join('\n')), 'tasks.csv')
+            .expect(201);
+        await agent
+            .post(`/api/imports/${job.body.uid}/commit`)
+            .send({
+                sheet: 0,
+                header_row: job.body.sheets[0].header_row,
+                mapping: job.body.sheets[0].suggested_mapping,
+                target: { mode: 'column' },
+                hierarchy: 'auto',
+                date_order: 'auto',
+            })
+            .expect(200);
+        return job.body.uid;
+    };
+    const csvHeader = 'UID,Name,Project,Parent UID';
+
     const moves = {
+        'spreadsheet import': async (parent, project) => {
+            const steps = await Task.findAll({
+                where: { parent_task_id: parent.id },
+            });
+            await importCsv(ownerAgent, [
+                csvHeader,
+                `${parent.uid},Task,${project.name},`,
+                ...steps.map((s) => `${s.uid},${s.name},,${parent.uid}`),
+            ]);
+        },
         web: async (parent, project) => {
             await ownerAgent
                 .patch(`/api/task/${parent.uid}`)
@@ -178,6 +209,62 @@ describe('Access to subtasks that move with their parent (#785)', () => {
 
             expect(await bobRows(stray)).toBe(0);
         });
+    });
+
+    it('cleans up a listed subtask the import pulls under its parent', async () => {
+        const area = await Area.create({ name: 'Area', user_id: owner.id });
+        const parent = await task({ project_id: secret.id, area_id: area.id });
+        await share(shared);
+        const stray = await task({
+            name: 'Stray',
+            project_id: shared.id,
+            parent_task_id: parent.id,
+            user_id: bob.id,
+            assigned_to: bobSelf.uid,
+        });
+
+        const job = await importCsv(ownerAgent, [
+            csvHeader,
+            `${stray.uid},Stray,Secret,${parent.uid}`,
+        ]);
+
+        await stray.reload();
+        expect(stray.project_id).toBe(secret.id);
+        expect(stray.area_id).toBe(area.id);
+        expect(stray.user_id).toBe(owner.id);
+        expect(stray.assigned_to).toBeNull();
+        await bobAgent.get(`/api/task/${stray.uid}`).expect(403);
+
+        await ownerAgent.post(`/api/imports/${job}/undo`).expect(200);
+        await stray.reload();
+        expect(stray.project_id).toBe(shared.id);
+        expect(stray.area_id).toBeNull();
+        expect(stray.user_id).toBe(bob.id);
+        expect(stray.assigned_to).toBe(bobSelf.uid);
+    });
+
+    it('leaves a collaborator their subtasks in a project they import', async () => {
+        await share(shared);
+        const parent = await task({ project_id: shared.id });
+        const step = await task({
+            name: 'Step',
+            project_id: shared.id,
+            parent_task_id: parent.id,
+            user_id: bob.id,
+        });
+
+        await importCsv(bobAgent, [
+            csvHeader,
+            `${parent.uid},Task,Fresh,`,
+            `,New step,,${parent.uid}`,
+        ]);
+
+        const fresh = await Project.findOne({ where: { name: 'Fresh' } });
+        const added = await Task.findOne({ where: { name: 'New step' } });
+        expect(added.project_id).toBe(fresh.id);
+        expect(added.user_id).toBe(bob.id);
+        await step.reload();
+        expect(step.user_id).toBe(bob.id);
     });
 
     it('keeps a subtask the same request did not list', async () => {

@@ -30,6 +30,8 @@ const { captureOldValues, logTaskChanges } = require('../tasks/utils/logging');
 const { notifyAssignee } = require('../tasks/operations/assignment');
 const {
     placementOf,
+    samePlacement,
+    moveSubtaskUnder,
     moveSubtasksWithParent,
     revokeSharesAfterMove,
 } = require('../tasks/operations/subtasks');
@@ -382,8 +384,6 @@ async function writePlan(user, job, plan) {
         const tagsFor = (names) => names.map((n) => tags.map.get(n));
 
         const newSubtasks = [];
-        // Tasks whose row names their project: the file decides for them.
-        const placedByFile = [];
 
         for (const row of writeOrder(plan.rows)) {
             const projectId = row.project ? row.project.id : row.project;
@@ -436,7 +436,6 @@ async function writePlan(user, job, plan) {
             }
             if (projectId !== undefined) {
                 attrs.project_id = projectId;
-                placedByFile.push(task.id);
             }
             if (parentId !== undefined && parentId !== task.id) {
                 attrs.parent_task_id = parentId;
@@ -449,7 +448,13 @@ async function writePlan(user, job, plan) {
                 skipWebhooks: task.user_id === userId,
             });
             row.taskId = task.id;
-            moves.push({ task, placementBefore });
+            moves.push({
+                task,
+                placementBefore,
+                // Set when the file says which task this one is a step of.
+                listedUnder: parentId !== undefined && parentId !== task.id,
+                parentBefore: before.parent_task_id,
+            });
             const entry = { id: task.id, before };
             let newTags;
             if (row.tags !== undefined) {
@@ -474,20 +479,7 @@ async function writePlan(user, job, plan) {
             });
         }
 
-        // After every row is written, so that parents are where they end up.
-        for (const move of moves) {
-            move.subtasks = await moveSubtasksWithParent(
-                move.task,
-                move.placementBefore,
-                { transaction, exceptIds: placedByFile }
-            );
-            for (const { id, before } of move.subtasks) {
-                const entry = result.updated.find((e) => e.id === id);
-                // What the row itself changed is older than the move.
-                if (entry) entry.before = { ...before, ...entry.before };
-                else result.moved.push({ id, before });
-            }
-        }
+        await settleSubtasks(moves, result, userId, transaction);
         for (const { task, parentId } of newSubtasks) {
             await placeUnderParent(task, parentId, userId, transaction);
         }
@@ -515,22 +507,77 @@ async function writePlan(user, job, plan) {
     return { result, followUps, moves };
 }
 
-// A new subtask lives where its parent lives, whatever its row says. Under a
-// parent filed somewhere the importer can no longer write, the row's own
-// place stands.
-async function placeUnderParent(task, parentId, userId, transaction) {
-    const parent = await Task.findByPk(parentId, { transaction });
+// Runs after every row is written, so that parents are where they end up.
+// Subtasks of a moved task follow it, listed in the file or not. So does a
+// subtask the file puts, or moves, under a task that stayed where it was.
+async function settleSubtasks(moves, result, userId, transaction) {
+    const settled = new Set();
+    const record = async (moved) => {
+        const { id, before } = moved;
+        settled.add(id);
+        const entry = result.updated.find((e) => e.id === id);
+        if (!entry) {
+            result.moved.push({ id, before });
+            return;
+        }
+        // What the row itself changed is older than the move.
+        entry.before = { ...before, ...entry.before };
+        // History, notices and share cleanup read the row's own instance.
+        await moves.find((m) => m.task.id === id).task.reload({ transaction });
+    };
+
+    for (const move of moves) {
+        move.subtasks = await moveSubtasksWithParent(
+            move.task,
+            move.placementBefore,
+            { transaction }
+        );
+        for (const moved of move.subtasks) await record(moved);
+    }
+
+    for (const move of moves) {
+        const { task } = move;
+        if (!move.listedUnder || !task.parent_task_id) continue;
+        if (settled.has(task.id)) continue;
+        if (
+            task.parent_task_id === move.parentBefore &&
+            samePlacement(placementOf(task), move.placementBefore)
+        ) {
+            continue;
+        }
+        const parent = await Task.findByPk(task.parent_task_id, {
+            transaction,
+        });
+        if (!(await canPlaceUnder(parent, userId, transaction))) continue;
+        await record(
+            await moveSubtaskUnder(task.get({ plain: true }), parent, {
+                transaction,
+            })
+        );
+    }
+}
+
+async function canPlaceUnder(parent, userId, transaction) {
     try {
-        await assertCanPlaceUnder(parent, userId);
+        await assertCanPlaceUnder(parent, userId, { transaction });
+        return true;
     } catch (error) {
         if (
             error instanceof ValidationError ||
             error instanceof ForbiddenError
         ) {
-            return;
+            return false;
         }
         throw error;
     }
+}
+
+// A new subtask lives where its parent lives, whatever its row says. Under a
+// parent filed somewhere the importer can no longer write, the row's own
+// place stands.
+async function placeUnderParent(task, parentId, userId, transaction) {
+    const parent = await Task.findByPk(parentId, { transaction });
+    if (!(await canPlaceUnder(parent, userId, transaction))) return;
     await task.update(placementOf(parent), {
         transaction,
         skipWebhooks: true,

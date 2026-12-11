@@ -128,7 +128,14 @@ async function resourceExists(resourceType, resourceUid) {
     return !!row;
 }
 
-async function getAccess(userId, resourceType, resourceUid) {
+// `transaction` lets a project, area or goal be checked from inside the
+// transaction that created or moved it.
+async function getAccess(
+    userId,
+    resourceType,
+    resourceUid,
+    { transaction } = {}
+) {
     // A loose task's access through its area, kept so a direct share can
     // still raise it below.
     let looseAccess = ACCESS.NONE;
@@ -143,6 +150,7 @@ async function getAccess(userId, resourceType, resourceUid) {
             where: { uid: resourceUid },
             attributes: ['user_id', 'area_id'],
             raw: true,
+            transaction,
         });
         if (!proj) return ACCESS.NONE;
         if (proj.user_id === userId) return ACCESS.RW;
@@ -151,6 +159,8 @@ async function getAccess(userId, resourceType, resourceUid) {
                 where: { id: proj.area_id },
                 attributes: ['user_id'],
                 raw: true,
+                transaction,
+                transaction,
             });
             if (area && area.user_id === userId) return ACCESS.RW;
         }
@@ -251,6 +261,7 @@ async function getAccess(userId, resourceType, resourceUid) {
             where: { uid: resourceUid },
             attributes: ['user_id'],
             raw: true,
+            transaction,
         });
         if (!area) return ACCESS.NONE;
         if (area.user_id === userId) return ACCESS.RW;
@@ -259,6 +270,7 @@ async function getAccess(userId, resourceType, resourceUid) {
             where: { uid: resourceUid },
             attributes: ['user_id'],
             raw: true,
+            transaction,
         });
         if (!goal) return ACCESS.NONE;
         if (goal.user_id === userId) return ACCESS.RW;

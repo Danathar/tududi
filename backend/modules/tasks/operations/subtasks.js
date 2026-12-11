@@ -93,14 +93,19 @@ function samePlacement(a, b) {
     );
 }
 
-async function canWriteContainer(userId, model, resourceType, id) {
+async function canWriteContainer(userId, model, resourceType, id, transaction) {
     if (!id) return false;
-    const row = await model.findByPk(id, { attributes: ['uid'], raw: true });
+    const row = await model.findByPk(id, {
+        attributes: ['uid'],
+        raw: true,
+        transaction,
+    });
     if (!row) return false;
     const access = await permissionsService.getAccess(
         userId,
         resourceType,
-        row.uid
+        row.uid,
+        { transaction }
     );
     return access === 'rw' || access === 'admin';
 }
@@ -109,11 +114,13 @@ async function canWriteContainer(userId, model, resourceType, id) {
 // without one its area or goal, or the task itself because it was shared with
 // them directly or assigned to them. Inherited task rows are not counted:
 // right after a move they can still describe the place the task just left.
-async function canWriteAfterMove(userId, task) {
+async function canWriteAfterMove(userId, task, transaction) {
+    const canWrite = (model, type, id) =>
+        canWriteContainer(userId, model, type, id, transaction);
     const inContainer = task.project_id
-        ? await canWriteContainer(userId, Project, 'project', task.project_id)
-        : (await canWriteContainer(userId, Area, 'area', task.area_id)) ||
-          (await canWriteContainer(userId, Goal, 'goal', task.goal_id));
+        ? await canWrite(Project, 'project', task.project_id)
+        : (await canWrite(Area, 'area', task.area_id)) ||
+          (await canWrite(Goal, 'goal', task.goal_id));
     if (inContainer) return true;
 
     const direct = await permissionSources.findAccepted(
@@ -136,11 +143,11 @@ async function canWriteAfterMove(userId, task) {
 // Owning a task, or being assigned to it, gives write access by itself. A
 // subtask that moves somewhere its owner or assignee cannot write would take
 // that access along, so it goes to the parent's owner or loses the assignee.
-async function accessChangesAfterMove(subtask, task) {
+async function accessChangesAfterMove(subtask, task, transaction) {
     const changes = {};
     if (
         subtask.user_id !== task.user_id &&
-        !(await canWriteAfterMove(subtask.user_id, task))
+        !(await canWriteAfterMove(subtask.user_id, task, transaction))
     ) {
         changes.user_id = task.user_id;
     }
@@ -154,7 +161,7 @@ async function accessChangesAfterMove(subtask, task) {
         if (
             assigneeId &&
             assigneeId !== task.user_id &&
-            !(await canWriteAfterMove(assigneeId, task))
+            !(await canWriteAfterMove(assigneeId, task, transaction))
         ) {
             changes.assigned_to = null;
         }
@@ -162,40 +169,50 @@ async function accessChangesAfterMove(subtask, task) {
     return changes;
 }
 
+// What a move can change on a subtask, and so what it held before.
+const MOVE_FIELDS = [
+    'id',
+    'user_id',
+    'assigned_to',
+    'project_id',
+    'area_id',
+    'goal_id',
+];
+
+// Files one subtask where `task`, its parent, is. Returns what it held
+// before, for revokeSharesAfterMove and for undo.
+async function moveSubtaskUnder(subtask, task, { transaction } = {}) {
+    const changes = await accessChangesAfterMove(subtask, task, transaction);
+    await taskRepository.bulkUpdate(
+        { ...placementOf(task), ...changes },
+        { where: { id: subtask.id }, transaction }
+    );
+    const before = {};
+    for (const field of MOVE_FIELDS) {
+        if (field !== 'id') before[field] = subtask[field];
+    }
+    return {
+        id: subtask.id,
+        before,
+        newOwner: changes.user_id !== undefined,
+    };
+}
+
 // Call after a task was saved, with its placement from before the save:
 // when the task moved, its subtasks move with it. Returns what each moved
-// subtask held before, for revokeSharesAfterMove and for undo.
+// subtask held before.
 async function moveSubtasksWithParent(task, placementBefore, options = {}) {
-    const placement = placementOf(task);
-    if (samePlacement(placement, placementBefore)) return [];
+    if (samePlacement(placementOf(task), placementBefore)) return [];
 
-    const { transaction, exceptIds = [] } = options;
+    const { transaction } = options;
     const subtasks = await taskRepository.findAll(
         { parent_task_id: task.id },
-        {
-            attributes: [
-                'id',
-                'user_id',
-                'assigned_to',
-                'project_id',
-                'area_id',
-                'goal_id',
-            ],
-            transaction,
-            raw: true,
-        }
+        { attributes: MOVE_FIELDS, transaction, raw: true }
     );
 
     const moved = [];
     for (const subtask of subtasks) {
-        if (exceptIds.includes(subtask.id)) continue;
-        const changes = await accessChangesAfterMove(subtask, task);
-        await taskRepository.bulkUpdate(
-            { ...placement, ...changes },
-            { where: { id: subtask.id }, transaction }
-        );
-        const { id, ...before } = subtask;
-        moved.push({ id, before, newOwner: changes.user_id !== undefined });
+        moved.push(await moveSubtaskUnder(subtask, task, { transaction }));
     }
     return moved;
 }
@@ -360,6 +377,8 @@ async function updateSubtasks(taskId, subtasks, userId, { keepIds = [] } = {}) {
 module.exports = {
     validateSubtasksInput,
     placementOf,
+    samePlacement,
+    moveSubtaskUnder,
     moveSubtasksWithParent,
     revokeSharesAfterMove,
     getSubtasks,

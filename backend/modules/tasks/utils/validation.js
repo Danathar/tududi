@@ -22,14 +22,18 @@ function isValidTaskUid(value) {
     );
 }
 
-async function validateProjectAccess(projectIdOrUid, userId) {
+async function validateProjectAccess(
+    projectIdOrUid,
+    userId,
+    { transaction } = {}
+) {
     if (!projectIdOrUid || !projectIdOrUid.toString().trim()) {
         return null;
     }
 
     const value = projectIdOrUid.toString().trim();
     const where = isUid(value) ? { uid: value } : { id: value };
-    const project = await Project.findOne({ where });
+    const project = await Project.findOne({ where, transaction });
     if (!project) {
         throw new ValidationError('Invalid project.');
     }
@@ -37,7 +41,8 @@ async function validateProjectAccess(projectIdOrUid, userId) {
     const projectAccess = await permissionsService.getAccess(
         userId,
         'project',
-        project.uid
+        project.uid,
+        { transaction }
     );
     const isOwner = project.user_id === userId;
     const canWrite =
@@ -188,39 +193,46 @@ function validateDeferUntilAndDueDate(
 // Owners and anyone the area or goal is shared with read-write can file tasks
 // under it. Anything else, including a missing row, gets the same error so
 // ids cannot be probed.
-async function canWriteTo(userId, resourceType, uid) {
+async function canWriteTo(userId, resourceType, uid, { transaction } = {}) {
     const access = await permissionsService.getAccess(
         userId,
         resourceType,
-        uid
+        uid,
+        { transaction }
     );
     return access === 'rw' || access === 'admin';
 }
 
-async function validateAreaAccess(areaIdOrUid, userId) {
+async function validateAreaAccess(areaIdOrUid, userId, { transaction } = {}) {
     if (!areaIdOrUid || !areaIdOrUid.toString().trim()) {
         return null;
     }
 
     const value = areaIdOrUid.toString().trim();
     const where = isUid(value) ? { uid: value } : { id: value };
-    const area = await Area.findOne({ where });
-    if (!area || !(await canWriteTo(userId, 'area', area.uid))) {
+    const area = await Area.findOne({ where, transaction });
+    if (
+        !area ||
+        !(await canWriteTo(userId, 'area', area.uid, { transaction }))
+    ) {
         throw new ValidationError('Invalid area.');
     }
 
     return area.id;
 }
 
-async function validateGoalAccess(goalIdOrUid, userId) {
+async function validateGoalAccess(goalIdOrUid, userId, { transaction } = {}) {
     if (!goalIdOrUid || !goalIdOrUid.toString().trim()) {
         return null;
     }
 
     const value = goalIdOrUid.toString().trim();
     const where = isUid(value) ? { uid: value } : { id: value };
-    const goal = await Goal.findOne({ where });
-    if (!goal || !(await canWriteTo(userId, 'goal', goal.uid))) {
+    const goal = await Goal.findOne({ where, transaction });
+    if (
+        !goal ||
+        !(await canWriteTo(userId, 'goal', goal.uid, { transaction }))
+    ) {
         throw new ValidationError('Invalid goal.');
     }
 
@@ -230,14 +242,14 @@ async function validateGoalAccess(goalIdOrUid, userId) {
 // A new subtask is filed where its parent is. Owning the parent does not keep
 // that place open: someone removed from a share must not keep adding to it.
 // A parent owned by someone else was reached through a grant the caller checks.
-async function assertCanPlaceUnder(parent, userId) {
+async function assertCanPlaceUnder(parent, userId, options = {}) {
     if (!parent || parent.user_id !== userId) return;
     if (parent.project_id) {
-        await validateProjectAccess(parent.project_id, userId);
+        await validateProjectAccess(parent.project_id, userId, options);
         return;
     }
-    await validateAreaAccess(parent.area_id, userId);
-    await validateGoalAccess(parent.goal_id, userId);
+    await validateAreaAccess(parent.area_id, userId, options);
+    await validateGoalAccess(parent.goal_id, userId, options);
 }
 
 // Assigning a task hands the assignee's account write access to it and sends
