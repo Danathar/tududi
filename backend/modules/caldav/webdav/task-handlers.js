@@ -7,9 +7,16 @@ const vtodoSerializer = require('../icalendar/vtodo-serializer');
 const vtodoParser = require('../icalendar/vtodo-parser');
 const { resolveProjectIdForPut } = require('./projects');
 const { deleteTask } = require('../../tasks/operations/deletion');
+const {
+    placementOf,
+    moveSubtasksWithParent,
+} = require('../../tasks/operations/subtasks');
 const { canReadTask, canWriteTask } = require('../access');
 const { STATUS_TUDUDI_TO_ICAL } = require('../icalendar/field-mappings');
 const { buildHref } = require('./utils');
+const {
+    revokeProjectSharesForItem,
+} = require('../../../services/containerShareSync');
 
 // RFC 4791 5.3.2.1: a UID may be used by one resource in a calendar only.
 function uidConflictResponse(res, username, task) {
@@ -198,8 +205,21 @@ async function handlePutTask(req, res) {
 
         let task;
         if (existingTask) {
+            const oldProjectId = existingTask.project_id;
+            const placementBefore = placementOf(existingTask);
             await existingTask.update(taskData);
             task = existingTask;
+            await moveSubtasksWithParent(task, placementBefore);
+            // Moving the task out of a shared project takes away the access
+            // that project's (or its area's or goal's) collaborators had to
+            // it and its subtasks, same as PATCH /api/task/:uid.
+            if (
+                taskData.project_id !== undefined &&
+                oldProjectId &&
+                taskData.project_id !== oldProjectId
+            ) {
+                await revokeProjectSharesForItem('task', task.id, oldProjectId);
+            }
         } else {
             await entitlements.assertCanCreate(userId, 'task');
             task = await taskRepository.create(taskData);

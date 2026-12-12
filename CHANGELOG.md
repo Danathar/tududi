@@ -47,6 +47,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Moving a task out of a shared project from a calendar app (CalDAV) or with
+  a spreadsheet import, or undoing an import that had moved it, now takes
+  away the access the project's collaborators had to the task and its
+  subtasks, as a move in the app already did. The subtasks now move with the
+  task on these paths too.
 - A subtask now takes its parent's project, area and goal however it is
   added (from a task row, the task page or the MCP `add_subtask` tool), and
   moves with the parent when you change the parent's project, area or goal
