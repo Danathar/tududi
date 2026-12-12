@@ -64,6 +64,8 @@ const {
     createSubtasks,
     updateSubtasks,
     validateSubtasksInput,
+    placementOf,
+    moveSubtasksWithParent,
 } = require('./operations/subtasks');
 const { requireQuota } = require('../../middleware/entitlements');
 const { handleCompletionStatus } = require('./operations/completion');
@@ -574,6 +576,15 @@ router.post(
                 return respondToClientError(res, error);
             }
 
+            // A subtask lives where its parent lives (upstream #2152).
+            if (taskAttributes.parent_task_id) {
+                const parent = await taskRepository.findById(
+                    taskAttributes.parent_task_id,
+                    { attributes: ['id', 'project_id', 'area_id', 'goal_id'] }
+                );
+                Object.assign(taskAttributes, placementOf(parent));
+            }
+
             try {
                 await validateAssignee(
                     taskAttributes.assigned_to,
@@ -946,7 +957,9 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
         // the first time they change anything about it.
         if (task.example_of) taskAttributes.example_of = null;
 
+        const placementBefore = placementOf(task);
         await task.update(taskAttributes);
+        await moveSubtasksWithParent(task, placementBefore);
 
         console.log('[routes.js] After task.update - task values:', {
             id: task.id,

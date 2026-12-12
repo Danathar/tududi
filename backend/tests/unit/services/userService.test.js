@@ -24,6 +24,17 @@ describe('userService validation functions', () => {
             expect(validateEmail('user.@domain.com')).toBe(false);
         });
 
+        it('should reject an over-long email without backtracking', () => {
+            const start = Date.now();
+            expect(validateEmail(`a@b${'.'.repeat(50000)}\t`)).toBe(false);
+            expect(validateEmail(`${'a'.repeat(250)}@b.co`)).toBe(false);
+            expect(Date.now() - start).toBeLessThan(200);
+        });
+
+        it('should accept an email of exactly 254 characters', () => {
+            expect(validateEmail(`${'a'.repeat(249)}@b.co`)).toBe(true);
+        });
+
         it('should return false for empty or undefined email', () => {
             expect(validateEmail('')).toBe(false);
             expect(validateEmail(undefined)).toBe(false);
