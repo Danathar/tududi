@@ -352,8 +352,10 @@ describe('Spreadsheet import and export', () => {
             });
             await task.setTags([oldTag]);
             const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+            // Task.update skips a write that sets only updated_at, so a second
+            // column goes in with it to make the backdating stick.
             await Task.update(
-                { updated_at: longAgo },
+                { name: task.name, updated_at: longAgo },
                 { where: { id: task.id }, silent: true }
             );
 
@@ -375,8 +377,10 @@ describe('Spreadsheet import and export', () => {
                 longAgo.getTime() + 1000
             );
 
+            // Task.update skips a write that sets only updated_at, so a second
+            // column goes in with it to make the backdating stick.
             await Task.update(
-                { updated_at: longAgo },
+                { name: task.name, updated_at: longAgo },
                 { where: { id: task.id }, silent: true }
             );
             await agent.post(`/api/imports/${job.uid}/undo`).expect(200);

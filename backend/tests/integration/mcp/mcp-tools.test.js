@@ -1359,8 +1359,10 @@ describe('MCP Tools Integration', () => {
                 });
                 await task.setTags([oldTag]);
                 const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+                // Task.update skips a write that sets only updated_at, so a second
+                // column goes in with it to make the backdating stick.
                 await Task.update(
-                    { updated_at: longAgo },
+                    { name: task.name, updated_at: longAgo },
                     { where: { id: task.id }, silent: true }
                 );
                 await task.reload();
@@ -1393,8 +1395,10 @@ describe('MCP Tools Integration', () => {
                 });
                 await task.setTags([tag]);
                 const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+                // Task.update skips a write that sets only updated_at, so a second
+                // column goes in with it to make the backdating stick.
                 await Task.update(
-                    { updated_at: longAgo },
+                    { name: task.name, updated_at: longAgo },
                     { where: { id: task.id }, silent: true }
                 );
 
