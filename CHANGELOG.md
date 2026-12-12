@@ -30,6 +30,12 @@ Notable changes to tududi. Versions match the git tags and the
 - Calendar event titles on Today, Plan my day and the timeline now open the
   event's meeting or web link in a new tab when the calendar feed gives one,
   so you can join a meeting from tududi.
+- `DB_POOL_ACQUIRE_MS` and `DB_POOL_IDLE_MS` set how long a query waits for a
+  free database connection and how long an unused one stays open, so installs
+  on slow disks can raise the wait. The defaults are unchanged.
+- `LLM_EXTRA_BODY` adds provider-specific fields, as a JSON object, to every AI
+  assistant request. It cannot replace the model, prompt, token limits or
+  response handling, and is not sent to a base URL a user set themselves.
 
 ### Changed
 

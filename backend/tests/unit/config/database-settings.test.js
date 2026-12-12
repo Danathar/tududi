@@ -5,6 +5,8 @@ const {
     resolveDatabaseSettings,
     parseDatabaseUrl,
 } = require('../../../config/database-settings');
+const { getConfig } = require('../../../config/config');
+const { buildSequelizeOptions } = require('../../../config/db');
 
 describe('database-settings', () => {
     describe('resolveDatabaseSettings', () => {
@@ -124,10 +126,56 @@ describe('database-settings', () => {
             ).toBe(10);
         });
 
+        it('defaults the pool timeouts', () => {
+            expect(resolveDatabaseSettings({ DB_HOST: 'pg' })).toMatchObject({
+                poolAcquireMs: 60000,
+                poolIdleMs: 10000,
+            });
+        });
+
+        it('reads the pool timeouts', () => {
+            expect(
+                resolveDatabaseSettings({
+                    DB_HOST: 'pg',
+                    DB_POOL_ACQUIRE_MS: '180000',
+                    DB_POOL_IDLE_MS: '30000',
+                })
+            ).toMatchObject({ poolAcquireMs: 180000, poolIdleMs: 30000 });
+        });
+
+        it.each(['', 'soon', '0', '-5', '1.5', '60s', '2147483648'])(
+            'falls back to the default pool timeouts on %p',
+            (value) => {
+                expect(
+                    resolveDatabaseSettings({
+                        DB_HOST: 'pg',
+                        DB_POOL_ACQUIRE_MS: value,
+                        DB_POOL_IDLE_MS: value,
+                    })
+                ).toMatchObject({ poolAcquireMs: 60000, poolIdleMs: 10000 });
+            }
+        );
+
         it('rejects other dialects', () => {
             expect(() =>
                 resolveDatabaseSettings({ DB_DIALECT: 'mysql', DB_HOST: 'h' })
             ).toThrow(/no longer supported/);
+        });
+    });
+
+    describe('buildSequelizeOptions', () => {
+        it('hands the pool timeouts to Sequelize', () => {
+            const { db } = getConfig();
+            const saved = { ...db };
+            Object.assign(db, { poolAcquireMs: 180000, poolIdleMs: 30000 });
+            try {
+                expect(buildSequelizeOptions().pool).toMatchObject({
+                    acquire: 180000,
+                    idle: 30000,
+                });
+            } finally {
+                Object.assign(db, saved);
+            }
         });
     });
 

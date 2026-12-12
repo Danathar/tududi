@@ -35,6 +35,16 @@ function parseDatabaseUrl(rawUrl) {
     };
 }
 
+// Node timers overflow above this and fire almost at once.
+const MAX_TIMEOUT_MS = 2147483647;
+
+function timeoutMs(raw, fallback) {
+    const value = Number(String(raw || '').trim());
+    return Number.isInteger(value) && value > 0 && value <= MAX_TIMEOUT_MS
+        ? value
+        : fallback;
+}
+
 function resolveDatabaseSettings(env) {
     const rawDialect = (env.DB_DIALECT || '').trim().toLowerCase();
     if (
@@ -86,6 +96,10 @@ function resolveDatabaseSettings(env) {
         password: env.DB_PASSWORD || (fromUrl && fromUrl.password) || '',
         ssl: sslEnabled ? { ...urlSsl, rejectUnauthorized } : false,
         poolMax: Number.isInteger(poolMax) && poolMax > 0 ? poolMax : 10,
+        // How long a query waits for a free connection, and how long an
+        // unused one stays open. Slow disks may need a longer acquire.
+        poolAcquireMs: timeoutMs(env.DB_POOL_ACQUIRE_MS, 60000),
+        poolIdleMs: timeoutMs(env.DB_POOL_IDLE_MS, 10000),
     };
 }
 
