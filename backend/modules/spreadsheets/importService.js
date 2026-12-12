@@ -13,6 +13,9 @@ const {
 } = require('../../models');
 const entitlements = require('../../services/entitlementsService');
 const permissionsService = require('../../services/permissionsService');
+const {
+    revokeProjectSharesForItem,
+} = require('../../services/containerShareSync');
 const { logError } = require('../../services/logService');
 const {
     NotFoundError,
@@ -25,6 +28,10 @@ const {
 } = require('../tasks/core/builders');
 const { handleCompletionStatus } = require('../tasks/operations/completion');
 const { destroyTaskRows } = require('../tasks/operations/deletion');
+const {
+    placementOf,
+    moveSubtasksWithParent,
+} = require('../tasks/operations/subtasks');
 const { setTagsAndTouch } = require('../tasks/operations/tags');
 const { captureOldValues, logTaskChanges } = require('../tasks/utils/logging');
 const { notifyAssignee } = require('../tasks/operations/assignment');
@@ -308,6 +315,7 @@ async function commit(user, uid, options) {
     await claim(job, 'parsed', 'committing');
     try {
         const outcome = await writePlan(user, job, plan);
+        await revokeSharesOfMovedTasks(outcome.moves);
         await afterCommit(user, outcome.followUps);
         return {
             uid: job.uid,
@@ -342,6 +350,7 @@ async function writePlan(user, job, plan) {
         updated: [],
     };
     const followUps = [];
+    const moves = [];
 
     await sequelize.transaction(async (transaction) => {
         for (const area of plan.new_areas) {
@@ -408,6 +417,7 @@ async function writePlan(user, job, plan) {
             const before = {};
             for (const field of RESTORABLE_FIELDS) before[field] = task[field];
             const oldValues = captureOldValues(task);
+            const placementBefore = placementOf(task);
             const attrs = buildUpdateAttributes(row.body, task, timezone);
             if (row.body.status !== undefined) {
                 await handleCompletionStatus(attrs, row.body.status, task);
@@ -429,7 +439,17 @@ async function writePlan(user, job, plan) {
                 transaction,
                 skipWebhooks: task.user_id === userId,
             });
+            // Its subtasks move with it, as through PATCH /api/task/:uid.
+            await moveSubtasksWithParent(task, placementBefore, {
+                transaction,
+            });
             row.taskId = task.id;
+            if (before.project_id && task.project_id !== before.project_id) {
+                moves.push({
+                    taskId: task.id,
+                    fromProjectId: before.project_id,
+                });
+            }
             const entry = { id: task.id, before };
             let newTags;
             if (row.tags !== undefined) {
@@ -477,7 +497,17 @@ async function writePlan(user, job, plan) {
         );
     });
 
-    return { result, followUps };
+    return { result, followUps, moves };
+}
+
+// A task the import moved out of a project loses the access that project's
+// (or its area's or goal's) collaborators had to it, same as a move through
+// PATCH /api/task/:uid. Runs after the import's transaction, as the helper
+// opens its own.
+async function revokeSharesOfMovedTasks(moves) {
+    for (const { taskId, fromProjectId } of moves) {
+        await revokeProjectSharesForItem('task', taskId, fromProjectId);
+    }
 }
 
 // Task history and assignment notices, written once the import is in.
@@ -596,9 +626,15 @@ async function undoWrites(user, job) {
             kept++;
             continue;
         }
+        const fromProjectId = task.project_id;
+        const placementBefore = placementOf(task);
         await task.update(entry.before, {
             skipWebhooks: task.user_id === userId,
         });
+        await moveSubtasksWithParent(task, placementBefore);
+        if (fromProjectId && task.project_id !== fromProjectId) {
+            await revokeProjectSharesForItem('task', task.id, fromProjectId);
+        }
         if (entry.tags_before) {
             const tags = await Tag.findAll({
                 where: { id: entry.tags_before },

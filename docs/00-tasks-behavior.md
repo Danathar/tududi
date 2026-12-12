@@ -155,9 +155,10 @@ This document explains how tasks work in tududi from a user behavior perspective
     - A subtask lives in its parent's project, area and goal when added from
       the task row, the task page or MCP `add_subtask`, and its direct subtasks
       move with the parent when the parent's project, area or goal changes
-      (web and MCP `update_task`). MCP `create_task` with `parent_task_id`
-      keeps the project, area and goal the caller passes, and re-parenting an
-      existing task does not copy the new parent's placement
+      (web, MCP `update_task`, a CalDAV PUT into another project calendar,
+      and a spreadsheet import or its undo). MCP `create_task` with
+      `parent_task_id` keeps the project, area and goal the caller passes, and
+      re-parenting an existing task does not copy the new parent's placement
 
 20. **Subtask visibility rules:**
     - Subtasks don't appear in main task lists (only under parent)
