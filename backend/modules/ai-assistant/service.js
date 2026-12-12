@@ -167,6 +167,9 @@ function createSsrfSafeFetch() {
     };
 }
 
+// Clients that call a base URL the user chose, not the operator.
+const userEndpointClients = new WeakSet();
+
 async function getOpenAIClient(userId) {
     const { apiKey, baseURL, baseUrlSource } = await resolveAIConfig(userId);
     if (!apiKey) {
@@ -192,7 +195,9 @@ async function getOpenAIClient(userId) {
             options.fetch = createSsrfSafeFetch();
         }
     }
-    return new OpenAI(options);
+    const client = new OpenAI(options);
+    if (baseURL && baseUrlSource === 'user') userEndpointClients.add(client);
+    return client;
 }
 
 async function getAIModel(userId) {
@@ -217,6 +222,45 @@ function getExtraBodyParams() {
         return { chat_template_kwargs: { enable_thinking: false } };
     }
     return {};
+}
+
+// Request fields tududi sets or depends on: the chosen model, the prompt, the
+// per-feature token caps and how the answer is read back.
+const RESERVED_BODY_KEYS = new Set([
+    'model',
+    'messages',
+    'max_tokens',
+    'max_completion_tokens',
+    'response_format',
+    'stream',
+]);
+
+// LLM_EXTRA_BODY is a JSON object of provider-specific fields added to every
+// request, e.g. {"thinking":{"type":"disabled"}}. It is operator config, so
+// like the operator's API key it never goes to a base URL a user chose.
+// The value itself is never logged: it may hold credentials.
+function getOperatorExtraBody(client) {
+    const raw = process.env.LLM_EXTRA_BODY;
+    if (!raw || userEndpointClients.has(client)) return {};
+    let parsed;
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        parsed = null;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        logError('LLM_EXTRA_BODY must be a JSON object; ignoring it');
+        return {};
+    }
+    const entries = Object.entries(parsed);
+    const reserved = entries.filter(([key]) => RESERVED_BODY_KEYS.has(key));
+    if (reserved.length > 0) {
+        const names = reserved.map(([key]) => key).join(', ');
+        logError(`LLM_EXTRA_BODY cannot set ${names}; ignoring`);
+    }
+    return Object.fromEntries(
+        entries.filter(([key]) => !RESERVED_BODY_KEYS.has(key))
+    );
 }
 
 function extractJSON(raw) {
@@ -314,7 +358,7 @@ function swapToMaxCompletionTokens(params) {
 // A single request can hit several fallbacks (step response_format down and
 // swap max_tokens), so retry in a loop and apply each fallback at most once.
 async function callWithFallback(client, userId, params) {
-    let attempt = { ...params };
+    let attempt = { ...params, ...getOperatorExtraBody(client) };
     let triedFormatFallback = false;
     let triedMaxTokensFallback = false;
     let response;
