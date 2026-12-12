@@ -1344,6 +1344,75 @@ describe('MCP Tools Integration', () => {
                 ]);
             });
 
+            it('should move updated_at and the CalDAV ETag on a tag-only edit', async () => {
+                const {
+                    generateETag,
+                } = require('../../../modules/caldav/utils/etag-generator');
+                const task = await Task.create({
+                    user_id: user.id,
+                    name: 'Tag Only Task',
+                    status: 0,
+                });
+                const oldTag = await Tag.create({
+                    user_id: user.id,
+                    name: 'before-tag',
+                });
+                await task.setTags([oldTag]);
+                const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+                // Task.update skips a write that sets only updated_at, so a second
+                // column goes in with it to make the backdating stick.
+                await Task.update(
+                    { name: task.name, updated_at: longAgo },
+                    { where: { id: task.id }, silent: true }
+                );
+                await task.reload();
+                const etagBefore = generateETag(task);
+
+                const response = await callMcpTool(
+                    apiTokenValue,
+                    'update_task',
+                    { id: task.id, tags: ['after-tag'] }
+                );
+
+                expect(response.status).toBe(200);
+                expect(getToolContent(response).isError).toBeFalsy();
+                await task.reload();
+                expect(task.updated_at.getTime()).toBeGreaterThan(
+                    longAgo.getTime() + 1000
+                );
+                expect(generateETag(task)).not.toBe(etagBefore);
+            });
+
+            it('should leave updated_at alone when the tags are unchanged', async () => {
+                const task = await Task.create({
+                    user_id: user.id,
+                    name: 'Same Tags Task',
+                    status: 0,
+                });
+                const tag = await Tag.create({
+                    user_id: user.id,
+                    name: 'same-tag',
+                });
+                await task.setTags([tag]);
+                const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+                // Task.update skips a write that sets only updated_at, so a second
+                // column goes in with it to make the backdating stick.
+                await Task.update(
+                    { name: task.name, updated_at: longAgo },
+                    { where: { id: task.id }, silent: true }
+                );
+
+                const response = await callMcpTool(
+                    apiTokenValue,
+                    'update_task',
+                    { id: task.id, tags: ['same-tag'] }
+                );
+
+                expect(response.status).toBe(200);
+                await task.reload();
+                expect(task.updated_at.getTime()).toBe(longAgo.getTime());
+            });
+
             it('should accept tags sent as a JSON-encoded array string', async () => {
                 const task = await Task.create({
                     user_id: user.id,
@@ -1779,6 +1848,86 @@ describe('MCP Tools Integration', () => {
                 expect(content._rawError).toMatch(/Invalid assignee/);
                 await task.reload();
                 expect(task.assigned_to).toBeNull();
+            });
+        });
+
+        describe('moving a task out of a shared project', () => {
+            it('update_task takes back the access the project share gave', async () => {
+                const mate = await createTestUser({
+                    email: `mcp_share_mate_${Date.now()}@example.com`,
+                });
+                const ownerAgent = request.agent(app);
+                await ownerAgent
+                    .post('/api/login')
+                    .send({ email: user.email, password: 'password123' });
+                const mateAgent = request.agent(app);
+                await mateAgent
+                    .post('/api/login')
+                    .send({ email: mate.email, password: 'password123' });
+
+                const shared = await Project.create({
+                    user_id: user.id,
+                    name: 'Shared',
+                });
+                const priv = await Project.create({
+                    user_id: user.id,
+                    name: 'Private',
+                });
+                const task = await Task.create({
+                    user_id: user.id,
+                    name: 'Moving task',
+                    status: 0,
+                    project_id: shared.id,
+                });
+                const subtask = await Task.create({
+                    user_id: user.id,
+                    name: 'Moving subtask',
+                    status: 0,
+                    project_id: shared.id,
+                    parent_task_id: task.id,
+                });
+                const shareResponse = await ownerAgent
+                    .post('/api/shares')
+                    .send({
+                        resource_type: 'project',
+                        resource_uid: shared.uid,
+                        target_user_email: mate.email,
+                        access_level: 'rw',
+                    });
+                expect(shareResponse.status).toBeLessThan(300);
+                const invitations = await mateAgent.get(
+                    '/api/shares/invitations'
+                );
+                for (const invitation of invitations.body.invitations || []) {
+                    await mateAgent.post(
+                        `/api/shares/invitations/${invitation.id}/accept`
+                    );
+                }
+                expect(
+                    (await mateAgent.get(`/api/task/${task.uid}`)).status
+                ).toBe(200);
+
+                const response = await callMcpTool(
+                    apiTokenValue,
+                    'update_task',
+                    { id: task.uid, project_uid: priv.uid }
+                );
+                expect(getToolContent(response).isError).toBe(false);
+
+                const rows = await Permission.findAll({
+                    where: {
+                        user_id: mate.id,
+                        resource_type: 'task',
+                        resource_uid: [task.uid, subtask.uid],
+                    },
+                });
+                expect(rows).toHaveLength(0);
+                expect(
+                    (await mateAgent.get(`/api/task/${task.uid}`)).status
+                ).not.toBe(200);
+                expect(
+                    (await mateAgent.get(`/api/task/${subtask.uid}`)).status
+                ).not.toBe(200);
             });
         });
 

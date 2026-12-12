@@ -451,7 +451,7 @@ Tududi is a self-hosted task management system designed around hierarchical orga
 
 These belong to upstream (`chrisvel/tududi`). Read them for reference only. Do not file or comment there; see [AGENTS.md](AGENTS.md).
 
-- **Roadmap:** [GitHub Project](https://github.com/users/chrisvel/projects/2)
+- **Roadmap:** [Feature requests](https://github.com/chrisvel/tududi/discussions/categories/feature-requests) and [Releases](https://github.com/chrisvel/tududi/releases)
 - **Community:**
   - [Discord](https://discord.gg/fkbeJ9CmcH)
   - [Reddit](https://www.reddit.com/r/tududi/)

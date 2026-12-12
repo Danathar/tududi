@@ -230,6 +230,8 @@ tududi runs on PostgreSQL only. Set `DATABASE_URL` (for example `postgres://tudu
 
 Pending migrations run on every start, and the container refuses to start if one fails. Take a database backup (`pg_dump`, see [docs/backups.md](docs/backups.md)) before you bump the image tag.
 
+Telegram is off by default. If you used it on an older build, set `TELEGRAM_ENABLED=true` to turn it back on.
+
 #### Upgrading to 2.0 from SQLite
 
 2.0 no longer supports SQLite. If your 1.x install used the SQLite file in `/app/db`, export your data on 1.x first, then import it into a 2.0 install on PostgreSQL. The steps are in [docs/30-moving-to-postgres.md](docs/30-moving-to-postgres.md). As a safety net, 2.0 refuses to start while the old SQLite file is still on the volume and holds data; set `TUDUDI_ALLOW_DIALECT_SWITCH=true` once your data has been imported.

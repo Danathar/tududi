@@ -91,6 +91,21 @@ LLM_DISABLE_THINKING=true
 
 This sends `chat_template_kwargs: { enable_thinking: false }` on every request. It's opt-in and off by default — some OpenAI-compatible servers reject unrecognized body fields, so only enable this if your provider documents support for it.
 
+### Optional: extra request fields
+
+For provider-specific settings, set `LLM_EXTRA_BODY` to a JSON object. Its fields are added to every AI request body, including the day planning ones. For example, for a provider that switches thinking off with a `thinking` field:
+
+```bash
+LLM_EXTRA_BODY={"thinking":{"type":"disabled"}}
+```
+
+It is unset by default. Which fields are accepted depends on your provider and model, and a provider that rejects one fails the request.
+
+- Keys in `LLM_EXTRA_BODY` override the ones set by `LLM_DISABLE_THINKING`.
+- `model`, `messages`, `max_tokens`, `max_completion_tokens`, `response_format` and `stream` cannot be set this way. They are logged and ignored.
+- It is not sent for a user who set their own base URL in Profile → AI Assistant, so operator settings never reach an endpoint a user chose.
+- A value that is not a JSON object is logged and ignored.
+
 ### Reasoning-field fallback
 
 A small number of reasoning-parser configurations put the model's answer — not just its chain-of-thought — into `message.reasoning` or `message.reasoning_content` instead of `message.content`. tududi reads `content` first and falls back to `reasoning_content`, then `reasoning`, so these configurations still work without `LLM_DISABLE_THINKING`.
