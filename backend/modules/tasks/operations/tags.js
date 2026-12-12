@@ -5,14 +5,19 @@ const { ValidationError } = require('../../../shared/errors');
 // Tags live in a join table, so changing them alone leaves the task row (and
 // its updated_at) untouched. CalDAV ETags, the collection CTag and the outbound
 // sync all key off updated_at, so touch it when the set of tags really changed
-// (#1822). `saveOptions` goes to that save.
+// (#1822). `saveOptions` goes to that save; its `transaction`, if any, also
+// covers the tag reads and writes so the whole edit commits or rolls back
+// together.
 async function setTagsAndTouch(task, tags, saveOptions) {
-    const before = (await task.getTags({ attributes: ['id'] }))
+    const txOptions = saveOptions?.transaction
+        ? { transaction: saveOptions.transaction }
+        : {};
+    const before = (await task.getTags({ attributes: ['id'], ...txOptions }))
         .map((tag) => tag.id)
         .sort((a, b) => a - b);
     const after = tags.map((tag) => tag.id).sort((a, b) => a - b);
 
-    await task.setTags(tags);
+    await task.setTags(tags, txOptions);
 
     if (before.join(',') !== after.join(',')) {
         task.changed('updated_at', true);
@@ -93,6 +98,7 @@ async function updateTaskTags(task, tagsData, userId, saveOptions) {
 }
 
 module.exports = {
+    setTagsAndTouch,
     validateTagsInput,
     updateTaskTags,
 };

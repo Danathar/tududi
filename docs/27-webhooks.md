@@ -30,7 +30,7 @@ The reminder and alert events follow the same notifications as the in-app bell: 
 
 Tags in `data.changed` have limits:
 
-- Only tag edits to a task in the web app or REST API are reported. Deleting or renaming a tag, the MCP `update_task` tool and a spreadsheet import do not report them.
+- Tag edits to a task in the web app, the REST API or the MCP `update_task` tool are reported. Deleting or renaming a tag does not report them, and neither does a spreadsheet import (or its undo) for your own tasks, since an import sends no per-row events.
 - An edit that changes tags and something else at once sends two events, and the first one can still list the old tags.
 - `task.deleted` has an empty tag list.
 

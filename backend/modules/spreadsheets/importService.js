@@ -25,6 +25,7 @@ const {
 } = require('../tasks/core/builders');
 const { handleCompletionStatus } = require('../tasks/operations/completion');
 const { destroyTaskRows } = require('../tasks/operations/deletion');
+const { setTagsAndTouch } = require('../tasks/operations/tags');
 const { captureOldValues, logTaskChanges } = require('../tasks/utils/logging');
 const { notifyAssignee } = require('../tasks/operations/assignment');
 const {
@@ -434,7 +435,10 @@ async function writePlan(user, job, plan) {
             if (row.tags !== undefined) {
                 entry.tags_before = tagsSnapshot(task);
                 newTags = tagsFor(row.tags);
-                await task.setTags(newTags, { transaction });
+                await setTagsAndTouch(task, newTags, {
+                    transaction,
+                    skipWebhooks: task.user_id === userId,
+                });
             }
             result.updated.push(entry);
             followUps.push({
@@ -599,7 +603,9 @@ async function undoWrites(user, job) {
             const tags = await Tag.findAll({
                 where: { id: entry.tags_before },
             });
-            await task.setTags(tags);
+            await setTagsAndTouch(task, tags, {
+                skipWebhooks: task.user_id === userId,
+            });
         }
     }
 
