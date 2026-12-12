@@ -76,7 +76,8 @@ path table assigns to each path.
   must not be bumped. Dependency changes alter what runs in the image.
 - **`AGENTS.md`, `policies/**`, `risk-config.json`, `.github/CODEOWNERS`.** The
   rules that bound agents. The hive's reviewer reads every change to them, and
-  an agent never loosens one for itself; AGENTS.md says who decides that.
+  an agent never loosens one for itself, except as "Narrowing a check so a fix
+  can land" in AGENTS.md allows; AGENTS.md says who decides the rest.
 - **Tier 2 modules.** Features that handle credentials or call out to other
   systems: sign-in (`auth`, `oidc`, `oauth`), backups, the Telegram bot, MCP,
   and the AI assistant. A bug is contained to that feature but can leak a

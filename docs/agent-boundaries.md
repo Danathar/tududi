@@ -12,7 +12,7 @@ Agents open pull requests against `Danathar/tududi` only
 
 | Tier | Agent may | Agent may not |
 | ---- | --------- | ------------- |
-| 1 critical | Propose a change in a pull request when the owner asked for it, and run the required commands. | Merge it, change it as part of unrelated work, or edit files that bound agents (`AGENTS.md`, `policies/`, `scripts/check-policies.mjs`, `risk-config.json`, `.github/CODEOWNERS`, `.github/workflows/`, `.claude/settings.json`, `.claude/hooks/`) at all unless the owner told it to. |
+| 1 critical | Propose a change in a pull request when the owner asked for it, and run the required commands. | Merge it, change it as part of unrelated work, or edit files that bound agents (`AGENTS.md`, `policies/`, `scripts/check-policies.mjs`, `risk-config.json`, `.github/CODEOWNERS`, `.github/workflows/`, `.claude/settings.json`, `.claude/hooks/`) at all unless the owner told it to; narrowing a policy check so a fix can land is the one exception, as "Narrowing a check so a fix can land" in AGENTS.md allows. |
 | 2 high | Open a pull request with the required commands run and reported. | Merge it. CI plus the hive's reviewer is the gate. |
 | 3 medium | Open a pull request; CI (`test-sqlite`, `test-postgres`, `agent-tooling`) is the gate. | Skip a failing check, or loosen one except as "Narrowing a check so a fix can land" in AGENTS.md allows. |
 | 4 low | Open a pull request; CI is the gate. | Use a docs-only label to hide code changes. |
@@ -51,7 +51,9 @@ tier:
 
 Changing these can relax the agent boundary itself, so a green CI run is not
 enough: the hive's reviewer reads the whole diff, and loosening one still needs
-the owner (AGENTS.md, "Owner's standing decisions"):
+the owner (AGENTS.md, "Owner's standing decisions"), except as "Narrowing a
+check so a fix can land" in AGENTS.md allows for a policy check (never for
+`.claude/settings.json` or `.claude/hooks/`):
 
 - `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/`,
   `.github/prompts/`, `.claude/skills/`, `.claude/memory/`

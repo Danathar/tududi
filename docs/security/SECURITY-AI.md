@@ -154,7 +154,10 @@ Without the owner's explicit, in-conversation instruction, an agent never:
   acting autonomously, or relaxes any file that bounds agents (`AGENTS.md`,
   `policies/`, `scripts/check-policies.mjs`, `risk-config.json`,
   `.github/CODEOWNERS`, `.github/workflows/`, `.claude/settings.json`,
-  `.claude/hooks/`); see [agent boundaries](../agent-boundaries.md);
+  `.claude/hooks/`); see [agent boundaries](../agent-boundaries.md). The one
+  exception: narrowing a policy check so a fix can land, as "Narrowing a check
+  so a fix can land" in AGENTS.md allows (never for `.claude/settings.json` or
+  `.claude/hooks/`);
 - bumps the version in `package.json` or touches licence files (AGENTS.md,
   "Licensing");
 - force-pushes, deletes branches it did not create, rewrites published
