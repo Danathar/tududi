@@ -55,6 +55,9 @@ const {
     getStartOfWeekInUTC,
 } = require('../../../utils/timezone-utils');
 const permissionsService = require('../../../services/permissionsService');
+const {
+    revokeProjectSharesForItem,
+} = require('../../../services/containerShareSync');
 const { resolveTagsForTransaction } = require('./tagResolver');
 const relationsService = require('../../tasks/relations/service');
 const { deleteTask } = require('../../tasks/operations/deletion');
@@ -1055,6 +1058,21 @@ function registerTaskTools(server, context, tools) {
                     oldValues.status,
                     updates.status,
                     context.userId
+                );
+            }
+
+            // Moving the task out of a shared project takes away the access
+            // that project's (or its area's or goal's) collaborators had to
+            // it and its subtasks, same as PATCH /api/task/:uid
+            if (
+                updates.project_id !== undefined &&
+                oldValues.project_id &&
+                updates.project_id !== oldValues.project_id
+            ) {
+                await revokeProjectSharesForItem(
+                    'task',
+                    task.id,
+                    oldValues.project_id
                 );
             }
 
