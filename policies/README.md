@@ -14,7 +14,8 @@ here."
 
 Changing a policy is a Tier 1 change in [docs/risk-tiers.md](../docs/risk-tiers.md)
 and merges on CI plus the hive's reviewer. Loosening a policy still needs the
-owner (AGENTS.md, "Owner's standing decisions").
+owner (AGENTS.md, "Owner's standing decisions"), except as "Narrowing a check
+so a fix can land" in AGENTS.md allows.
 
 ## fork-target.json
 
