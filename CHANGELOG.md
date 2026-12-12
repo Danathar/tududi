@@ -54,6 +54,9 @@ Notable changes to tududi. Versions match the git tags and the
   it is shown as `j***@example.com`.
 - Webhooks now send `task.updated` when you add or remove a task's tags, and
   the task in a webhook message lists its tags.
+- Editing only a task's tags through MCP `update_task`, a spreadsheet import or
+  an import undo now marks the task changed, so CalDAV clients pick it up.
+  MCP tag edits also send `task.updated` webhooks.
 - Habits restored from an old backup no longer come back marked done, which
   hid them from All tasks and other task lists. Restoring now brings them back
   open, and habits already imported that way are reopened once when the server
