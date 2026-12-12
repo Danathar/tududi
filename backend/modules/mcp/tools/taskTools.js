@@ -37,6 +37,10 @@ const {
 } = require('../../tasks/utils/validation');
 const { notifyAssignee } = require('../../tasks/operations/assignment');
 const {
+    placementOf,
+    moveSubtasksWithParent,
+} = require('../../tasks/operations/subtasks');
+const {
     handleParentChildOnStatusChange,
 } = require('../../tasks/operations/parent-child');
 const {
@@ -1027,8 +1031,12 @@ function registerTaskTools(server, context, tools) {
             if (task.example_of) updates.example_of = null;
 
             let tagInstances;
+            const placementBefore = placementOf(task);
             await sequelize.transaction(async (transaction) => {
                 await task.update(updates, { transaction });
+                await moveSubtasksWithParent(task, placementBefore, {
+                    transaction,
+                });
 
                 tagInstances = await resolveTagsForTransaction(
                     params.tags,
@@ -1439,7 +1447,7 @@ function registerTaskTools(server, context, tools) {
                     params.due_date,
                     context.user.timezone
                 ),
-                project_id: parentTask.project_id,
+                ...placementOf(parentTask),
             };
 
             await entitlements.assertCanCreate(context.userId, 'task');
