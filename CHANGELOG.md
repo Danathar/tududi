@@ -30,6 +30,12 @@ Notable changes to tududi. Versions match the git tags and the
 - Calendar event titles on Today, Plan my day and the timeline now open the
   event's meeting or web link in a new tab when the calendar feed gives one,
   so you can join a meeting from tududi.
+- `DB_POOL_ACQUIRE_MS` and `DB_POOL_IDLE_MS` set how long a query waits for a
+  free database connection and how long an unused one stays open, so installs
+  on slow disks can raise the wait. The defaults are unchanged.
+- `LLM_EXTRA_BODY` adds provider-specific fields, as a JSON object, to every AI
+  assistant request. It cannot replace the model, prompt, token limits or
+  response handling, and is not sent to a base URL a user set themselves.
 
 ### Changed
 
@@ -41,6 +47,17 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- A subtask now takes its parent's project, area and goal however it is
+  added (from a task row, the task page or the MCP `add_subtask` tool), and
+  moves with the parent when you change the parent's project, area or goal
+  on the web or through MCP `update_task`. Subtasks already sitting
+  elsewhere line up the next time their parent moves.
+- Sign-up now refuses an email address longer than 254 characters before
+  checking its format, so a crafted, very long value can no longer stall the
+  server.
+- The account created at startup from `TUDUDI_USER_EMAIL`, and
+  `npm run user:create`, no longer write the full email address to the log;
+  it is shown as `j***@example.com`.
 - Webhooks now send `task.updated` when you add or remove a task's tags, and
   the task in a webhook message lists its tags.
 - Habits restored from an old backup no longer come back marked done, which

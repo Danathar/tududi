@@ -152,6 +152,12 @@ This document explains how tasks work in tududi from a user behavior perspective
     - Completing the parent completes its subtasks; cancelling it cancels the
       open ones, and reopening or un-cancelling it restores them (see 33)
     - Deleting the parent deletes all subtasks (cascade)
+    - A subtask lives in its parent's project, area and goal when added from
+      the task row, the task page or MCP `add_subtask`, and its direct subtasks
+      move with the parent when the parent's project, area or goal changes
+      (web and MCP `update_task`). MCP `create_task` with `parent_task_id`
+      keeps the project, area and goal the caller passes, and re-parenting an
+      existing task does not copy the new parent's placement
 
 20. **Subtask visibility rules:**
     - Subtasks don't appear in main task lists (only under parent)
@@ -253,7 +259,7 @@ Task responses include `is_blocked` and `blocked_by_count`. Names of blockers co
     - Can move task from one project to another
     - Can remove task from project (makes it standalone)
     - Subtasks inherit parent task's project
-    - Changing parent's project doesn't automatically update subtasks
+    - Changing parent's project moves its direct subtasks to the same project
 
 ### Goal Assignment
 
