@@ -18,6 +18,8 @@ const SYNC_QUEUE = 'tududi-sync-queue';
 // password): replaying either later is wrong, and a "202" would look like it
 // took effect. Those two on /api/profile itself are matched in
 // the fetch handler below, because plain settings edits share that path.
+// The same goes for answering an app's OAuth request: the app is waiting for
+// the answer now.
 const NO_QUEUE_PATHS = [
     '/api/inbox/analyze-text',
     '/api/push/',
@@ -31,6 +33,7 @@ const NO_QUEUE_PATHS = [
     '/api/profile/mfa',
     '/api/profile/change-password',
     '/api/auth/reverify',
+    '/api/oauth/',
 ];
 
 // Body fields of PATCH /api/profile that carry a password.
