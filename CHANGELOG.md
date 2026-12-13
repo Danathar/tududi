@@ -7,6 +7,14 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Added
 
+- MCP apps that sign in with OAuth (claude.ai connectors, ChatGPT, the Claude
+  apps) can now connect to tududi without an API key: tududi runs its own
+  OAuth server, you approve the app on a consent page, and Profile > MCP
+  lists connected apps so you can remove them. It is on when the public URL
+  is https (or localhost) and `TUDUDI_ENCRYPTION_KEY` or
+  `TUDUDI_SESSION_SECRET` is set; `TUDUDI_MCP_OAUTH=false` turns it off. The
+  tokens it issues open only the MCP endpoint. See
+  `docs/14-mcp-integration.md`. Ported from upstream chrisvel/tududi#2185.
 - The focus timer now sounds an alarm and leaves a notification that stays
   visible when a session ends, so you do not miss it. The timer also counts
   from the clock, so it ends on time in a background tab. The notification

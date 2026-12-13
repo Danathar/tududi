@@ -5,6 +5,7 @@ const {
     Setting,
     CalDAVCalendar,
     CalDAVRemoteCalendar,
+    OAuthClient,
 } = require('../../models');
 const secretCipher = require('../../shared/crypto/secretCipher');
 const caldavCipher = require('../../modules/caldav/services/encryption-service');
@@ -243,6 +244,36 @@ describe('secret rotation', () => {
         // A second run has nothing left to do.
         const again = await rotateSecrets(sequelize);
         expect(again.changed).toBe(0);
+    });
+
+    it('moves an OAuth client secret to the new key', async () => {
+        const clientId = `rotate-client-${Date.now()}`;
+        await OAuthClient.create({
+            client_id: clientId,
+            client_secret: secretCipher.encrypt('oauth-client-secret'),
+            client_secret_expires_at: 0,
+            client_id_issued_at: Math.floor(Date.now() / 1000),
+            metadata: {},
+        });
+        withKeys({
+            TUDUDI_SESSION_SECRET: 'session',
+            TUDUDI_ENCRYPTION_KEY: 'new key',
+        });
+
+        const report = await rotateSecrets(sequelize);
+
+        expect(
+            report.columns['oauth_clients.client_secret'].reencrypted
+        ).toBeGreaterThanOrEqual(1);
+        const [row] = await sequelize.query(
+            'SELECT client_secret FROM oauth_clients WHERE client_id = :clientId',
+            { type: QueryTypes.SELECT, replacements: { clientId } }
+        );
+        expect(secretCipher.decryptWithSource(row.client_secret)).toEqual({
+            plaintext: 'oauth-client-secret',
+            source: 'TUDUDI_ENCRYPTION_KEY',
+        });
+        await OAuthClient.destroy({ where: { client_id: clientId } });
     });
 
     it('keeps the startup check on the old key while something cannot be read', async () => {

@@ -29,6 +29,7 @@ const COLUMNS = [
     ['webhooks', 'secret'],
     ['user_mfa', 'secret_encrypted'],
     ['caldav_remote_calendars', 'password_encrypted'],
+    ['oauth_clients', 'client_secret'],
 ];
 
 // Secrets inside JSON rows of the settings table.

@@ -1,6 +1,6 @@
 # Encryption Keys
 
-tududi encrypts the secrets it keeps in the database: webhook addresses and signing secrets, calendar feed addresses, Apprise settings, AI API keys, Telegram bot tokens, CalDAV passwords, two-factor secrets, SSO client secrets and the Web Push private key. Tasks, notes and other content are not encrypted by the app; protect those with disk encryption and encrypted backups (see [backups.md](backups.md)).
+tududi encrypts the secrets it keeps in the database: webhook addresses and signing secrets, calendar feed addresses, Apprise settings, AI API keys, Telegram bot tokens, CalDAV passwords, two-factor secrets, SSO client secrets, MCP OAuth client secrets and the Web Push private key. Tasks, notes and other content are not encrypted by the app; protect those with disk encryption and encrypted backups (see [backups.md](backups.md)).
 
 All of it goes through `backend/shared/crypto/secretCipher.js` (AES-256-GCM, values stored as `enc:v1:...`).
 
