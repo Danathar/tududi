@@ -81,7 +81,8 @@ The guard also refuses git, node and npm when an earlier call's `cd` left the
 shell outside the checkout, or in a directory that cannot be resolved; run
 `cd "$CLAUDE_PROJECT_DIR"` as a Bash call of its own first. And it refuses a
 `git diff` word that starts with the home folder (`~`, `~name`, `$HOME`,
-`${HOME}`), which the shell expands to a path outside the checkout. It refuses
+`${HOME}`) or with `$PWD`, `$OLDPWD` or `$TMPDIR`, which the shell expands to a
+path outside the checkout. It refuses
 any other `git diff` operand that resolves outside the checkout too, such as a
 full path elsewhere (`/dev/null` included), a `..` path that climbs out, or a path
 through a symlink that points out, since git diff then prints it as a plain
@@ -91,6 +92,18 @@ that looks like an outside path (`-S/api/v1`). A relative path is read
 from the project root, so `../x` typed in a subfolder is refused even when it
 would stay inside. If the project root cannot be resolved, a `git diff` with an
 operand is refused.
+
+The guard also refuses the less obvious ways a command line can assign a
+variable git reads its configuration from (`HOME`, `XDG_CONFIG_HOME`, `PATH`, or
+the `GIT_CONFIG_*` settings): `wait -p NAME`, an arithmetic expansion in the
+legacy `$[ ]` spelling, in a substring offset or length (`${x:HOME=1}`) or in a
+subscript, a value given to an integer variable (`declare -i n=HOME=1`), an
+integer test inside `[[ ]]`, a descriptor variable (`exec {HOME}>/dev/null`),
+element 0 of a name (`PATH[0]=x`), and a reference made with `declare -n` or
+`local -n`. On a line that sets `CDPATH`, a `cd` to a relative name that does not
+start with `./` counts as leaving the checkout. On a line that runs `ln`, `mv` or
+`cp`, every `cd`, `pushd`, `popd`, `env -C` and `git -C` does, because the
+folder may have become a link out of the checkout before it is entered.
 
 The guard reads a command line through `.claude/hooks/shell-reader.mjs`, which
 splits words, resolves quotes, `$'...'`, braces, wildcards and wrappers the way

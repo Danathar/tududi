@@ -71,18 +71,19 @@
 //     environment.
 //   - PATH, HOME or a GIT_CONFIG_* name assigned with no NAME=value word: `let`,
 //     `(( ))` and `$(( ))` arithmetic, and declare/typeset/readonly/local PATH=.
-//   - a name assigned through arithmetic or a builtin that has no NAME=value
-//     word: `wait -p NAME`, `NAME[0]=...`, an integer variable's value
-//     (`declare -i n=HOME=1`), a reference (`declare -n r=HOME; r=...`), a
-//     `{NAME}>` descriptor variable, `$[ ]`, a substring offset or length, a
-//     subscript and a `[[ ]]` number test.
+//   - the same names assigned by something other than a NAME=value word:
+//     `wait -p NAME`; arithmetic in the legacy `$[ ]`, in a substring offset or
+//     length (`${x:HOME=1}`) or in a subscript; a value given to an integer
+//     variable (`declare -i n=HOME=1`, `declare -i n; n=HOME=5`); an integer
+//     test inside `[[ ]]`; a descriptor variable (`exec {HOME}>/dev/null`);
+//     element 0 (`PATH[0]=x`); and a reference (`declare -n r=HOME; r=/tmp`).
 //   - git, node or npm run after a `cd`, `pushd` or `popd` that may leave the
 //     checkout (the shell's spelling of `git -C DIR`); a cd to the project root
 //     or into a literal relative path inside the checkout is fine. On a line
-//     that also runs ln, mv or cp, or sets CDPATH, every change that is not a
-//     plain `./` path counts as leaving it, since the folder may be a link by
-//     then; the same goes for `git -C DIR` before diff, log, show, status and
-//     branch.
+//     that mentions CDPATH a relative name must start with `./`, and on a line
+//     that runs ln, mv or cp every cd, pushd, popd, `env -C` and `git -C`
+//     counts as leaving, since the folder may have become a link out of the
+//     checkout first (`ln -s /tmp t && cd t`, `mv out tests && git -C tests log`).
 //   - git, node, npm or a shell run through xargs: xargs appends words read at
 //     run time (`printf '%s\n' --output=FILE | xargs git log`), so none of the
 //     argument checks here could see them.
@@ -428,29 +429,19 @@ function checkArithmeticAssignments(command) {
     return null;
 }
 
-function blockPathAssignment(what) {
-    return blockLocal(
-        `Blocked: \`${what}\` sets PATH, which is already exported, so the next command is looked up in the ` +
-            'folders it names and can run a program a branch committed there.'
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Names assigned without a NAME=value word
-// ---------------------------------------------------------------------------
-
 /** `n`, `n+` and `n[0]` all assign the variable n. */
 function variableName(word) {
     const open = word.indexOf('[');
     return open === -1 ? word.replace(/\+$/, '') : word.slice(0, open);
 }
 
-/** The refusal for a name another statement assigns (see checkAssignedName()), or null. */
+/** The refusal for a name some statement assigns without a NAME=value word, or null. */
 const checkAssigned = (name, what) => checkAssignedName(variableName(name), what);
 
 // The index of the bracket that closes the one opened just before `j`, or the end of the text.
 function closeDelimiter(text, j, open, close) {
-    spend(); // each call can scan to the end of the text, and a line can hold many unclosed brackets
+    // each call can scan to the end of the text, and a line can hold many unclosed brackets
+    spend();
     let depth = 1;
     for (; j < text.length; j++) {
         if (text[j] === open) depth++;
@@ -459,12 +450,50 @@ function closeDelimiter(text, j, open, close) {
     return text.length;
 }
 
-/** The refusal for a name assigned inside the `[...]` that opens at `from` in `text`: a subscript is arithmetic. */
+/**
+ * The refusal for a name assigned inside the `[...]` that opens at `from` in
+ * `text`, or null. A subscript is arithmetic, so `a[HOME=1]` assigns HOME.
+ */
 function subscriptRefusal(text, from, what) {
     return checkArithmeticNames(text.slice(from, closeDelimiter(text, from, '[', ']')), () => what);
 }
 
-const ARITHMETIC_NAME = /(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*/g;
+/** The variables `wait -p NAME` assigns, also spelled `-pNAME` or `-fnp NAME`. */
+function waitAssigns(args) {
+    const names = [];
+    for (let i = 0; i < args.length && args[i].startsWith('-') && args[i] !== '--'; i++) {
+        const p = args[i].indexOf('p');
+        if (p === -1) continue;
+        const name = args[i].slice(p + 1) || args[++i];
+        if (name !== undefined) names.push(name);
+    }
+    return names;
+}
+
+/**
+ * The names a builtin assigns with no NAME=value word, each with how the
+ * refusal names the statement: `read -r HOME`, `printf -v PATH ...`,
+ * `mapfile -t PATH < list`, `for HOME in planted`, `wait -p PATH`. Every
+ * operand of read, mapfile, readarray and getopts is a candidate, option values
+ * included (`read -p HOME x` is refused too): only over-refusing is guessed at.
+ */
+function assignedNames(cmd, args) {
+    if (['read', 'mapfile', 'readarray', 'getopts'].includes(cmd)) return args.map((a) => [a, `${cmd} ${a}`]);
+    if (cmd === 'printf') {
+        // `printf -v NAME` (or `-vNAME`) assigns NAME the formatted text.
+        const names = [];
+        for (let k = 0; k < args.length; k++) {
+            if (args[k] === '--' || !args[k].startsWith('-')) break;
+            const named = args[k] === '-v' ? args[k + 1] : args[k].startsWith('-v') ? args[k].slice(2) : undefined;
+            if (named !== undefined) names.push([named, `printf -v ${named}`]);
+        }
+        return names;
+    }
+    // `for NAME in ...` and `select NAME in ...` assign NAME before the body runs.
+    if ((cmd === 'for' || cmd === 'select') && args.length) return [[args[0], `${cmd} ${args[0]}`]];
+    if (cmd === 'wait') return waitAssigns(args).map((name) => [name, `wait -p ${name}`]);
+    return [];
+}
 
 // The `${` and parameter of an expansion: a name, a positional or a special
 // parameter, with an optional `!` or `#` in front.
@@ -485,42 +514,33 @@ function substringOffset(text, i) {
 }
 
 /**
- * The refusal for the first gated name that arithmetic outside `(( ))` assigns
- * (see checkArithmeticAssignments() for that): the legacy `$[ HOME = 7 ]`, the
- * offset and length of a substring (`${x:HOME=1}`, `${x:0:HOME=1}`) and the
- * subscript of an element (`${a[HOME=1]}`), also inside double quotes.
+ * The refusal for a name assigned in an arithmetic expansion other than
+ * `$(( ))`: the legacy `$[ HOME = 1 ]`, the offset and length of a substring
+ * (`${x:HOME=1}`, `${x:0:HOME=1}`) and the subscript of an element
+ * (`${a[HOME=1]}`), all also inside double quotes.
  */
-function checkExpansionArithmetic(command) {
-    let refusal = null;
+function expansionArithmeticRefusal(command) {
+    const texts = [];
     walkExpanded(command, (text, i) => {
-        if (refusal || text[i] !== '$') return undefined;
+        if (text[i] !== '$') return undefined;
         if (text[i + 1] === '[') {
-            refusal = checkArithmeticNames(text.slice(i + 2, closeDelimiter(text, i + 2, '[', ']')), (n) => `$[ ${n} = ... ]`);
+            texts.push(text.slice(i + 2, closeDelimiter(text, i + 2, '[', ']')));
         } else if (text[i + 1] === '{') {
             EXPANDED_PARAMETER.lastIndex = i;
             if (EXPANDED_PARAMETER.test(text) && text[EXPANDED_PARAMETER.lastIndex] === '[') {
-                refusal = subscriptRefusal(text, EXPANDED_PARAMETER.lastIndex + 1, text.slice(i, i + 24));
+                const open = EXPANDED_PARAMETER.lastIndex + 1;
+                texts.push(text.slice(open, closeDelimiter(text, open, '[', ']')));
             }
-            const offset = refusal ? -1 : substringOffset(text, i);
-            if (offset !== -1) {
-                refusal = checkArithmeticNames(text.slice(offset, closeDelimiter(text, i + 2, '{', '}')), (n) => `\${...:${n}=...}`);
-            }
+            const offset = substringOffset(text, i);
+            if (offset !== -1) texts.push(text.slice(offset, closeDelimiter(text, i + 2, '{', '}')));
         }
-        return undefined;
+        return undefined; // read on, so an expansion nested inside is found too
     });
-    return refusal;
-}
-
-/** The variables `wait -p NAME` assigns, also spelled `-pNAME` or `-fnp NAME`. */
-function waitAssigns(args) {
-    const names = [];
-    for (let i = 0; i < args.length && args[i].startsWith('-') && args[i] !== '--'; i++) {
-        const p = args[i].indexOf('p');
-        if (p === -1) continue;
-        const name = args[i].slice(p + 1) || args[++i];
-        if (name !== undefined) names.push(name);
+    for (const text of texts) {
+        const refusal = checkArithmeticNames(text, (name) => `an arithmetic expansion that assigns ${name}`);
+        if (refusal) return refusal;
     }
-    return names;
+    return null;
 }
 
 // Every value given to an integer variable (`declare -i n`) is arithmetic, so
@@ -679,10 +699,10 @@ const DESCRIPTOR_VARIABLE = /^\{([A-Za-z_][A-Za-z0-9_]*)(?:\[([\s\S]*)\])?\}$/;
 /**
  * The refusal for an integer variable's value, an integer test, an array
  * element 0, a subscript, a value that holds an assigning expression, an
- * array filled from an expansion or a descriptor variable that git would see,
- * or null.
+ * array filled from an expansion or a descriptor variable that names a gated
+ * variable, or null.
  */
-function checkAssignedArithmetic(command, segments, integers) {
+function assignedArithmeticRefusal(command, segments, integers) {
     const unread = [...integers].find((name) => /[$`]/.test(name));
     if (unread !== undefined) return blockIntegerInput(`declare -i ${unread}`);
     const defaulted = defaultedInteger(command, integers);
@@ -701,10 +721,8 @@ function checkAssignedArithmetic(command, segments, integers) {
                 const value = word.slice(eq + 1);
                 // a value with an expansion, or an empty one that may open a `(...)` list, cannot be read here
                 if (value === '' || /[$`]/.test(value)) return blockIntegerInput(word);
-                for (const name of value.match(ARITHMETIC_NAME) ?? []) {
-                    const r = checkAssigned(name, word);
-                    if (r) return r;
-                }
+                const refusal = checkArithmeticNames(value, () => word);
+                if (refusal) return refusal;
             }
             // `PATH[0]=10` assigns element 0, which is PATH itself; the reader does not
             // take a word with a subscript before its `=` as an assignment.
@@ -763,6 +781,40 @@ function checkAssignedArithmetic(command, segments, integers) {
     return null;
 }
 
+// `ln` makes or replaces a link before a later `cd` or `git -C` on the same line
+// follows it (`ln -s /tmp t && cd t`), so the folder the hook finds on disk is
+// not the one the shell enters. `mv` and `cp` do the same with a committed link
+// (`mv out tests && cd tests`, `rm -rf tests && cp -P out tests`). On a line that
+// mentions any of them every cd, pushd, popd and `git -C` counts as leaving the
+// checkout. The raw text is read with quotes, backslashes and `$` removed, and
+// the words by their base name and each brace form (`/bin/ln`, `l{n,}`); a word
+// with too many brace forms to list counts as naming one.
+const MENTIONS_LINKER = /(?:^|[^\w.+-])(?:ln|mv|cp)(?:$|[^\w.+-])/;
+const LINKERS = new Set(['ln', 'mv', 'cp']);
+
+function mentionsLink(command, segments) {
+    if (MENTIONS_LINKER.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, ''))) return true;
+    return segments.some((words) => words.some((w) => (braceForms(w) ?? ['ln']).some((f) => LINKERS.has(basename(f)))));
+}
+
+// git's global options whose value is the next word.
+const GIT_GLOBAL_VALUE_OPTIONS = ['-C', '-c', '--namespace', '--config-env', '--attr-source'];
+
+/** Whether git's global options before the subcommand include `-C`. */
+function gitChangesFolder(args) {
+    for (let i = 0; i < args.length && args[i].startsWith('-'); i += GIT_GLOBAL_VALUE_OPTIONS.includes(args[i]) ? 2 : 1) {
+        if (args[i] === '-C' || /^-C./.test(args[i])) return true;
+    }
+    return false;
+}
+
+function blockPathAssignment(what) {
+    return blockLocal(
+        `Blocked: \`${what}\` sets PATH, which is already exported, so the next command is looked up in the ` +
+            'folders it names and can run a program a branch committed there.'
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Directory changes
 // ---------------------------------------------------------------------------
@@ -782,14 +834,12 @@ const isInside = (root, path) => path === root || path.startsWith(root + sep);
  * inside the checkout. Anything that cannot be read as a literal path leaves:
  * no operand (HOME), `-`, `~`, a `$` or backtick, a glob, a nonexistent path,
  * and every `popd`. With CDPATH set, bash searches it for a relative name that
- * does not start with `./`, so those leave too. On a line that also runs ln, mv
- * or cp (`linking`), the folder may be a link by the time the change runs, so
- * every change leaves. Returns the change as typed when it may leave the
- * checkout, else null.
+ * does not start with `./`, so those leave too. Returns the change as typed
+ * when it may leave the checkout, else null.
  */
-function directoryChangeLeaves(cmd, args, cdpath, linking = false) {
+function directoryChangeLeaves(cmd, args, cdpath) {
     const shown = [cmd, ...args].join(' ');
-    if (linking || cmd === 'popd' || args.length !== 1) return shown;
+    if (cmd === 'popd' || args.length !== 1) return shown;
     const target = args[0];
     if (target === '$CLAUDE_PROJECT_DIR' || target === '${CLAUDE_PROJECT_DIR}') return null;
     if (target === '' || /^[-+~]|[$`*?[{]/.test(target)) return shown;
@@ -801,22 +851,6 @@ function directoryChangeLeaves(cmd, args, cdpath, linking = false) {
     } catch {
         return shown;
     }
-}
-
-// `ln` makes or replaces a link before a later `cd` or `git -C` on the same line
-// follows it (`ln -s /tmp t && cd t`), so the folder the hook finds on disk is
-// not the one the shell enters. `mv` and `cp` do the same with a committed link
-// (`mv out tests && cd tests`, `rm -rf tests && cp -P out tests`). On a line that
-// mentions any of them every cd, pushd, popd and `git -C` counts as leaving the
-// checkout. The raw text is read with quotes, backslashes and `$` removed, and
-// the words by their base name and each brace form (`/bin/ln`, `l{n,}`); a word
-// with too many brace forms to list counts as naming one.
-const MENTIONS_LINKER = /(?:^|[^\w.+-])(?:ln|mv|cp)(?:$|[^\w.+-])/;
-const LINKERS = new Set(['ln', 'mv', 'cp']);
-
-function mentionsLink(command, segments) {
-    if (MENTIONS_LINKER.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, ''))) return true;
-    return segments.some((words) => words.some((w) => (braceForms(w) ?? ['ln']).some((f) => LINKERS.has(basename(f)))));
 }
 
 // ---------------------------------------------------------------------------
@@ -1084,10 +1118,11 @@ function blockSettingsEnvOverwrite(what) {
 // A word that starts with the home folder as the shell expands it: `~`,
 // `~name` (that user's home, the current user's own name included), `$HOME`,
 // `${HOME}` and the `${HOME<operator>...}` forms (`${HOME:-/}`). `$PWD`,
-// `$OLDPWD` and `$TMPDIR` (and their braced forms) expand to absolute paths, or
-// to nothing (`/x` when unset), so `"$PWD/../x"` climbs out of the checkout
-// while it reads like a path inside it.
-const HOME_OPERAND = /^(?:~[\w.-]*|\$(?:HOME|PWD|OLDPWD|TMPDIR)|\$\{(?:HOME|PWD|OLDPWD|TMPDIR)(?:[:#%/^,@+=?-][^}]*)?\})(?:\/|$)/;
+// `$OLDPWD` and `$TMPDIR` count too: they expand to absolute paths (or to
+// nothing, `/x` when unset), so `"$PWD/../x"` climbs out of the checkout while
+// it reads like a path inside it.
+const HOME_OPERAND =
+    /^(?:~[\w.-]*|\$(?:HOME|PWD|OLDPWD|TMPDIR)|\$\{(?:HOME|PWD|OLDPWD|TMPDIR)(?:[:#%/^,@+=?-][^}]*)?\})(?:\/|$)/;
 
 // The first `git diff` operand that names a path outside the checkout, or
 // undefined. git diff falls back to --no-index when an operand points outside
@@ -1136,11 +1171,7 @@ function diffOperandOutside(rest) {
     return undefined;
 }
 
-// The git subcommands the allow rules pre-approve, which `git -C DIR` must not
-// point at a folder outside the checkout.
-const GIT_READ_SUBCOMMANDS = ['diff', 'log', 'show', 'status', 'branch'];
-
-function checkGit(args, inlineEnv = {}, exported = {}, linking = false) {
+function checkGit(args, inlineEnv = {}, exported = {}) {
     // Walk global options to find the subcommand, vetting `-c key=value`.
     let i = 0;
     while (i < args.length && args[i].startsWith('-')) {
@@ -1215,19 +1246,16 @@ function checkGit(args, inlineEnv = {}, exported = {}, linking = false) {
     }
     // `git -C DIR diff -- x .env` is the `cd DIR && git diff` move written as an
     // option: git runs outside this checkout, falls back to --no-index and
-    // prints both files, and `git -C DIR log -p` reads that folder's repository
-    // and configuration. Other subcommands keep `-C` (`git -C ../wt push`).
-    if (GIT_READ_SUBCOMMANDS.includes(sub)) {
+    // prints both files. Other subcommands keep `-C` (`git -C ../wt push`).
+    if (sub === 'diff') {
         for (let k = 0; k < i; k++) {
-            const dir = args[k] === '-C' ? (args[k + 1] ?? '') : /^-C./.test(args[k]) ? args[k].slice(2) : undefined;
-            if (dir === undefined) continue;
-            const left = directoryChangeLeaves('git -C', [dir], false, linking);
+            if (args[k] !== '-C') continue;
+            const left = directoryChangeLeaves('git -C', [args[k + 1] ?? ''], false);
             if (left !== null) {
                 return blockLocal(
-                    `Blocked: \`${left} ${sub}\` runs git outside this checkout, where it falls back to --no-index ` +
+                    `Blocked: \`${left} diff\` runs git outside this checkout, where it falls back to --no-index ` +
                         'and prints files an in-tree operand check cannot see. It is the shell\'s `cd DIR && git diff`. ' +
-                        `Run git ${sub} from the checkout and name the paths.` +
-                        (linking ? ' This line also runs ln, mv or cp, which can turn a folder into a link out of the checkout: run those in a call of their own.' : '')
+                        'Run git diff from the checkout and name the paths.'
                 );
             }
         }
@@ -1844,7 +1872,9 @@ function checkSegment(words, state) {
                 const chdirTarget =
                     a === '-C' || a === '--chdir' ? (w[k + 1] ?? '') : a.startsWith('--chdir=') ? a.slice(8) : undefined;
                 if (chdirTarget !== undefined && state.leftCheckout === undefined) {
-                    const left = directoryChangeLeaves(`env ${a}`, [chdirTarget], false, state.linking);
+                    const left = state.linking
+                        ? `env ${a} ${chdirTarget}`
+                        : directoryChangeLeaves(`env ${a}`, [chdirTarget], false);
                     if (left !== null) state = Object.assign(Object.create(state), { leftCheckout: left });
                 }
                 if (['-u', '--unset', '-C', '--chdir', '-a', '--argv0'].includes(a)) {
@@ -1886,17 +1916,7 @@ function checkSegment(words, state) {
         // wrapper (`nice taskset -c 0 git log`) below, and a command name made
         // only of wildcards in the wrapper's command position (`nice * diff`)
         // is refused above.
-        let idx = cmd === 'sudo' ? sudoTarget(w) : wrapperTarget(w);
-        // wrapperTarget() reads a -v anywhere in `command ...` as the lookup form, so
-        // `command -p printf -v HOME 1` looks like a lookup. Only command's own leading
-        // options decide; its target is the first word after them.
-        if (cmd === 'command' && idx === -1) {
-            let k = 1;
-            while (k < w.length && /^-[a-zA-Z]+$/.test(w[k]) && !/[vV]/.test(w[k])) k++;
-            if (w[k] === '--') k++;
-            else if (/^-[a-zA-Z]+$/.test(w[k] ?? '')) k = w.length; // `command -v NAME` is a lookup
-            if (k < w.length) idx = k;
-        }
+        const idx = cmd === 'sudo' ? sudoTarget(w) : wrapperTarget(w);
         for (const x of w.slice(1, idx === -1 ? w.length : idx)) if (isAssignment(x)) assign(x);
         if (idx === -1) return checkCodeEnv(Object.keys(inlineEnv));
         // Any xargs on the way to the real command counts, so an outer wrapper
@@ -1920,7 +1940,10 @@ function checkSegment(words, state) {
     // A directory change that may leave the checkout; the git, node or npm
     // after it is refused below (see directoryChangeLeaves()).
     if (CHDIR.has(cmd) && state.leftCheckout === undefined) {
-        const left = directoryChangeLeaves(cmd, args, state.cdpath || 'CDPATH' in inlineEnv || 'CDPATH' in process.env, state.linking);
+        // On a line that runs ln, mv or cp, the folder may be a link out of the checkout by now.
+        const left = state.linking
+            ? [cmd, ...args].join(' ')
+            : directoryChangeLeaves(cmd, args, state.cdpath || 'CDPATH' in inlineEnv || 'CDPATH' in process.env);
         if (left !== null) state.leftCheckout = left;
     }
     // `let NAME=1` assigns NAME, with no NAME=value word.
@@ -1930,29 +1953,17 @@ function checkSegment(words, state) {
     }
 
     // Builtins that assign a variable named by an operand rather than by a
-    // `NAME=value` word. Every operand of read, mapfile, readarray and getopts is
-    // checked, option values included (`read -p HOME x` is refused too): only
-    // over-refusing is guessed at.
-    if (['read', 'mapfile', 'readarray', 'getopts'].includes(cmd)) {
-        for (const a of args) {
-            const refusal = checkAssignedName(a, `${cmd} ${a}`);
-            if (refusal) return refusal;
-        }
-    }
-    // `printf -v NAME` (or `-vNAME`) assigns NAME the formatted text.
-    if (cmd === 'printf') {
-        for (let k = 0; k < args.length; k++) {
-            if (args[k] === '--' || !args[k].startsWith('-')) break;
-            const named = args[k] === '-v' ? args[k + 1] : args[k].startsWith('-v') ? args[k].slice(2) : undefined;
-            if (named === undefined) continue;
-            const refusal = checkAssignedName(named, `printf -v ${named}`);
-            if (refusal) return refusal;
-        }
-    }
-    // `for NAME in ...` and `select NAME in ...` assign NAME before the body runs.
-    if ((cmd === 'for' || cmd === 'select') && args.length) {
-        const refusal = checkAssignedName(args[0], `${cmd} ${args[0]}`);
+    // `NAME=value` word (see assignedNames()), and the subscript of an operand
+    // such as `read a[HOME=1]`, which is arithmetic.
+    for (const [name, what] of assignedNames(cmd, args)) {
+        const refusal = checkAssignedName(name, what);
         if (refusal) return refusal;
+        const open = name.indexOf('[');
+        if (open !== -1) {
+            const text = name.includes(']') ? name : args.slice(args.indexOf(name)).join(' ');
+            const subscript = subscriptRefusal(text, open + 1, what);
+            if (subscript) return subscript;
+        }
     }
     // `for r in HOME` over a reference (`declare -n r`) points it at each word in turn.
     if (cmd === 'for' && args.length && loopsOverNameref(args[0], state.namerefs ?? new Set())) {
@@ -1960,15 +1971,6 @@ function checkSegment(words, state) {
             `Blocked: \`for ${args[0]}\` over a reference (\`declare -n\`) points it at each word in turn, so a later ` +
                 'assignment through it can change any variable. Use another loop variable.'
         );
-    }
-    // `wait -p NAME` (also `-pNAME`, `-fnp NAME`) assigns NAME the job's id, and leaves it unset with no job.
-    if (cmd === 'wait') {
-        for (const name of waitAssigns(args)) {
-            const refusal =
-                checkAssigned(name, `wait -p ${name}`) ??
-                (name.includes('[') ? subscriptRefusal(name, name.indexOf('[') + 1, `wait -p ${name}`) : null);
-            if (refusal) return refusal;
-        }
     }
 
     if (OPAQUE_WRAPPERS.has(cmd)) {
@@ -2027,8 +2029,8 @@ function checkSegment(words, state) {
                             `variable a later assignment through it changes. Name the whole target (\`${cmd} -n name=target\`).`
                     );
                 }
-                const refusal = checkAssigned(target, `${cmd} -n ${a}`);
-                if (refusal) return refusal;
+                const through = checkAssigned(target, `${cmd} -n ${a}`);
+                if (through) return through;
                 if (removesSettingsEnv(target)) return blockSettingsEnvOverwrite(`${cmd} -n ${a}`);
                 // `declare -n r=n; r=HOME=5` is arithmetic when n is an integer variable.
                 if (state.integers?.has(variableName(target))) return blockIntegerInput(`${cmd} -n ${a}`);
@@ -2067,7 +2069,14 @@ function checkSegment(words, state) {
         return checkGh(args, envRepo);
     }
     if (cmd === 'git') {
-        const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {}, state.linking) ?? blockAfterDirectoryChange(cmd, state);
+        if (state.linking && gitChangesFolder(args)) {
+            return blockLocal(
+                'Blocked: `git -C DIR` on a line that also runs ln, mv or cp: DIR may have become a link out of the ' +
+                    "checkout by the time git runs, and git then reads that folder's repository and configuration, " +
+                    'which can make it run a program. Run ln, mv and cp in a call of their own.'
+            );
+        }
+        const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {}) ?? blockAfterDirectoryChange(cmd, state);
         if (refusal || !state.envCleared) return refusal;
         return blockLocal(
             'Blocked: `env -i` (`--ignore-environment`, a lone `-`) and `exec -c` run git without the GIT_CONFIG_* ' +
@@ -2122,31 +2131,33 @@ function checkSegment(words, state) {
 
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
-    const arithmetic = checkArithmeticAssignments(command) ?? checkExpansionArithmetic(command);
+    const arithmetic = checkArithmeticAssignments(command);
     if (arithmetic) return arithmetic;
+    // tokenize() reads a line holding an extended glob group both ways: Claude
+    // Code runs a command line by line, so after `shopt -s extglob` (or in a
+    // shell started with it on) `/usr/bin/g@(i)t push --force` runs git.
     const segments = tokenize(command);
-    // The search path may be set by any statement that spells it (`CDPATH=(/tmp)`,
-    // `export CDPATH=/tmp`, `declare CDPATH=...`), so the word alone sets it.
+    // A line that mentions CDPATH anywhere has a cd that searches it, whichever
+    // statement sets it (`export CDPATH=...`, `declare`, `readonly`, an array).
     if (command.includes('CDPATH')) state.cdpath = true;
     // With ln, mv or cp on the line a folder may have become a link out of the
-    // checkout, so every directory change counts as leaving it. Kept on the
-    // state so a substitution sees it: `ln -s /tmp t; x="$(cd t && git log -1)"`.
+    // checkout, so every cd, pushd, popd and `git -C` counts as leaving it. Kept
+    // on the state so a substitution sees it: `ln -s /tmp t; x="$(cd t && git log -1)"`.
     state.linking = Boolean(state.linking) || mentionsLink(command, segments);
+    const expansion = expansionArithmeticRefusal(command);
+    if (expansion) return expansion;
     // Integer variables, `[[ ]]` number tests, array element 0, subscripts,
     // values that hold an assigning expression, arrays filled from an expansion
     // and descriptor variables. The names are kept on the state too, so a
     // substitution sees them: `declare -i n; x="$(read n; git log -1)"`.
     state.integers = integerNames(segments, state.integers);
     state.namerefs = namerefNames(segments, state.namerefs);
-    const assigned = checkAssignedArithmetic(command, segments, state.integers);
+    const assigned = assignedArithmeticRefusal(command, segments, state.integers);
     if (assigned) return assigned;
     for (const sub of extractSubstitutions(command)) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
-    // tokenize() reads a line holding an extended glob group both ways: Claude
-    // Code runs a command line by line, so after `shopt -s extglob` (or in a
-    // shell started with it on) `/usr/bin/g@(i)t push --force` runs git.
     for (const words of segments) {
         const r = checkSegment(words, state);
         if (r) return r;
