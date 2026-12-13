@@ -55,6 +55,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Repeated failed sign-ins to the API documentation, to uploaded files and to
+  the OpenID Connect account-link routes, and requests to the calendar (CalDAV)
+  settings API, are now rate-limited per address like the rest of the API.
+  Signed-in use is not throttled.
 - Moving a task out of a shared project from a calendar app (CalDAV) or with
   a spreadsheet import, or undoing an import that had moved it, now takes
   away the access the project's collaborators had to the task and its

@@ -494,7 +494,29 @@ const mfaLimiter = rateLimit({
     },
 });
 
+// Signed-in routes outside the /api limiters (API docs) or mounted under a
+// path they already cover (OIDC account links). Only refused requests
+// count, per address, so signed-in use is never throttled.
+const authFailureLimiter = rateLimit({
+    store: createRateLimitStore('auth-failures'),
+    windowMs: rateLimitConfig.auth.windowMs,
+    max: rateLimitConfig.bearerFailure.max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: skipInTest,
+    skipSuccessfulRequests: true,
+    requestWasSuccessful: (req, res) => res.statusCode !== 401,
+    keyGenerator: (req) => ipKeyGenerator(req.ip),
+    handler: (req, res) => {
+        res.status(429).json({
+            error: 'Too many failed authentication attempts',
+            retryAfter: retryAfterSeconds(req),
+        });
+    },
+});
+
 module.exports = {
+    authFailureLimiter,
     caldavAuthLimiter,
     authLimiter,
     oidcLimiter,

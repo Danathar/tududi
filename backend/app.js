@@ -391,8 +391,8 @@ const { uploadsLimiter } = require('./middleware/rateLimiter');
 const registerUploadsStatic = (basePath) => {
     app.use(
         `${basePath}/uploads`,
-        requireAuth,
         uploadsLimiter,
+        requireAuth,
         uploadsAccessControl,
         express.static(config.uploadPath, {
             redirect: false,
@@ -484,12 +484,17 @@ if (config.swagger.enabled) {
         },
     };
     // Expose on /api-docs, protected by authentication
-    app.use('/api-docs', requireAuth, swaggerUi.serve);
-    app.get('/api-docs/swagger.json', requireAuth, (req, res) =>
-        res.json(swaggerSpec)
+    const { authFailureLimiter } = require('./middleware/rateLimiter');
+    app.use('/api-docs', authFailureLimiter, requireAuth, swaggerUi.serve);
+    app.get(
+        '/api-docs/swagger.json',
+        authFailureLimiter,
+        requireAuth,
+        (req, res) => res.json(swaggerSpec)
     );
     app.get(
         '/api-docs',
+        authFailureLimiter,
         requireAuth,
         swaggerUi.serveFiles(swaggerSpec, swaggerUiOptions),
         swaggerUi.setup(swaggerSpec, swaggerUiOptions)
