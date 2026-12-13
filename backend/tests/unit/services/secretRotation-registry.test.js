@@ -35,6 +35,7 @@ const WRITERS = {
     ],
     'modules/calendar-feeds/service.js': ['calendar_feeds.url_encrypted'],
     'modules/mfa/service.js': ['user_mfa.secret_encrypted'],
+    'modules/oauth/service.js': ['oauth_clients.client_secret'],
     'modules/oidc/configService.js': ['settings.oidc_config'],
     'modules/push/vapid.js': ['settings.vapid_keys'],
     'modules/users/service.js': ['users.ai_api_key'],
