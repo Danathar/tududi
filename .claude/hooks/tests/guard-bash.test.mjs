@@ -89,6 +89,20 @@ const allowed = [
     'printf --help; git log -1',
     'printf --PATH; git log -1',
     'printf -vout; git log -1',
+    // wait -p, integer variables, number tests, descriptor variables, array
+    // elements and namerefs that name nothing git takes are ordinary work.
+    'wait -n; git log -1',
+    'wait -p job; git log -1',
+    'declare -i n=1; n=n+1; git log -1',
+    'echo "${x:-HOME}"; git log -1',
+    'echo $[ 1 + 2 ]; git log -1',
+    '[[ 1 -eq 1 ]] && git log -1',
+    'exec {fd}>/dev/null; git log -1',
+    'arr[0]=1; git log -1',
+    'declare -n r=out; r=1; git log -1',
+    'command -v git',
+    'command -p printf -v out 1; git log -1',
+    'cp README.md /tmp/x; git log -1',
     'gh api graphql -f query=\'query($o:String!){ repository(owner:$o,name:"tududi"){ id } }\' -f o=Danathar',
     'gh discussion list --repo chrisvel/tududi',
     'gh auth status',
@@ -702,6 +716,28 @@ const blockedLocal = [
     ['(( --PATH )); git log -1', 'PATH'],
     [': $(( XDG_CONFIG_HOME = 1 )); git log -p -1', 'XDG_CONFIG_HOME'],
     ['for (( HOME = 0; HOME < 1; HOME++ )); do git log -1; done', 'HOME'],
+    // More ways bash assigns a name with no NAME=value word: wait -p, the legacy
+    // $[ ] arithmetic, a substring offset or length, a value given to an integer
+    // variable, a [[ ]] number test, a descriptor variable, element 0 of an
+    // array, a nameref, and printf -v behind command's own options.
+    ['wait -pHOME; git log -p', 'HOME'],
+    ['wait -n -p GIT_CONFIG_COUNT; git log -p', 'GIT_CONFIG'],
+    ['echo $[ PATH = 1 ]; git log -1', 'PATH'],
+    ['echo "${x:0:PATH=1}"; git log -1', 'PATH'],
+    ['typeset -i n; n=XDG_CONFIG_HOME=1; git log -p', 'XDG_CONFIG_HOME'],
+    ['local -i n=GIT_CONFIG_COUNT=0; git log -p', 'GIT_CONFIG'],
+    ['[[ 1 -ne PATH=2 ]]; git log -1', 'PATH'],
+    ['exec {XDG_CONFIG_HOME}>/dev/null; git log -p', 'XDG_CONFIG_HOME'],
+    ['HOME[0]=/tmp; git log -p', 'HOME'],
+    ['declare -n r=PATH; r=/tmp; git log -1', 'PATH'],
+    ['command -p printf -v PATH 1; git log -1', 'PATH'],
+    // $PWD, $OLDPWD and $TMPDIR expand to a path outside the checkout as $HOME does.
+    ['git diff -- "${TMPDIR}/x" README.md', 'names a file under the home folder'],
+    ['git diff -- $OLDPWD README.md', 'names a file under the home folder'],
+    // With ln, mv or cp on the line, a folder may be a link out by the time cd or git -C follows it.
+    ['cp -P out tests && cd tests && git log -1', 'This line also runs ln, mv or cp'],
+    ['mv out tests && git -C tests log -p', 'on a line that also runs ln, mv or cp'],
+    ['ln -s /tmp t && git -Ct log -1', 'on a line that also runs ln, mv or cp'],
     // A cd that may leave the checkout moves git where its operand checks no longer hold:
     // git then runs outside any repository and falls back to --no-index.
     ['cd /tmp && git diff -- x .env', 'may move the shell out of this checkout'],

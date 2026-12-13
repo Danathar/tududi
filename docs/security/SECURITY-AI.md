@@ -81,7 +81,8 @@ The guard also refuses git, node and npm when an earlier call's `cd` left the
 shell outside the checkout, or in a directory that cannot be resolved; run
 `cd "$CLAUDE_PROJECT_DIR"` as a Bash call of its own first. And it refuses a
 `git diff` word that starts with the home folder (`~`, `~name`, `$HOME`,
-`${HOME}`), which the shell expands to a path outside the checkout. It refuses
+`${HOME}`) or with `$PWD`, `$OLDPWD` or `$TMPDIR`, which the shell expands to a
+path outside the checkout (`"$PWD/../x"`). It refuses
 any other `git diff` operand that resolves outside the checkout too, such as a
 full path elsewhere (`/dev/null` included), a `..` path that climbs out, or a path
 through a symlink that points out, since git diff then prints it as a plain
@@ -90,7 +91,16 @@ start with `-`. That includes the word after `-S` or `-G`, so attach search text
 that looks like an outside path (`-S/api/v1`). A relative path is read
 from the project root, so `../x` typed in a subfolder is refused even when it
 would stay inside. If the project root cannot be resolved, a `git diff` with an
-operand is refused.
+operand is refused. On a line that also runs `ln`, `mv` or `cp`, every `cd`,
+`pushd` or `popd` counts as leaving the checkout and `git -C` is refused, since
+those can turn a folder into a link out of it first.
+
+The guard refuses `HOME`, `PATH`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` name
+assigned without a `NAME=value` word, too: `read`, `printf -v`, `let`, `(( ))`,
+`wait -p`, `$[ ]` arithmetic, a substring offset or length, a value given to a
+`declare -i` variable, a `[[ ]]` number test, a descriptor variable
+(`exec {HOME}>/dev/null`), element 0 (`PATH[0]=x`), a nameref
+(`declare -n r=HOME`) and `command -p printf -v`.
 
 The guard reads a command line through `.claude/hooks/shell-reader.mjs`, which
 splits words, resolves quotes, `$'...'`, braces, wildcards and wrappers the way
