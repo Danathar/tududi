@@ -133,6 +133,48 @@ describe('moving a task out of a shared project', () => {
 
             await expectMateLostAccess([task, subtask]);
         });
+
+        // Only a move takes the access back: a PUT that leaves the task in
+        // its shared project (an edit from the client) keeps the share,
+        // including the share's rows for the task and its subtask.
+        it('keeps the access when the PUT leaves the task in its project', async () => {
+            const { task, subtask } = await createTaskWithSubtask(shared);
+            await shareWithMate(shared);
+            expect((await mateAgent.get(`/api/task/${task.uid}`)).status).toBe(
+                200
+            );
+            const mateRows = () =>
+                Permission.count({
+                    where: {
+                        user_id: mate.id,
+                        resource_type: 'task',
+                        resource_uid: [task.uid, subtask.uid],
+                    },
+                });
+            expect(await mateRows()).toBe(2);
+
+            const auth =
+                'Basic ' +
+                Buffer.from(`${owner.email}:password123`).toString('base64');
+            const put = await request(app)
+                .put(
+                    `/caldav/${ENC(owner.email)}/projects/${ENC(shared.uid)}/${task.uid}.ics`
+                )
+                .set('Authorization', auth)
+                .set('Content-Type', 'text/calendar')
+                .send(vtodo(task.uid, 'Renamed task'));
+            expect(put.status).toBe(204);
+            await task.reload();
+            expect(task.name).toBe('Renamed task');
+            expect(task.project_id).toBe(shared.id);
+
+            expect(await mateRows()).toBe(2);
+            for (const t of [task, subtask]) {
+                expect((await mateAgent.get(`/api/task/${t.uid}`)).status).toBe(
+                    200
+                );
+            }
+        });
     });
 
     describe('through a spreadsheet import', () => {
