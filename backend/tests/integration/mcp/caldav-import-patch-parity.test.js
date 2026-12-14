@@ -14,7 +14,7 @@
 
 const request = require('supertest');
 const app = require('../../../app');
-const { Task, TaskEvent, sequelize } = require('../../../models');
+const { Task, TaskEvent, ImportJob, sequelize } = require('../../../models');
 const { createTestUser } = require('../../helpers/testUtils');
 const { createApiToken } = require('../../../modules/users/apiTokenService');
 const {
@@ -394,10 +394,38 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
             );
             expect(commit.status).toBe(200);
             // A long import closes subtasks well after committed_at.
+            await ImportJob.update(
+                { committed_at: new Date(Date.now() - 60_000) },
+                { where: { uid: job.uid } }
+            );
+
+            const undo = await agent.post(`/api/imports/${job.uid}/undo`);
+            expect(undo.status).toBe(200);
+            expect(undo.body.kept_changed).toBe(0);
+            expect((await Task.findByPk(child.id)).status).toBe(
+                Task.STATUS.NOT_STARTED
+            );
+        });
+
+        it('undo keeps a cascaded subtask the user edited afterwards', async () => {
+            const parent = await createTask({}, Task.STATUS.NOT_STARTED);
+            const child = await Task.findOne({
+                where: { parent_task_id: parent.id },
+            });
+
+            const { agent, job, commit } = await importCsv(
+                `UID,Name,Status\n${parent.uid},${parent.name},Done\n`
+            );
+            expect(commit.status).toBe(200);
+            await ImportJob.update(
+                { committed_at: new Date(Date.now() - 60_000) },
+                { where: { uid: job.uid } }
+            );
             await sequelize.query(
-                'UPDATE tasks SET updated_at = :late WHERE id = :id',
+                'UPDATE tasks SET status = :s, updated_at = :late WHERE id = :id',
                 {
                     replacements: {
+                        s: Task.STATUS.IN_PROGRESS,
                         late: new Date(Date.now() + 60_000).toISOString(),
                         id: child.id,
                     },
@@ -406,9 +434,9 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
 
             const undo = await agent.post(`/api/imports/${job.uid}/undo`);
             expect(undo.status).toBe(200);
-            expect(undo.body.kept_changed).toBe(0);
+            expect(undo.body.kept_changed).toBe(1);
             expect((await Task.findByPk(child.id)).status).toBe(
-                Task.STATUS.NOT_STARTED
+                Task.STATUS.IN_PROGRESS
             );
         });
 

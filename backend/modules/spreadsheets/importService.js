@@ -603,6 +603,7 @@ async function recordCascadedSubtasks(task, snapshot, result) {
         attributes: ['id', 'status', 'completed_at'],
     });
     const byId = new Map(now.map((c) => [c.id, c]));
+    const cascadedAt = new Date().toISOString();
     let changed = false;
     for (const before of snapshot) {
         const after = byId.get(before.id);
@@ -613,11 +614,13 @@ async function recordCascadedSubtasks(task, snapshot, result) {
         ) {
             continue;
         }
-        // cascaded: written after the import's transaction, possibly well
-        // after committed_at, so undo must not read that as a later edit.
+        // cascaded_at: the cascade writes after the import's transaction,
+        // possibly well after committed_at, so undo measures later edits
+        // from here rather than from committed_at.
         result.updated.push({
             id: before.id,
             cascaded: true,
+            cascaded_at: cascadedAt,
             before: {
                 status: before.status,
                 completed_at: before.completed_at,
@@ -717,10 +720,10 @@ async function undoWrites(user, job) {
         }
         // Edited since the import: putting the old values back would throw
         // that work away.
-        if (
-            !entry.cascaded &&
-            new Date(task.updated_at).getTime() > committedAt + 5000
-        ) {
+        const editBaseline = entry.cascaded_at
+            ? new Date(entry.cascaded_at).getTime()
+            : committedAt;
+        if (new Date(task.updated_at).getTime() > editBaseline + 5000) {
             kept++;
             continue;
         }
