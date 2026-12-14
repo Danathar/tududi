@@ -319,7 +319,7 @@ async function commit(user, uid, options) {
     try {
         const outcome = await writePlan(user, job, plan);
         await revokeSharesOfMovedTasks(outcome.moves);
-        await afterCommit(user, outcome.followUps);
+        await afterCommit(job, user, outcome);
         return {
             uid: job.uid,
             counts: outcome.result.counts,
@@ -509,7 +509,9 @@ async function writePlan(user, job, plan) {
         );
     });
 
-    return { result, followUps, moves };
+    // Every task the file has a row for, new or existing.
+    const ownTaskIds = plan.rows.filter((r) => r.taskId).map((r) => r.taskId);
+    return { result, followUps, moves, ownTaskIds };
 }
 
 // A task the import moved out of a project loses the access that project's
@@ -524,18 +526,27 @@ async function revokeSharesOfMovedTasks(moves) {
 
 // Task history and assignment notices, written once the import is in.
 // They are what the task API records for the same changes.
-async function afterCommit(user, followUps) {
+async function afterCommit(job, user, { followUps, result, ownTaskIds }) {
+    let cascaded = false;
     for (const { task, previousAssignee, history, statusChange } of followUps) {
         try {
             // Subtasks follow the parent's status, as through PATCH. They
             // belong to the task's owner.
+            // A subtask with a row of its own keeps what the file says. The
+            // others are recorded in the job's result, so undo can put
+            // them back with their parent.
             if (statusChange) {
+                const snapshot = await subtaskSnapshot(task, ownTaskIds);
                 await handleParentChildOnStatusChange(
                     task,
                     statusChange.from,
                     statusChange.to,
-                    task.user_id
+                    task.user_id,
+                    ownTaskIds
                 );
+                if (await recordCascadedSubtasks(task, snapshot, result)) {
+                    cascaded = true;
+                }
             }
             if (history) {
                 await logTaskChanges(
@@ -553,6 +564,60 @@ async function afterCommit(user, followUps) {
             logError('Import follow-up failed for a task', error);
         }
     }
+    if (cascaded) {
+        try {
+            await ImportJob.update({ result }, { where: { id: job.id } });
+        } catch (error) {
+            logError('Import could not record its subtask changes', error);
+        }
+    }
+}
+
+async function subtaskSnapshot(task, ownTaskIds) {
+    const children = await Task.findAll({
+        where: {
+            parent_task_id: task.id,
+            user_id: task.user_id,
+            id: { [Op.notIn]: ownTaskIds },
+        },
+        attributes: ['id', 'status', 'completed_at'],
+    });
+    return children.map((c) => ({
+        id: c.id,
+        status: c.status,
+        completed_at: c.completed_at,
+    }));
+}
+
+// Adds each subtask the cascade changed to result.updated, so undo restores
+// it. Returns whether any changed.
+async function recordCascadedSubtasks(task, snapshot, result) {
+    if (snapshot.length === 0) return false;
+    const now = await Task.findAll({
+        where: { id: snapshot.map((s) => s.id) },
+        attributes: ['id', 'status', 'completed_at'],
+    });
+    const byId = new Map(now.map((c) => [c.id, c]));
+    let changed = false;
+    for (const before of snapshot) {
+        const after = byId.get(before.id);
+        if (
+            !after ||
+            (after.status === before.status &&
+                String(after.completed_at) === String(before.completed_at))
+        ) {
+            continue;
+        }
+        result.updated.push({
+            id: before.id,
+            before: {
+                status: before.status,
+                completed_at: before.completed_at,
+            },
+        });
+        changed = true;
+    }
+    return changed;
 }
 
 async function projectUids(result, plan) {

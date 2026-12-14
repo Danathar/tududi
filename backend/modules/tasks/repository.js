@@ -1,3 +1,4 @@
+const { Op } = require('sequelize');
 const { Task, TaskAttachment } = require('../../models');
 const { deleteAttachmentFiles } = require('../../utils/attachment-utils');
 
@@ -133,13 +134,17 @@ class TaskRepository {
         parentTaskId,
         userId,
         updates,
-        extraWhere = {}
+        extraWhere = {},
+        excludeIds = []
     ) {
         return await this.model.update(updates, {
             where: {
                 parent_task_id: parentTaskId,
                 user_id: userId,
                 ...extraWhere,
+                ...(excludeIds.length
+                    ? { id: { [Op.notIn]: excludeIds } }
+                    : {}),
             },
         });
     }

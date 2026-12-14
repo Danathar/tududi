@@ -307,5 +307,69 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
                 ).toEqual([]);
             }
         );
+
+        async function importCsv(csvText) {
+            const agent = request.agent(app);
+            await agent
+                .post('/api/login')
+                .send({ email: user.email, password: 'password123' });
+            const upload = await agent
+                .post('/api/imports')
+                .attach('file', Buffer.from(csvText, 'utf8'), 'edit.csv');
+            expect(upload.status).toBe(201);
+            const job = upload.body;
+            const commit = await agent
+                .post(`/api/imports/${job.uid}/commit`)
+                .send({
+                    sheet: 0,
+                    header_row: job.sheets[0].header_row,
+                    mapping: job.sheets[0].suggested_mapping,
+                    target: { mode: 'column' },
+                    hierarchy: 'auto',
+                    date_order: 'auto',
+                });
+            return { agent, job, commit };
+        }
+
+        it('undo puts back subtasks the parent cascade closed', async () => {
+            const parent = await createTask({}, Task.STATUS.NOT_STARTED);
+            const child = await Task.findOne({
+                where: { parent_task_id: parent.id },
+            });
+
+            const { agent, job, commit } = await importCsv(
+                `UID,Name,Status\n${parent.uid},${parent.name},Done\n`
+            );
+            expect(commit.status).toBe(200);
+            expect((await Task.findByPk(child.id)).status).toBe(
+                Task.STATUS.DONE
+            );
+
+            const undo = await agent.post(`/api/imports/${job.uid}/undo`);
+            expect(undo.status).toBe(200);
+            const restoredParent = await Task.findByPk(parent.id);
+            const restoredChild = await Task.findByPk(child.id);
+            expect(restoredParent.status).toBe(Task.STATUS.NOT_STARTED);
+            expect(restoredChild.status).toBe(Task.STATUS.NOT_STARTED);
+            expect(restoredChild.completed_at).toBeNull();
+        });
+
+        it('a subtask row in the file keeps the status the file gives it', async () => {
+            const parent = await createTask({}, Task.STATUS.NOT_STARTED);
+            const child = await Task.findOne({
+                where: { parent_task_id: parent.id },
+            });
+
+            const { commit } = await importCsv(
+                `UID,Name,Status\n${parent.uid},${parent.name},Done\n${child.uid},${child.name},Not started\n`
+            );
+            expect(commit.status).toBe(200);
+            expect((await Task.findByPk(parent.id)).status).toBe(
+                Task.STATUS.DONE
+            );
+            expect((await Task.findByPk(child.id)).status).toBe(
+                Task.STATUS.NOT_STARTED
+            );
+        });
     });
 });

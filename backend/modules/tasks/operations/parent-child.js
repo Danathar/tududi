@@ -7,7 +7,7 @@ const { logError } = require('../../../services/logService');
 // done keep their completed_at. Otherwise reopening the parent would later
 // reset them to not started and the cancelled state would be lost. A done
 // subtask with no completed_at gets one, so every completed subtask is dated.
-async function completeAllSubtasks(parentTaskId, userId) {
+async function completeAllSubtasks(parentTaskId, userId, excludeIds = []) {
     try {
         const result = await taskRepository.updateChildrenWithConditions(
             parentTaskId,
@@ -29,7 +29,8 @@ async function completeAllSubtasks(parentTaskId, userId) {
                     },
                     { status: Task.STATUS.DONE, completed_at: null },
                 ],
-            }
+            },
+            excludeIds
         );
         return result[0] > 0;
     } catch (error) {
@@ -38,7 +39,7 @@ async function completeAllSubtasks(parentTaskId, userId) {
     }
 }
 
-async function cancelAllSubtasks(parentTaskId, userId) {
+async function cancelAllSubtasks(parentTaskId, userId, excludeIds = []) {
     try {
         const result = await taskRepository.updateChildrenWithConditions(
             parentTaskId,
@@ -54,7 +55,8 @@ async function cancelAllSubtasks(parentTaskId, userId) {
                         Task.STATUS.CANCELLED,
                     ],
                 },
-            }
+            },
+            excludeIds
         );
         return result[0] > 0;
     } catch (error) {
@@ -63,7 +65,7 @@ async function cancelAllSubtasks(parentTaskId, userId) {
     }
 }
 
-async function uncancelAllSubtasks(parentTaskId, userId) {
+async function uncancelAllSubtasks(parentTaskId, userId, excludeIds = []) {
     try {
         const result = await taskRepository.updateChildrenWithConditions(
             parentTaskId,
@@ -75,7 +77,8 @@ async function uncancelAllSubtasks(parentTaskId, userId) {
                 status: {
                     [Op.in]: [Task.STATUS.CANCELLED],
                 },
-            }
+            },
+            excludeIds
         );
         return result[0] > 0;
     } catch (error) {
@@ -84,7 +87,7 @@ async function uncancelAllSubtasks(parentTaskId, userId) {
     }
 }
 
-async function undoneAllSubtasks(parentTaskId, userId) {
+async function undoneAllSubtasks(parentTaskId, userId, excludeIds = []) {
     try {
         const result = await taskRepository.updateChildrenWithConditions(
             parentTaskId,
@@ -97,7 +100,8 @@ async function undoneAllSubtasks(parentTaskId, userId) {
                 status: {
                     [Op.in]: [Task.STATUS.DONE],
                 },
-            }
+            },
+            excludeIds
         );
         return result[0] > 0;
     } catch (error) {
@@ -110,7 +114,10 @@ async function handleParentChildOnStatusChange(
     task,
     oldStatus,
     newStatus,
-    userId
+    userId,
+    // Subtasks the caller has already written itself (an import row of
+    // their own); the cascade leaves them alone.
+    excludeIds = []
 ) {
     let parentChildLogicExecuted = false;
 
@@ -129,17 +136,29 @@ async function handleParentChildOnStatusChange(
 
     if (task.Subtasks && task.Subtasks.length > 0) {
         if (newStatus === Task.STATUS.DONE) {
-            const subtasksUpdated = await completeAllSubtasks(task.id, userId);
+            const subtasksUpdated = await completeAllSubtasks(
+                task.id,
+                userId,
+                excludeIds
+            );
             if (subtasksUpdated) {
                 parentChildLogicExecuted = true;
             }
         } else if (newStatus === Task.STATUS.CANCELLED) {
-            const subtasksUpdated = await cancelAllSubtasks(task.id, userId);
+            const subtasksUpdated = await cancelAllSubtasks(
+                task.id,
+                userId,
+                excludeIds
+            );
             if (subtasksUpdated) {
                 parentChildLogicExecuted = true;
             }
         } else if (oldStatus === Task.STATUS.DONE || oldStatus === 'done') {
-            const subtasksUpdated = await undoneAllSubtasks(task.id, userId);
+            const subtasksUpdated = await undoneAllSubtasks(
+                task.id,
+                userId,
+                excludeIds
+            );
             if (subtasksUpdated) {
                 parentChildLogicExecuted = true;
             }
@@ -147,7 +166,11 @@ async function handleParentChildOnStatusChange(
             oldStatus === Task.STATUS.CANCELLED ||
             oldStatus === 'cancelled'
         ) {
-            const subtasksUpdated = await uncancelAllSubtasks(task.id, userId);
+            const subtasksUpdated = await uncancelAllSubtasks(
+                task.id,
+                userId,
+                excludeIds
+            );
             if (subtasksUpdated) {
                 parentChildLogicExecuted = true;
             }
