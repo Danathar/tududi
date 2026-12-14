@@ -18,6 +18,7 @@ const { Task, TaskEvent, ImportJob, sequelize } = require('../../../models');
 const { createTestUser } = require('../../helpers/testUtils');
 const { createApiToken } = require('../../../modules/users/apiTokenService');
 const {
+    STATUS_TUDUDI_TO_ICAL,
     tududiToIcalPriority,
 } = require('../../../modules/caldav/icalendar/field-mappings');
 
@@ -129,12 +130,6 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
             .send(body);
     }
 
-    const STATUS_LINES = {
-        [Task.STATUS.NOT_STARTED]: 'NEEDS-ACTION',
-        [Task.STATUS.DONE]: 'COMPLETED',
-        [Task.STATUS.CANCELLED]: 'CANCELLED',
-    };
-
     function icalUtc(date) {
         return date
             .toISOString()
@@ -158,7 +153,7 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
             `UID:${task.uid}`,
             `SUMMARY:${next.name}`,
             `DESCRIPTION:${next.note}`,
-            `STATUS:${STATUS_LINES[next.status]}`,
+            `STATUS:${STATUS_TUDUDI_TO_ICAL[next.status]}`,
         ];
         // A calendar app echoes the PRIORITY it was served; a task without
         // one is served without the property.

@@ -319,7 +319,10 @@ Task responses include `is_blocked` and `blocked_by_count`. Names of blockers co
     - Reopening a done parent reopens its done subtasks; un-cancelling a
       cancelled parent restores its cancelled subtasks
     - The same applies whether the status is changed in the web app or
-      through the MCP server (`update_task`, `complete_task`)
+      through the MCP server (`update_task`, `complete_task`), by a CalDAV
+      PUT, or by a spreadsheet import update row. CalDAV and import change
+      only the caller's own subtasks, and an import also skips subtasks that
+      have their own row in the file
     - Progress indicator shows "X of Y completed" for subtasks
 
 34. **Un-completing a task:**
