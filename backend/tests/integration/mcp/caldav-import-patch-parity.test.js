@@ -17,6 +17,9 @@ const app = require('../../../app');
 const { Task, TaskEvent } = require('../../../models');
 const { createTestUser } = require('../../helpers/testUtils');
 const { createApiToken } = require('../../../modules/users/apiTokenService');
+const {
+    tududiToIcalPriority,
+} = require('../../../modules/caldav/icalendar/field-mappings');
 
 // Columns a VTODO and an import row can both carry. Two dates match when they
 // are less than a minute apart (or both empty), so the two requests running a
@@ -157,6 +160,12 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
             `DESCRIPTION:${next.note}`,
             `STATUS:${STATUS_LINES[next.status]}`,
         ];
+        // A calendar app echoes the PRIORITY it was served; a task without
+        // one is served without the property.
+        const priority = tududiToIcalPriority(task.priority);
+        if (priority !== null) {
+            lines.push(`PRIORITY:${priority}`);
+        }
         if (next.status === Task.STATUS.DONE) {
             lines.push(`COMPLETED:${icalUtc(new Date())}`);
         }
