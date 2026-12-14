@@ -55,6 +55,13 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Editing a task from a calendar app (CalDAV), or updating it with a
+  spreadsheet import, now does what editing it on the website does. A welcome
+  example you change this way becomes your own task, so "remove the examples"
+  no longer deletes it. Completing or cancelling a parent task this way now
+  completes or cancels its subtasks, and a calendar edit now appears in the
+  task history. A new test makes the same edit through the website, a calendar
+  app and an import, and requires the results to match.
 - Repeated failed sign-ins to the API documentation, to uploaded files and to
   the OpenID Connect account-link routes, and requests to the calendar (CalDAV)
   settings API, are now rate-limited per address like the rest of the API.

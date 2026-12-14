@@ -36,6 +36,9 @@ const { setTagsAndTouch } = require('../tasks/operations/tags');
 const { captureOldValues, logTaskChanges } = require('../tasks/utils/logging');
 const { notifyAssignee } = require('../tasks/operations/assignment');
 const {
+    handleParentChildOnStatusChange,
+} = require('../tasks/operations/parent-child');
+const {
     dueDateTimeToUTC,
     dateStringToUTC,
 } = require('../../utils/timezone-utils');
@@ -316,7 +319,7 @@ async function commit(user, uid, options) {
     try {
         const outcome = await writePlan(user, job, plan);
         await revokeSharesOfMovedTasks(outcome.moves);
-        await afterCommit(user, outcome.followUps);
+        await afterCommit(job, user, outcome);
         return {
             uid: job.uid,
             counts: outcome.result.counts,
@@ -433,6 +436,10 @@ async function writePlan(user, job, plan) {
             if (parentId !== undefined && parentId !== task.id) {
                 attrs.parent_task_id = parentId;
             }
+            // An example from the welcome screen becomes the user's own task
+            // the first time they change anything about it, same as
+            // PATCH /api/task/:uid.
+            if (task.example_of) attrs.example_of = null;
             // Someone else's task changed through a shared project: its
             // owner's webhooks hear about it as they would from the app.
             await task.update(attrs, {
@@ -464,6 +471,11 @@ async function writePlan(user, job, plan) {
             followUps.push({
                 task,
                 previousAssignee: before.assigned_to,
+                statusChange:
+                    row.body.status !== undefined &&
+                    task.status !== before.status
+                        ? { from: before.status, to: task.status }
+                        : undefined,
                 history: {
                     oldValues,
                     body: {
@@ -497,7 +509,9 @@ async function writePlan(user, job, plan) {
         );
     });
 
-    return { result, followUps, moves };
+    // Every task the file has a row for, new or existing.
+    const ownTaskIds = plan.rows.filter((r) => r.taskId).map((r) => r.taskId);
+    return { result, followUps, moves, ownTaskIds };
 }
 
 // A task the import moved out of a project loses the access that project's
@@ -510,11 +524,37 @@ async function revokeSharesOfMovedTasks(moves) {
     }
 }
 
-// Task history and assignment notices, written once the import is in.
-// They are what the task API records for the same changes.
-async function afterCommit(user, followUps) {
-    for (const { task, previousAssignee, history } of followUps) {
+// Follow-ups run once the import is in, as the task API runs them: task
+// history, assignment notices, and the subtask cascade for a status change.
+// The cascade also rewrites ImportJob.result so undo can restore the
+// subtasks it changed.
+async function afterCommit(job, user, { followUps, result, ownTaskIds }) {
+    let cascaded = false;
+    for (const { task, previousAssignee, history, statusChange } of followUps) {
         try {
+            // Subtasks follow the parent's status, as through PATCH: the
+            // importer's own subtasks only, since write access to a parent
+            // does not carry to subtasks someone else owns.
+            // A subtask with a row of its own keeps what the file says. The
+            // others are recorded in the job's result, so undo can put
+            // them back with their parent.
+            if (statusChange) {
+                const snapshot = await subtaskSnapshot(
+                    task,
+                    ownTaskIds,
+                    user.id
+                );
+                await handleParentChildOnStatusChange(
+                    task,
+                    statusChange.from,
+                    statusChange.to,
+                    user.id,
+                    ownTaskIds
+                );
+                if (await recordCascadedSubtasks(task, snapshot, result)) {
+                    cascaded = true;
+                }
+            }
             if (history) {
                 await logTaskChanges(
                     task,
@@ -531,6 +571,66 @@ async function afterCommit(user, followUps) {
             logError('Import follow-up failed for a task', error);
         }
     }
+    if (cascaded) {
+        try {
+            await ImportJob.update({ result }, { where: { id: job.id } });
+        } catch (error) {
+            logError('Import could not record its subtask changes', error);
+        }
+    }
+}
+
+async function subtaskSnapshot(task, ownTaskIds, userId) {
+    const children = await Task.findAll({
+        where: {
+            parent_task_id: task.id,
+            user_id: userId,
+            id: { [Op.notIn]: ownTaskIds },
+        },
+        attributes: ['id', 'status', 'completed_at'],
+    });
+    return children.map((c) => ({
+        id: c.id,
+        status: c.status,
+        completed_at: c.completed_at,
+    }));
+}
+
+// Adds each subtask the cascade changed to result.updated, so undo restores
+// it. Returns whether any changed.
+async function recordCascadedSubtasks(task, snapshot, result) {
+    if (snapshot.length === 0) return false;
+    const now = await Task.findAll({
+        where: { id: snapshot.map((s) => s.id) },
+        attributes: ['id', 'status', 'completed_at'],
+    });
+    const byId = new Map(now.map((c) => [c.id, c]));
+    const cascadedAt = new Date().toISOString();
+    let changed = false;
+    for (const before of snapshot) {
+        const after = byId.get(before.id);
+        if (
+            !after ||
+            (after.status === before.status &&
+                String(after.completed_at) === String(before.completed_at))
+        ) {
+            continue;
+        }
+        // cascaded_at: the cascade writes after the import's transaction,
+        // possibly well after committed_at, so undo measures later edits
+        // from here rather than from committed_at.
+        result.updated.push({
+            id: before.id,
+            cascaded: true,
+            cascaded_at: cascadedAt,
+            before: {
+                status: before.status,
+                completed_at: before.completed_at,
+            },
+        });
+        changed = true;
+    }
+    return changed;
 }
 
 async function projectUids(result, plan) {
@@ -622,7 +722,10 @@ async function undoWrites(user, job) {
         }
         // Edited since the import: putting the old values back would throw
         // that work away.
-        if (new Date(task.updated_at).getTime() > committedAt + 5000) {
+        const editBaseline = entry.cascaded_at
+            ? new Date(entry.cascaded_at).getTime()
+            : committedAt;
+        if (new Date(task.updated_at).getTime() > editBaseline + 5000) {
             kept++;
             continue;
         }

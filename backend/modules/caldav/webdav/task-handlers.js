@@ -11,6 +11,13 @@ const {
     placementOf,
     moveSubtasksWithParent,
 } = require('../../tasks/operations/subtasks');
+const {
+    handleParentChildOnStatusChange,
+} = require('../../tasks/operations/parent-child');
+const {
+    captureOldValues,
+    logTaskChanges,
+} = require('../../tasks/utils/logging');
 const { canReadTask, canWriteTask } = require('../access');
 const { STATUS_TUDUDI_TO_ICAL } = require('../icalendar/field-mappings');
 const { buildHref } = require('./utils');
@@ -206,10 +213,26 @@ async function handlePutTask(req, res) {
         let task;
         if (existingTask) {
             const oldProjectId = existingTask.project_id;
+            const oldValues = captureOldValues(existingTask);
             const placementBefore = placementOf(existingTask);
+            // An example from the welcome screen becomes the user's own task
+            // the first time they change anything about it, same as
+            // PATCH /api/task/:uid.
+            if (existingTask.example_of) taskData.example_of = null;
             await existingTask.update(taskData);
             task = existingTask;
             await moveSubtasksWithParent(task, placementBefore);
+            // Subtasks follow the parent's status, same as PATCH: the
+            // caller's own subtasks only, since write access to a parent does
+            // not carry to subtasks someone else owns.
+            if (taskData.status !== oldValues.status) {
+                await handleParentChildOnStatusChange(
+                    task,
+                    oldValues.status,
+                    taskData.status,
+                    userId
+                );
+            }
             // Moving the task out of a shared project takes away the access
             // that project's (or its area's or goal's) collaborators had to
             // it and its subtasks, same as PATCH /api/task/:uid.
@@ -220,6 +243,23 @@ async function handlePutTask(req, res) {
             ) {
                 await revokeProjectSharesForItem('task', task.id, oldProjectId);
             }
+            // Task history for the fields a VTODO carries.
+            await logTaskChanges(
+                task,
+                oldValues,
+                {
+                    name: taskData.name,
+                    note: taskData.note,
+                    status: taskData.status,
+                    priority: taskData.priority,
+                    due_date: taskData.due_date,
+                    project_id: taskData.project_id,
+                },
+                undefined,
+                userId,
+                'caldav',
+                req.currentUser.timezone
+            );
         } else {
             await entitlements.assertCanCreate(userId, 'task');
             task = await taskRepository.create(taskData);
