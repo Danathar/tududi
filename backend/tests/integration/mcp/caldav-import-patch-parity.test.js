@@ -1,0 +1,302 @@
+'use strict';
+
+// A CalDAV PUT of a VTODO and a spreadsheet import update row each re-implement,
+// by hand, what PATCH /api/task/:uid does after it saves a task: clearing the
+// example mark, the subtask cascade and task history. Each step was copied over
+// separately (#810, #811, #816), and every upstream sync can add one more step
+// to PATCH that these paths never learn.
+//
+// Like mcp-patch-parity.test.js, this suite makes the same edit to two
+// identical tasks, one through PATCH and one through the other path, and
+// requires the stored results to match. A step added to PATCH but not to
+// CalDAV or the import shows up here as a named difference instead of as a bug
+// report later.
+
+const request = require('supertest');
+const app = require('../../../app');
+const { Task, TaskEvent } = require('../../../models');
+const { createTestUser } = require('../../helpers/testUtils');
+const { createApiToken } = require('../../../modules/users/apiTokenService');
+
+// Columns a VTODO and an import row can both carry. Two dates match when they
+// are less than a minute apart (or both empty), so the two requests running a
+// few milliseconds apart do not count as a difference in completed_at.
+const COMPARED_COLUMNS = [
+    'name',
+    'note',
+    'status',
+    'priority',
+    'due_date',
+    'completed_at',
+    'example_of',
+];
+
+const DATE_TOLERANCE_MS = 60_000;
+
+function comparable(value) {
+    return value ?? null;
+}
+
+function sameValue(a, b) {
+    if (a instanceof Date && b instanceof Date) {
+        return Math.abs(a - b) < DATE_TOLERANCE_MS;
+    }
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function shown(value) {
+    if (value instanceof Date) {
+        return JSON.stringify(value.toISOString().slice(0, 16));
+    }
+    return JSON.stringify(value);
+}
+
+describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
+    let user, apiToken;
+
+    beforeEach(async () => {
+        user = await createTestUser({
+            email: `parity_${Date.now()}_${Math.random()}@example.com`,
+            verified: true,
+        });
+        ({ rawToken: apiToken } = await createApiToken({
+            userId: user.id,
+            name: 'Parity Token',
+            expiresAt: null,
+        }));
+    });
+
+    async function createTask(seed, subtaskStatus) {
+        const task = await Task.create({
+            user_id: user.id,
+            name: 'Task',
+            note: 'Original note',
+            status: Task.STATUS.NOT_STARTED,
+            ...seed,
+        });
+        if (subtaskStatus !== undefined) {
+            await Task.create({
+                user_id: user.id,
+                name: 'Subtask',
+                status: subtaskStatus,
+                completed_at:
+                    subtaskStatus === Task.STATUS.DONE ? new Date() : null,
+                parent_task_id: task.id,
+            });
+        }
+        return task;
+    }
+
+    // Everything an edit can leave behind: the row, its subtasks' statuses and
+    // its history.
+    async function storedState(task) {
+        const row = await Task.findByPk(task.id);
+        const state = {};
+        for (const column of COMPARED_COLUMNS) {
+            state[column] = comparable(row[column]);
+        }
+        const subtasks = await Task.findAll({
+            where: { parent_task_id: task.id },
+            order: [['id', 'ASC']],
+        });
+        state.subtask_statuses = subtasks.map((subtask) => subtask.status);
+        const events = await TaskEvent.findAll({
+            where: { task_id: task.id },
+            order: [['id', 'ASC']],
+        });
+        state.history = events.map(
+            (event) => `${event.event_type}:${event.field_name}`
+        );
+        return state;
+    }
+
+    function differences(viaPatch, viaOther, label) {
+        return Object.keys(viaPatch)
+            .filter((key) => !sameValue(viaPatch[key], viaOther[key]))
+            .map(
+                (key) =>
+                    `${key}: PATCH=${shown(viaPatch[key])} ${label}=${shown(viaOther[key])}`
+            );
+    }
+
+    function patchTask(task, body) {
+        return request(app)
+            .patch(`/api/task/${task.uid}`)
+            .set('Authorization', `Bearer ${apiToken}`)
+            .send(body);
+    }
+
+    const STATUS_LINES = {
+        [Task.STATUS.NOT_STARTED]: 'NEEDS-ACTION',
+        [Task.STATUS.DONE]: 'COMPLETED',
+        [Task.STATUS.CANCELLED]: 'CANCELLED',
+    };
+
+    function icalUtc(date) {
+        return date
+            .toISOString()
+            .replace(/[-:]/g, '')
+            .replace(/\.\d{3}Z$/, 'Z');
+    }
+
+    // The VTODO a calendar app sends back after the edit: every property the
+    // task carries, with the edited ones changed.
+    function vtodoFor(task, edit) {
+        const next = {
+            name: task.name,
+            note: task.note,
+            status: task.status,
+            ...edit,
+        };
+        const lines = [
+            'BEGIN:VCALENDAR',
+            'VERSION:2.0',
+            'BEGIN:VTODO',
+            `UID:${task.uid}`,
+            `SUMMARY:${next.name}`,
+            `DESCRIPTION:${next.note}`,
+            `STATUS:${STATUS_LINES[next.status]}`,
+        ];
+        if (next.status === Task.STATUS.DONE) {
+            lines.push(`COMPLETED:${icalUtc(new Date())}`);
+        }
+        lines.push('END:VTODO', 'END:VCALENDAR');
+        return lines.join('\r\n');
+    }
+
+    function putVtodo(task, edit) {
+        const basic = Buffer.from(`${user.email}:password123`).toString(
+            'base64'
+        );
+        return request(app)
+            .put(
+                `/caldav/${encodeURIComponent(user.email)}/tasks/${task.uid}.ics`
+            )
+            .set('Authorization', `Basic ${basic}`)
+            .set('Content-Type', 'text/calendar')
+            .send(vtodoFor(task, edit));
+    }
+
+    const cases = [
+        [
+            'completing a task with a subtask',
+            {},
+            Task.STATUS.NOT_STARTED,
+            { status: Task.STATUS.DONE },
+        ],
+        [
+            'cancelling a task with a subtask',
+            {},
+            Task.STATUS.NOT_STARTED,
+            { status: Task.STATUS.CANCELLED },
+        ],
+        [
+            'reopening a done task with a done subtask',
+            { status: Task.STATUS.DONE, completed_at: new Date() },
+            Task.STATUS.DONE,
+            { status: Task.STATUS.NOT_STARTED },
+        ],
+        [
+            'renaming an example task',
+            { example_of: 'welcome-1' },
+            undefined,
+            { name: 'Renamed' },
+        ],
+        [
+            'editing the note of an example task',
+            { example_of: 'welcome-1' },
+            undefined,
+            { note: 'Updated note' },
+        ],
+        [
+            'completing an example task',
+            { example_of: 'welcome-1' },
+            undefined,
+            { status: Task.STATUS.DONE },
+        ],
+    ];
+
+    describe('CalDAV PUT', () => {
+        it.each(cases)('%s', async (_label, seed, subtaskStatus, edit) => {
+            const viaPatch = await createTask(seed, subtaskStatus);
+            const viaPut = await createTask(seed, subtaskStatus);
+
+            const patchResponse = await patchTask(viaPatch, edit);
+            expect(patchResponse.status).toBe(200);
+            const putResponse = await putVtodo(viaPut, edit);
+            expect(putResponse.status).toBe(204);
+
+            expect(
+                differences(
+                    await storedState(viaPatch),
+                    await storedState(viaPut),
+                    'CalDAV'
+                )
+            ).toEqual([]);
+        });
+    });
+
+    describe('spreadsheet import update row', () => {
+        const STATUS_CELLS = {
+            [Task.STATUS.NOT_STARTED]: 'Not started',
+            [Task.STATUS.DONE]: 'Done',
+            [Task.STATUS.CANCELLED]: 'Cancelled',
+        };
+
+        async function importEdit(task, edit) {
+            const agent = request.agent(app);
+            await agent
+                .post('/api/login')
+                .send({ email: user.email, password: 'password123' });
+            const next = {
+                name: task.name,
+                status: task.status,
+                ...edit,
+            };
+            const csv = Buffer.from(
+                `UID,Name,Status\n${task.uid},${next.name},${STATUS_CELLS[next.status]}\n`,
+                'utf8'
+            );
+            const upload = await agent
+                .post('/api/imports')
+                .attach('file', csv, 'edit.csv');
+            expect(upload.status).toBe(201);
+            const job = upload.body;
+            const options = {
+                sheet: 0,
+                header_row: job.sheets[0].header_row,
+                mapping: job.sheets[0].suggested_mapping,
+                target: { mode: 'column' },
+                hierarchy: 'auto',
+                date_order: 'auto',
+            };
+            return agent.post(`/api/imports/${job.uid}/commit`).send(options);
+        }
+
+        // An import row carries a name and a status, not a note.
+        const importCases = cases.filter(
+            ([, , , edit]) => edit.note === undefined
+        );
+
+        it.each(importCases)(
+            '%s',
+            async (_label, seed, subtaskStatus, edit) => {
+                const viaPatch = await createTask(seed, subtaskStatus);
+                const viaImport = await createTask(seed, subtaskStatus);
+
+                const patchResponse = await patchTask(viaPatch, edit);
+                expect(patchResponse.status).toBe(200);
+                const importResponse = await importEdit(viaImport, edit);
+                expect(importResponse.status).toBe(200);
+
+                expect(
+                    differences(
+                        await storedState(viaPatch),
+                        await storedState(viaImport),
+                        'import'
+                    )
+                ).toEqual([]);
+            }
+        );
+    });
+});

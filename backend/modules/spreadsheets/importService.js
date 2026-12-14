@@ -36,6 +36,9 @@ const { setTagsAndTouch } = require('../tasks/operations/tags');
 const { captureOldValues, logTaskChanges } = require('../tasks/utils/logging');
 const { notifyAssignee } = require('../tasks/operations/assignment');
 const {
+    handleParentChildOnStatusChange,
+} = require('../tasks/operations/parent-child');
+const {
     dueDateTimeToUTC,
     dateStringToUTC,
 } = require('../../utils/timezone-utils');
@@ -433,6 +436,10 @@ async function writePlan(user, job, plan) {
             if (parentId !== undefined && parentId !== task.id) {
                 attrs.parent_task_id = parentId;
             }
+            // An example from the welcome screen becomes the user's own task
+            // the first time they change anything about it, same as
+            // PATCH /api/task/:uid.
+            if (task.example_of) attrs.example_of = null;
             // Someone else's task changed through a shared project: its
             // owner's webhooks hear about it as they would from the app.
             await task.update(attrs, {
@@ -464,6 +471,11 @@ async function writePlan(user, job, plan) {
             followUps.push({
                 task,
                 previousAssignee: before.assigned_to,
+                statusChange:
+                    row.body.status !== undefined &&
+                    task.status !== before.status
+                        ? { from: before.status, to: task.status }
+                        : undefined,
                 history: {
                     oldValues,
                     body: {
@@ -513,8 +525,18 @@ async function revokeSharesOfMovedTasks(moves) {
 // Task history and assignment notices, written once the import is in.
 // They are what the task API records for the same changes.
 async function afterCommit(user, followUps) {
-    for (const { task, previousAssignee, history } of followUps) {
+    for (const { task, previousAssignee, history, statusChange } of followUps) {
         try {
+            // Subtasks follow the parent's status, as through PATCH. They
+            // belong to the task's owner.
+            if (statusChange) {
+                await handleParentChildOnStatusChange(
+                    task,
+                    statusChange.from,
+                    statusChange.to,
+                    task.user_id
+                );
+            }
             if (history) {
                 await logTaskChanges(
                     task,
