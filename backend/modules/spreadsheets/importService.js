@@ -530,18 +530,23 @@ async function afterCommit(job, user, { followUps, result, ownTaskIds }) {
     let cascaded = false;
     for (const { task, previousAssignee, history, statusChange } of followUps) {
         try {
-            // Subtasks follow the parent's status, as through PATCH. They
-            // belong to the task's owner.
+            // Subtasks follow the parent's status, as through PATCH: the
+            // importer's own subtasks only, since write access to a parent
+            // does not carry to subtasks someone else owns.
             // A subtask with a row of its own keeps what the file says. The
             // others are recorded in the job's result, so undo can put
             // them back with their parent.
             if (statusChange) {
-                const snapshot = await subtaskSnapshot(task, ownTaskIds);
+                const snapshot = await subtaskSnapshot(
+                    task,
+                    ownTaskIds,
+                    user.id
+                );
                 await handleParentChildOnStatusChange(
                     task,
                     statusChange.from,
                     statusChange.to,
-                    task.user_id,
+                    user.id,
                     ownTaskIds
                 );
                 if (await recordCascadedSubtasks(task, snapshot, result)) {
@@ -573,11 +578,11 @@ async function afterCommit(job, user, { followUps, result, ownTaskIds }) {
     }
 }
 
-async function subtaskSnapshot(task, ownTaskIds) {
+async function subtaskSnapshot(task, ownTaskIds, userId) {
     const children = await Task.findAll({
         where: {
             parent_task_id: task.id,
-            user_id: task.user_id,
+            user_id: userId,
             id: { [Op.notIn]: ownTaskIds },
         },
         attributes: ['id', 'status', 'completed_at'],
@@ -608,8 +613,11 @@ async function recordCascadedSubtasks(task, snapshot, result) {
         ) {
             continue;
         }
+        // cascaded: written after the import's transaction, possibly well
+        // after committed_at, so undo must not read that as a later edit.
         result.updated.push({
             id: before.id,
+            cascaded: true,
             before: {
                 status: before.status,
                 completed_at: before.completed_at,
@@ -709,7 +717,10 @@ async function undoWrites(user, job) {
         }
         // Edited since the import: putting the old values back would throw
         // that work away.
-        if (new Date(task.updated_at).getTime() > committedAt + 5000) {
+        if (
+            !entry.cascaded &&
+            new Date(task.updated_at).getTime() > committedAt + 5000
+        ) {
             kept++;
             continue;
         }

@@ -222,14 +222,15 @@ async function handlePutTask(req, res) {
             await existingTask.update(taskData);
             task = existingTask;
             await moveSubtasksWithParent(task, placementBefore);
-            // Subtasks follow the parent's status, same as PATCH. They belong
-            // to the task's owner, also when a collaborator makes the edit.
+            // Subtasks follow the parent's status, same as PATCH: the
+            // caller's own subtasks only, since write access to a parent does
+            // not carry to subtasks someone else owns.
             if (taskData.status !== oldValues.status) {
                 await handleParentChildOnStatusChange(
                     task,
                     oldValues.status,
                     taskData.status,
-                    task.user_id
+                    userId
                 );
             }
             // Moving the task out of a shared project takes away the access

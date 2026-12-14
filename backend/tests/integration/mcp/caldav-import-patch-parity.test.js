@@ -14,7 +14,7 @@
 
 const request = require('supertest');
 const app = require('../../../app');
-const { Task, TaskEvent } = require('../../../models');
+const { Task, TaskEvent, sequelize } = require('../../../models');
 const { createTestUser } = require('../../helpers/testUtils');
 const { createApiToken } = require('../../../modules/users/apiTokenService');
 const {
@@ -173,13 +173,13 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
         return lines.join('\r\n');
     }
 
-    function putVtodo(task, edit) {
-        const basic = Buffer.from(`${user.email}:password123`).toString(
+    function putVtodo(task, edit, caller = user) {
+        const basic = Buffer.from(`${caller.email}:password123`).toString(
             'base64'
         );
         return request(app)
             .put(
-                `/caldav/${encodeURIComponent(user.email)}/tasks/${task.uid}.ics`
+                `/caldav/${encodeURIComponent(caller.email)}/tasks/${task.uid}.ics`
             )
             .set('Authorization', `Basic ${basic}`)
             .set('Content-Type', 'text/calendar')
@@ -242,6 +242,35 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
                     'CalDAV'
                 )
             ).toEqual([]);
+        });
+    });
+
+    describe('CalDAV PUT by someone who does not own the subtasks', () => {
+        it('leaves the owner subtasks alone, as PATCH does', async () => {
+            const assignee = await createTestUser({
+                email: `parity_assignee_${Date.now()}_${Math.random()}@example.com`,
+                verified: true,
+            });
+            const parent = await createTask(
+                { assigned_to: assignee.id },
+                Task.STATUS.NOT_STARTED
+            );
+            const child = await Task.findOne({
+                where: { parent_task_id: parent.id },
+            });
+
+            const response = await putVtodo(
+                parent,
+                { status: Task.STATUS.DONE },
+                assignee
+            );
+            expect(response.status).toBe(204);
+            expect((await Task.findByPk(parent.id)).status).toBe(
+                Task.STATUS.DONE
+            );
+            expect((await Task.findByPk(child.id)).status).toBe(
+                Task.STATUS.NOT_STARTED
+            );
         });
     });
 
@@ -308,11 +337,11 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
             }
         );
 
-        async function importCsv(csvText) {
+        async function importCsv(csvText, caller = user) {
             const agent = request.agent(app);
             await agent
                 .post('/api/login')
-                .send({ email: user.email, password: 'password123' });
+                .send({ email: caller.email, password: 'password123' });
             const upload = await agent
                 .post('/api/imports')
                 .attach('file', Buffer.from(csvText, 'utf8'), 'edit.csv');
@@ -352,6 +381,60 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
             expect(restoredParent.status).toBe(Task.STATUS.NOT_STARTED);
             expect(restoredChild.status).toBe(Task.STATUS.NOT_STARTED);
             expect(restoredChild.completed_at).toBeNull();
+        });
+
+        it('undo restores a cascaded subtask touched after the 5 second window', async () => {
+            const parent = await createTask({}, Task.STATUS.NOT_STARTED);
+            const child = await Task.findOne({
+                where: { parent_task_id: parent.id },
+            });
+
+            const { agent, job, commit } = await importCsv(
+                `UID,Name,Status\n${parent.uid},${parent.name},Done\n`
+            );
+            expect(commit.status).toBe(200);
+            // A long import closes subtasks well after committed_at.
+            await sequelize.query(
+                'UPDATE tasks SET updated_at = :late WHERE id = :id',
+                {
+                    replacements: {
+                        late: new Date(Date.now() + 60_000).toISOString(),
+                        id: child.id,
+                    },
+                }
+            );
+
+            const undo = await agent.post(`/api/imports/${job.uid}/undo`);
+            expect(undo.status).toBe(200);
+            expect(undo.body.kept_changed).toBe(0);
+            expect((await Task.findByPk(child.id)).status).toBe(
+                Task.STATUS.NOT_STARTED
+            );
+        });
+
+        it('an import by an assignee leaves the owner subtasks alone', async () => {
+            const assignee = await createTestUser({
+                email: `parity_import_assignee_${Date.now()}_${Math.random()}@example.com`,
+                verified: true,
+            });
+            const parent = await createTask(
+                { assigned_to: assignee.id },
+                Task.STATUS.NOT_STARTED
+            );
+            const child = await Task.findOne({
+                where: { parent_task_id: parent.id },
+            });
+
+            await importCsv(
+                `UID,Name,Status\n${parent.uid},${parent.name},Done\n`,
+                assignee
+            );
+            expect((await Task.findByPk(parent.id)).status).toBe(
+                Task.STATUS.DONE
+            );
+            expect((await Task.findByPk(child.id)).status).toBe(
+                Task.STATUS.NOT_STARTED
+            );
         });
 
         it('a subtask row in the file keeps the status the file gives it', async () => {
