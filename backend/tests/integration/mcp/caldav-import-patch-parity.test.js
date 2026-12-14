@@ -17,6 +17,7 @@ const app = require('../../../app');
 const { Task, TaskEvent, ImportJob, sequelize } = require('../../../models');
 const { createTestUser } = require('../../helpers/testUtils');
 const { createApiToken } = require('../../../modules/users/apiTokenService');
+const peopleService = require('../../../modules/people/service');
 const {
     STATUS_TUDUDI_TO_ICAL,
     tududiToIcalPriority,
@@ -246,8 +247,12 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
                 email: `parity_assignee_${Date.now()}_${Math.random()}@example.com`,
                 verified: true,
             });
+            // assigned_to names a person (people.uid), and the assignee's
+            // access comes from the person linked to their account.
+            const assigneePerson =
+                await peopleService.createSelfPerson(assignee);
             const parent = await createTask(
-                { assigned_to: assignee.id },
+                { assigned_to: assigneePerson.uid },
                 Task.STATUS.NOT_STARTED
             );
             const child = await Task.findOne({
@@ -311,6 +316,22 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
             return commit;
         }
 
+        // A long import: the cascade ran well after committed_at. The rows
+        // the import wrote itself are saved before committed_at is set, so
+        // the parent's updated_at moves back with it; only the subtask the
+        // cascade changed afterwards is newer.
+        async function ageImport(job, parent) {
+            const then = new Date(Date.now() - 60_000);
+            await ImportJob.update(
+                { committed_at: then },
+                { where: { uid: job.uid } }
+            );
+            await sequelize.query(
+                'UPDATE tasks SET updated_at = :then WHERE id = :id',
+                { replacements: { then: then.toISOString(), id: parent.id } }
+            );
+        }
+
         // An import row carries a name and a status, not a note.
         const importCases = cases.filter(
             ([, , , edit]) => edit.note === undefined
@@ -370,11 +391,7 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
                 `UID,Name,Status\n${parent.uid},${parent.name},Done\n`
             );
             expect(commit.status).toBe(200);
-            // A long import closes subtasks well after committed_at.
-            await ImportJob.update(
-                { committed_at: new Date(Date.now() - 60_000) },
-                { where: { uid: job.uid } }
-            );
+            await ageImport(job, parent);
 
             const undo = await agent.post(`/api/imports/${job.uid}/undo`);
             expect(undo.status).toBe(200);
@@ -394,10 +411,7 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
                 `UID,Name,Status\n${parent.uid},${parent.name},Done\n`
             );
             expect(commit.status).toBe(200);
-            await ImportJob.update(
-                { committed_at: new Date(Date.now() - 60_000) },
-                { where: { uid: job.uid } }
-            );
+            await ageImport(job, parent);
             await sequelize.query(
                 'UPDATE tasks SET status = :s, updated_at = :late WHERE id = :id',
                 {
@@ -422,8 +436,12 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
                 email: `parity_import_assignee_${Date.now()}_${Math.random()}@example.com`,
                 verified: true,
             });
+            // assigned_to names a person (people.uid), and the assignee's
+            // access comes from the person linked to their account.
+            const assigneePerson =
+                await peopleService.createSelfPerson(assignee);
             const parent = await createTask(
-                { assigned_to: assignee.id },
+                { assigned_to: assigneePerson.uid },
                 Task.STATUS.NOT_STARTED
             );
             const child = await Task.findOne({
