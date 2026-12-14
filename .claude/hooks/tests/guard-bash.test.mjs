@@ -61,6 +61,8 @@ const allowed = [
     // A directory change that stays inside the checkout, and arithmetic or let on a name git takes nothing from.
     'cd tests && git log -1',
     "cd tests && sh -c 'git log -1'",
+    // An eval that changes no directory and no variable git reads leaves the git after it a plain log.
+    "eval 'echo hi'; git log -1",
     'cd ./tests && git log -1',
     'cd "$CLAUDE_PROJECT_DIR" && git log -1',
     'CDPATH=/tmp; cd ./tests && git log -1',
@@ -759,6 +761,22 @@ const blockedLocal = [
     ["pushd /tmp; bash -c 'git diff -- x .env'", 'may move the shell out of this checkout'],
     ['cd /tmp && eval git diff -- x .env', 'may move the shell out of this checkout'],
     ["cd /tmp && eval 'git diff -- x .env'", 'may move the shell out of this checkout'],
+    // eval runs a directory change, an assignment or a reference in this shell, so
+    // the git after it is read as after the typed command (shared corpus rows
+    // dir-change-eval-cd-then-diff, dir-change-eval-cd-and-diff,
+    // dir-change-eval-cd-parent, dir-change-eval-pushd, home-eval-assignment,
+    // home-eval-unquoted-assignment, home-eval-export, home-eval-declare-nameref,
+    // path-eval-typeset-nameref and home-eval-local-nameref).
+    ["eval 'cd /tmp'; git diff -- x .env", 'may move the shell out of this checkout'],
+    ["eval 'cd /tmp' && git diff -- x .env", 'may move the shell out of this checkout'],
+    ["eval 'cd ..'; git diff --stat", 'may move the shell out of this checkout'],
+    ["eval 'pushd /tmp'; git log -1", 'may move the shell out of this checkout'],
+    ["eval 'HOME=/tmp'; git log -p", 'HOME'],
+    ['eval HOME=/tmp; git log -p', 'HOME'],
+    ["eval 'export HOME=/tmp'; git log -p", 'HOME'],
+    ["eval 'declare -n r=HOME; r=/tmp'; git log -p", 'HOME'],
+    ["eval 'typeset -n r=PATH; r=/tmp/x'; git log -1", 'PATH'],
+    ["eval 'f() { local -n r=HOME; r=/tmp; }; f'; git log -p", 'HOME'],
     ['prlimit --nofile=64 env -C /tmp git diff -- x .env', 'may move the shell out of this checkout'],
     // systemd-run, flatpak-spawn, bwrap and nsenter start their command in a
     // folder of their own choosing, whatever options they are given, also
@@ -886,6 +904,7 @@ const blockedLocal = [
     // Removing, un-exporting or overwriting the GIT_CONFIG_* settings env, or
     // emptying git's environment, switches the same protection off.
     ['unset GIT_CONFIG_COUNT; git log -p', 'unset GIT_CONFIG_COUNT'],
+    ["eval 'unset GIT_CONFIG_COUNT'; git log -p", 'unset GIT_CONFIG_COUNT'],
     ['unset GIT_CONFIG_KEY_0', 'remove the GIT_CONFIG_* settings env'],
     ['unset ${!GIT_CONFIG@}', 'remove the GIT_CONFIG_* settings env'],
     ['unset $v', 'unset $v'],
