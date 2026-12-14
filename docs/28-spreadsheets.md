@@ -58,7 +58,7 @@ When a UID column is mapped and **Update tasks that are already in tududi** is o
 
 ### Undo
 
-Available for 7 days, from the wizard's last step or **Profile → Import & export**. It deletes the tasks the import created, puts updated tasks back to their earlier fields and tags, and removes projects and areas the import created if nothing is left in them. Tags it created stay. A task someone changed after the import is left as it is (created or updated), and the response says how many were kept; subtasks left behind move to the top level.
+Available for 7 days, from the wizard's last step or **Profile → Import & export**. It deletes the tasks the import created, puts updated tasks back to their earlier fields and tags, and removes projects and areas the import created if nothing is left in them. Tags it created stay. A task someone changed after the import is left as it is (created or updated), and the response says how many were kept; subtasks left behind move to the top level. When an updated row changed a parent's status, the import also changed the importer's own subtasks that have no row in the file (see below); undo puts those back too, unless they were edited after the import.
 
 ## Limits and safeguards
 
@@ -78,7 +78,7 @@ Access follows the task API:
 - An existing task takes subtasks only if it is in a project the user can write to, or is their own task outside any project. Being assigned a task in someone else's private project is not enough.
 - Assignees, also when matched by hand in the review, must be people the user can assign to. Status and priority choices are checked against their ranges.
 - A job belongs to its uploader; every endpoint answers 404 to anyone else. Commit and undo claim the job atomically, so running either twice at once does it once.
-- Updates are written to task history and newly assigned people are notified, as in the app. Webhooks are not sent for the importer's own tasks (one per row would flood a receiver), but are sent as usual to the owners of shared tasks the import changed.
+- Updates are written to task history and newly assigned people are notified, as in the app. An update row also clears the starter-example mark, and a status change on a parent cascades to the importer's own subtasks that have no row in the file, as editing the parent in the app does; subtasks owned by someone else are not touched. Webhooks are not sent for the importer's own tasks (one per row would flood a receiver), but are sent as usual to the owners of shared tasks the import changed.
 - Exports only contain tasks the user can see; a visible subtask's parent is named only if the user can see the parent too.
 
 ## Notes for developers

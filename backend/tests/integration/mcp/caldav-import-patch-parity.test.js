@@ -281,34 +281,39 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
             [Task.STATUS.CANCELLED]: 'Cancelled',
         };
 
-        async function importEdit(task, edit) {
+        async function importCsv(csvText, caller = user) {
             const agent = request.agent(app);
             await agent
                 .post('/api/login')
-                .send({ email: user.email, password: 'password123' });
+                .send({ email: caller.email, password: 'password123' });
+            const upload = await agent
+                .post('/api/imports')
+                .attach('file', Buffer.from(csvText, 'utf8'), 'edit.csv');
+            expect(upload.status).toBe(201);
+            const job = upload.body;
+            const commit = await agent
+                .post(`/api/imports/${job.uid}/commit`)
+                .send({
+                    sheet: 0,
+                    header_row: job.sheets[0].header_row,
+                    mapping: job.sheets[0].suggested_mapping,
+                    target: { mode: 'column' },
+                    hierarchy: 'auto',
+                    date_order: 'auto',
+                });
+            return { agent, job, commit };
+        }
+
+        async function importEdit(task, edit) {
             const next = {
                 name: task.name,
                 status: task.status,
                 ...edit,
             };
-            const csv = Buffer.from(
-                `UID,Name,Status\n${task.uid},${next.name},${STATUS_CELLS[next.status]}\n`,
-                'utf8'
+            const { commit } = await importCsv(
+                `UID,Name,Status\n${task.uid},${next.name},${STATUS_CELLS[next.status]}\n`
             );
-            const upload = await agent
-                .post('/api/imports')
-                .attach('file', csv, 'edit.csv');
-            expect(upload.status).toBe(201);
-            const job = upload.body;
-            const options = {
-                sheet: 0,
-                header_row: job.sheets[0].header_row,
-                mapping: job.sheets[0].suggested_mapping,
-                target: { mode: 'column' },
-                hierarchy: 'auto',
-                date_order: 'auto',
-            };
-            return agent.post(`/api/imports/${job.uid}/commit`).send(options);
+            return commit;
         }
 
         // An import row carries a name and a status, not a note.
@@ -336,29 +341,6 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
                 ).toEqual([]);
             }
         );
-
-        async function importCsv(csvText, caller = user) {
-            const agent = request.agent(app);
-            await agent
-                .post('/api/login')
-                .send({ email: caller.email, password: 'password123' });
-            const upload = await agent
-                .post('/api/imports')
-                .attach('file', Buffer.from(csvText, 'utf8'), 'edit.csv');
-            expect(upload.status).toBe(201);
-            const job = upload.body;
-            const commit = await agent
-                .post(`/api/imports/${job.uid}/commit`)
-                .send({
-                    sheet: 0,
-                    header_row: job.sheets[0].header_row,
-                    mapping: job.sheets[0].suggested_mapping,
-                    target: { mode: 'column' },
-                    hierarchy: 'auto',
-                    date_order: 'auto',
-                });
-            return { agent, job, commit };
-        }
 
         it('undo puts back subtasks the parent cascade closed', async () => {
             const parent = await createTask({}, Task.STATUS.NOT_STARTED);

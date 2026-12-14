@@ -524,8 +524,10 @@ async function revokeSharesOfMovedTasks(moves) {
     }
 }
 
-// Task history and assignment notices, written once the import is in.
-// They are what the task API records for the same changes.
+// Follow-ups run once the import is in, as the task API runs them: task
+// history, assignment notices, and the subtask cascade for a status change.
+// The cascade also rewrites ImportJob.result so undo can restore the
+// subtasks it changed.
 async function afterCommit(job, user, { followUps, result, ownTaskIds }) {
     let cascaded = false;
     for (const { task, previousAssignee, history, statusChange } of followUps) {
