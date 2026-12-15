@@ -7,7 +7,8 @@ process.env.TUDUDI_SESSION_SECRET =
 const crypto = require('crypto');
 const request = require('supertest');
 const app = require('../../app');
-const { OAuthGrant } = require('../../models');
+const { OAuthAuthorizationCode, OAuthGrant } = require('../../models');
+const { provider } = require('../../modules/oauth/service');
 const { createTestUser } = require('../helpers/testUtils');
 const { createApiToken } = require('../../modules/users/apiTokenService');
 
@@ -407,6 +408,117 @@ describe('MCP OAuth server', () => {
             expect(res.body.error).toBe('invalid_grant');
         });
 
+        it('refuses an expired authorization code', async () => {
+            const client = (await registerClient()).body;
+            const pkce = newPkce();
+            const code = await authorizeAndApprove(client, pkce);
+            await OAuthAuthorizationCode.update(
+                { expires_at: new Date(Date.now() - 1000) },
+                { where: { user_id: user.id } }
+            );
+            const res = await exchangeCode(client, code, pkce.verifier);
+            expect(res.status).toBe(400);
+            expect(res.body.error).toBe('invalid_grant');
+            expect(res.body.error_description).toBe(
+                'Authorization code expired'
+            );
+            expect(
+                await OAuthGrant.count({ where: { user_id: user.id } })
+            ).toBe(0);
+            // The PKCE lookup refuses it on its own, before the exchange.
+            await expect(
+                provider.challengeForAuthorizationCode(client, code)
+            ).rejects.toThrow('Authorization code expired');
+        });
+
+        // The token endpoint checks PKCE first, which already refuses an
+        // expired code, so this calls the exchange step on its own: a code
+        // that expires between the two checks must still be refused.
+        it('refuses a code that expires after the PKCE check', async () => {
+            const client = (await registerClient()).body;
+            const pkce = newPkce();
+            const code = await authorizeAndApprove(client, pkce);
+            await OAuthAuthorizationCode.update(
+                { expires_at: new Date(Date.now() - 1000) },
+                { where: { user_id: user.id } }
+            );
+            await expect(
+                provider.exchangeAuthorizationCode(
+                    client,
+                    code,
+                    pkce.verifier,
+                    REDIRECT_URI
+                )
+            ).rejects.toThrow('Authorization code expired');
+            expect(
+                await OAuthGrant.count({ where: { user_id: user.id } })
+            ).toBe(0);
+        });
+
+        it('refuses a code sent with another redirect address', async () => {
+            const client = (
+                await registerClient({
+                    redirect_uris: [REDIRECT_URI, 'https://claude.ai/other'],
+                })
+            ).body;
+            const pkce = newPkce();
+            const code = await authorizeAndApprove(client, pkce);
+            const res = await exchangeCode(client, code, pkce.verifier, {
+                redirect_uri: 'https://claude.ai/other',
+            });
+            expect(res.status).toBe(400);
+            expect(res.body.error).toBe('invalid_grant');
+            expect(res.body.error_description).toBe(
+                'redirect_uri does not match'
+            );
+            // The refused attempt does not use the code up.
+            const ok = await exchangeCode(client, code, pkce.verifier);
+            expect(ok.status).toBe(200);
+        });
+
+        // The code is asked for without a resource, so only the check that
+        // the resource is this server's own can refuse the exchange.
+        it('refuses a code exchanged for a resource on another server', async () => {
+            const client = (await registerClient()).body;
+            const pkce = newPkce();
+            const requestId = await startAuthorization(client, pkce, {
+                resource: undefined,
+            });
+            const approved = await agent.post(
+                `/api/oauth/requests/${requestId}/approve`
+            );
+            expect(approved.status).toBe(200);
+            const code = new URL(approved.body.redirect_url).searchParams.get(
+                'code'
+            );
+            expect(
+                (
+                    await OAuthAuthorizationCode.findOne({
+                        where: { user_id: user.id },
+                    })
+                ).resource
+            ).toBeNull();
+            const res = await exchangeCode(client, code, pkce.verifier, {
+                resource: 'https://other.example.com/mcp',
+            });
+            expect(res.status).toBe(400);
+            expect(res.body.error).toBe('invalid_target');
+            expect(
+                await OAuthGrant.count({ where: { user_id: user.id } })
+            ).toBe(0);
+        });
+
+        it('refuses a code exchanged for another resource of this server', async () => {
+            const client = (await registerClient()).body;
+            const pkce = newPkce();
+            const code = await authorizeAndApprove(client, pkce);
+            const res = await exchangeCode(client, code, pkce.verifier, {
+                resource: `${ORIGIN}/api/other`,
+            });
+            expect(res.status).toBe(400);
+            expect(res.body.error).toBe('invalid_target');
+        });
+
         it('takes the connection down when a code is replayed', async () => {
             const { client, pkce, code, tokens } = await connect();
 
@@ -449,6 +561,46 @@ describe('MCP OAuth server', () => {
                 });
             expect(reuse.status).toBe(400);
             expect(reuse.body.error).toBe('invalid_grant');
+        });
+
+        const refresh = (client, refreshToken, extra = {}) =>
+            request(app)
+                .post('/oauth/token')
+                .type('form')
+                .send({
+                    grant_type: 'refresh_token',
+                    refresh_token: refreshToken,
+                    client_id: client.client_id,
+                    client_secret: client.client_secret,
+                    ...extra,
+                });
+
+        it('refuses a refresh for a resource on another server', async () => {
+            const { client, tokens } = await connect();
+            const res = await refresh(client, tokens.refresh_token, {
+                resource: 'https://other.example.com/mcp',
+            });
+            expect(res.status).toBe(400);
+            expect(res.body.error).toBe('invalid_target');
+            // The refused refresh leaves the connection as it was.
+            expect((await mcpCall(tokens.access_token)).status).toBe(200);
+        });
+
+        it('never widens the scopes on refresh', async () => {
+            const { client, tokens } = await connect();
+            await OAuthGrant.update(
+                { scopes: ['mcp'] },
+                { where: { user_id: user.id } }
+            );
+            const res = await refresh(client, tokens.refresh_token, {
+                scope: 'mcp admin',
+            });
+            expect(res.status).toBe(200);
+            expect(res.body.scope).toBe('mcp');
+            const grant = await OAuthGrant.findOne({
+                where: { user_id: user.id },
+            });
+            expect(grant.scopes).toEqual(['mcp']);
         });
 
         it('refuses an expired access token', async () => {
