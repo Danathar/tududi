@@ -419,6 +419,15 @@ async function pruneInheritedRows(tx, sources, items) {
     }
 }
 
+// A project's share sources: the project itself and the area or goal it
+// sits in.
+async function projectShareSources(tx, project) {
+    return [
+        { type: 'project', uid: project.uid },
+        ...(await findContainers(tx, project)),
+    ];
+}
+
 // A task or note left a project. Drops the access that came from sharing that
 // project, or the area or goal it sits in. Access through the new project
 // needs no rows: it is derived from the item's project_id.
@@ -430,10 +439,7 @@ async function revokeProjectSharesForItem(itemType, itemId, oldProjectId) {
             transaction: tx,
         });
         if (!oldProject) return;
-        const sources = [
-            { type: 'project', uid: oldProject.uid },
-            ...(await findContainers(tx, oldProject)),
-        ];
+        const sources = await projectShareSources(tx, oldProject);
 
         let items;
         if (itemType === 'task') {
@@ -457,8 +463,103 @@ async function revokeProjectSharesForItem(itemType, itemId, oldProjectId) {
     });
 }
 
+// A project being deleted leaves its notes behind (they are orphaned, not
+// deleted). Drops the access the project's shares, or its area's or goal's,
+// gave to them. Runs in the delete's transaction, before the project row goes.
+async function revokeProjectSharesForNotes(tx, project, noteUids) {
+    if (noteUids.length === 0) return;
+    const sources = await projectShareSources(tx, project);
+    await pruneInheritedRows(
+        tx,
+        sources,
+        noteUids.map((uid) => ({ type: 'note', uid }))
+    );
+}
+
+// The shares a task at `position` ({ project_id, goal_id, parent_task_id })
+// sits under: every task above it, the project it or the nearest ancestor is
+// in (with that project's area and goal), and the goal its top task is filed
+// under. Matches what a project, task or goal share cascades onto.
+async function taskShareSources(tx, position) {
+    const sources = [];
+    const seen = new Set();
+    let projectFound = false;
+    let current = position;
+    while (current) {
+        if (current.project_id && !projectFound) {
+            projectFound = true;
+            const project = await Project.findByPk(current.project_id, {
+                attributes: ['uid', 'area_id', 'goal_id'],
+                transaction: tx,
+            });
+            if (project) {
+                sources.push(...(await projectShareSources(tx, project)));
+            }
+        }
+        if (!current.parent_task_id) {
+            if (current.goal_id) {
+                sources.push(
+                    ...(await findContainers(tx, { goal_id: current.goal_id }))
+                );
+            }
+            break;
+        }
+        if (seen.has(current.parent_task_id)) break;
+        seen.add(current.parent_task_id);
+        current = await Task.findByPk(current.parent_task_id, {
+            attributes: ['uid', 'project_id', 'goal_id', 'parent_task_id'],
+            transaction: tx,
+            raw: true,
+        });
+        if (current) sources.push({ type: 'task', uid: current.uid });
+    }
+    return sources;
+}
+
+// A task moved to another goal or under another parent task. Drops the
+// access that came from a share it (with its subtasks) no longer sits under:
+// the old goal, the old parent tasks, and the project, area or goal it only
+// reached through the old parent. Shares it still sits under are kept.
+// `before` is the task's { project_id, goal_id, parent_task_id } before the
+// move. Project moves are handled by revokeProjectSharesForItem.
+async function revokeTaskSharesForMove(taskId, before) {
+    await sequelize.transaction(async (tx) => {
+        const task = await Task.findByPk(taskId, {
+            attributes: [
+                'id',
+                'uid',
+                'project_id',
+                'goal_id',
+                'parent_task_id',
+            ],
+            transaction: tx,
+            raw: true,
+        });
+        if (!task) return;
+        const key = (s) => `${s.type}:${s.uid}`;
+        const kept = new Set((await taskShareSources(tx, task)).map(key));
+        const left = (
+            await taskShareSources(tx, {
+                project_id: before.project_id || null,
+                goal_id: before.goal_id || null,
+                parent_task_id: before.parent_task_id || null,
+            })
+        ).filter((s) => !kept.has(key(s)));
+        if (left.length === 0) return;
+
+        const taskUids = await collectTaskSubtree(task.id, task.uid);
+        await pruneInheritedRows(
+            tx,
+            left,
+            taskUids.map((uid) => ({ type: 'task', uid }))
+        );
+    });
+}
+
 module.exports = {
     syncProjectSharesFromContainer,
     dropProjectSharesFromContainer,
     revokeProjectSharesForItem,
+    revokeProjectSharesForNotes,
+    revokeTaskSharesForMove,
 };

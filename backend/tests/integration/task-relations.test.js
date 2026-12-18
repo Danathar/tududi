@@ -1,10 +1,13 @@
 const request = require('supertest');
 const app = require('../../app');
 const { TaskRelation, TaskEvent } = require('../../models');
-const { createTestUser } = require('../helpers/testUtils');
+const {
+    createTestUser,
+    acceptAllInvitations,
+} = require('../helpers/testUtils');
 
 describe('Task relations', () => {
-    let user, agent, outsiderAgent;
+    let user, outsider, agent, outsiderAgent;
 
     const login = async (email) => {
         const a = request.agent(app);
@@ -27,7 +30,7 @@ describe('Task relations', () => {
             email: `rel_${Date.now()}@test.com`,
             timezone: 'UTC',
         });
-        const outsider = await createTestUser({
+        outsider = await createTestUser({
             email: `rel_out_${Date.now()}@test.com`,
             timezone: 'UTC',
         });
@@ -205,6 +208,54 @@ describe('Task relations', () => {
         const types = (await TaskEvent.findAll()).map((e) => e.event_type);
         expect(types).toContain('relation_added');
         expect(types).toContain('relation_removed');
+    });
+
+    it('does not remove a relation to a task the caller can no longer access', async () => {
+        // A link made while both tasks were shared, after access to the
+        // other task ended.
+        const mine = await makeTask('Mine', outsiderAgent);
+        const theirs = await makeTask('Theirs');
+        const relation = await TaskRelation.create({
+            source_task_id: mine.id,
+            target_task_id: theirs.id,
+            relation_type: 'blocks',
+            created_by_user_id: user.id,
+        });
+
+        const res = await outsiderAgent.delete(
+            `/api/task/${mine.uid}/relations/${relation.uid}`
+        );
+        expect(res.status).toBe(404);
+        expect(await TaskRelation.count()).toBe(1);
+    });
+
+    it('does not remove a relation to a task the caller can only view', async () => {
+        const project = await agent.post('/api/project').send({ name: 'P' });
+        const theirs = (
+            await agent
+                .post('/api/task')
+                .send({ name: 'Theirs', project_id: project.body.id })
+        ).body;
+        await agent.post('/api/shares').send({
+            resource_type: 'project',
+            resource_uid: project.body.uid,
+            target_user_email: outsider.email,
+            access_level: 'ro',
+        });
+        await acceptAllInvitations(outsiderAgent);
+        const mine = await makeTask('Mine', outsiderAgent);
+        const relation = await TaskRelation.create({
+            source_task_id: mine.id,
+            target_task_id: theirs.id,
+            relation_type: 'blocks',
+            created_by_user_id: user.id,
+        });
+
+        const res = await outsiderAgent.delete(
+            `/api/task/${mine.uid}/relations/${relation.uid}`
+        );
+        expect(res.status).toBe(403);
+        expect(await TaskRelation.count()).toBe(1);
     });
 
     it('removes relations when a task is deleted', async () => {

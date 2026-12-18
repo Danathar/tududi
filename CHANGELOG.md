@@ -47,6 +47,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Changed
 
+- `GET /api/health/ready` now returns `pendingMigrationCount` (a number)
+  instead of the `pendingMigrations` list, and no longer includes the
+  database error text. The probe needs no sign-in, so those details now go
+  to the server log. Ported from upstream chrisvel/tududi#2192.
 - The sidebar's notes panel now shows the three most recent notes and the tag
   chips. The project folders and the search box moved to the notes table.
 - After adding a single task from the capture box, an Open link next to Undo
@@ -55,6 +59,20 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- People a project was shared with no longer keep access to tasks and notes
+  that left it in ways the earlier fix did not cover: notes left behind when
+  the project is deleted, tasks moved to another goal, and subtasks moved
+  under another parent task. Access that tasks and notes kept from moves made
+  before these fixes is removed by a migration on the next start. Ported from
+  upstream chrisvel/tududi#2192.
+- Guest accounts can no longer create projects, areas or goals by cloning a
+  template, applying an onboarding starter or importing a spreadsheet; these
+  now check the same role permission as the create screens.
+- A project's cover can only be set to a fresh upload, an outside link, or a
+  cover you can already see. Before, you could point your own project at
+  another user's uploaded cover and read it.
+- Removing a link between two tasks now needs edit access to both tasks, the
+  same as adding one.
 - Editing a task from a calendar app (CalDAV), or updating it with a
   spreadsheet import, now does what editing it on the website does. A welcome
   example you change this way becomes your own task, so "remove the examples"

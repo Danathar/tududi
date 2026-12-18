@@ -49,6 +49,7 @@ const {
     validateGoalAccess,
 } = require('../tasks/utils/validation');
 const { Project, Area } = require('../../models');
+const { projectCoverFilename } = require('../../utils/image-upload');
 
 const PRIORITY_VALUES = { low: 0, medium: 1, high: 2 };
 
@@ -96,6 +97,42 @@ function validateVisibility(visibility) {
         );
     }
     return visibility;
+}
+
+// Who may read an uploaded cover is decided by the projects that use it
+// (middleware/uploadsAccess.js), so a project may only point at a fresh
+// upload or a cover the caller can already see. Otherwise a user could set
+// another user's cover on a project of their own and read it. `project` is
+// the project being updated, left out on create. External URLs are allowed.
+async function assertCoverImageAssignable(userId, imageUrl, project = null) {
+    if (!imageUrl) return;
+    if (project && imageUrl === project.image_url) return;
+
+    if (!projectCoverFilename(imageUrl)) {
+        if (imageUrl.includes('/uploads/')) {
+            throw new ValidationError('Invalid project image.');
+        }
+        return;
+    }
+
+    const where = { image_url: imageUrl };
+    if (project) where.id = { [Op.ne]: project.id };
+    const others = await Project.findAll({
+        where,
+        attributes: ['uid'],
+        raw: true,
+    });
+    for (const other of others) {
+        const access = await permissionsService.getAccess(
+            userId,
+            'project',
+            other.uid
+        );
+        if (access !== permissionsService.ACCESS.NONE) return;
+    }
+    if (others.length > 0) {
+        throw new ValidationError('Invalid project image.');
+    }
 }
 
 // Whether the user may restrict the project or open it back up to its area:
@@ -606,6 +643,8 @@ class ProjectsService {
             'goal'
         );
 
+        await assertCoverImageAssignable(userId, image_url || null);
+
         const projectData = {
             uid: projectUid,
             name: validatedName,
@@ -729,8 +768,14 @@ class ProjectsService {
         if (due_date_at !== undefined)
             updateData.due_date_at = due_date_at === '' ? null : due_date_at;
         applyStart(updateData, data, userTimezone, project.start_date_at);
-        if (image_url !== undefined)
+        if (image_url !== undefined) {
             updateData.image_url = image_url === '' ? null : image_url;
+            await assertCoverImageAssignable(
+                userId,
+                updateData.image_url,
+                project
+            );
+        }
         if (color !== undefined) updateData.color = color === '' ? null : color;
         if (status !== undefined)
             updateData.status = validateStatus(status, PROJECT_STATUSES);
@@ -836,3 +881,4 @@ module.exports.updateProjectTags = updateProjectTags;
 module.exports.validateVisibility = validateVisibility;
 module.exports.prepareVisibilityChange = prepareVisibilityChange;
 module.exports.syncContainerShares = syncContainerShares;
+module.exports.assertCoverImageAssignable = assertCoverImageAssignable;

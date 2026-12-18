@@ -12,9 +12,11 @@ const {
     sequelize,
 } = require('../../models');
 const entitlements = require('../../services/entitlementsService');
+const rolesService = require('../../services/rolesService');
 const permissionsService = require('../../services/permissionsService');
 const {
     revokeProjectSharesForItem,
+    revokeTaskSharesForMove,
 } = require('../../services/containerShareSync');
 const { logError } = require('../../services/logService');
 const {
@@ -332,6 +334,11 @@ async function commit(user, uid, options) {
 }
 
 async function writePlan(user, job, plan) {
+    // New projects and areas need the same role capability as creating
+    // them by hand.
+    if (plan.new_projects.length > 0 || plan.new_areas.length > 0) {
+        await rolesService.assertCan(user.id, 'create_projects');
+    }
     if (plan.counts.create > 0) {
         await entitlements.assertCanCreate(user.id, 'task', plan.counts.create);
     }
@@ -421,6 +428,11 @@ async function writePlan(user, job, plan) {
             for (const field of RESTORABLE_FIELDS) before[field] = task[field];
             const oldValues = captureOldValues(task);
             const placementBefore = placementOf(task);
+            const position = {
+                project_id: task.project_id,
+                goal_id: task.goal_id,
+                parent_task_id: task.parent_task_id,
+            };
             const attrs = buildUpdateAttributes(row.body, task, timezone);
             if (row.body.status !== undefined) {
                 await handleCompletionStatus(attrs, row.body.status, task);
@@ -451,10 +463,19 @@ async function writePlan(user, job, plan) {
                 transaction,
             });
             row.taskId = task.id;
-            if (before.project_id && task.project_id !== before.project_id) {
+            if (
+                (before.project_id && task.project_id !== before.project_id) ||
+                task.parent_task_id !== before.parent_task_id
+            ) {
                 moves.push({
                     taskId: task.id,
-                    fromProjectId: before.project_id,
+                    // Only a changed project drops the old project's rows.
+                    fromProjectId:
+                        before.project_id &&
+                        task.project_id !== before.project_id
+                            ? before.project_id
+                            : null,
+                    from: position,
                 });
             }
             const entry = { id: task.id, before };
@@ -514,13 +535,17 @@ async function writePlan(user, job, plan) {
     return { result, followUps, moves, ownTaskIds };
 }
 
-// A task the import moved out of a project loses the access that project's
-// (or its area's or goal's) collaborators had to it, same as a move through
-// PATCH /api/task/:uid. Runs after the import's transaction, as the helper
-// opens its own.
+// A task the import moved out of a project, or under another parent task,
+// loses the access that project's (or its area's or goal's) or the old
+// parent's collaborators had to it, same as a move through
+// PATCH /api/task/:uid. Runs after the import's transaction, as the helpers
+// open their own.
 async function revokeSharesOfMovedTasks(moves) {
-    for (const { taskId, fromProjectId } of moves) {
-        await revokeProjectSharesForItem('task', taskId, fromProjectId);
+    for (const { taskId, fromProjectId, from } of moves) {
+        if (fromProjectId) {
+            await revokeProjectSharesForItem('task', taskId, fromProjectId);
+        }
+        await revokeTaskSharesForMove(taskId, from);
     }
 }
 
@@ -730,6 +755,11 @@ async function undoWrites(user, job) {
             continue;
         }
         const fromProjectId = task.project_id;
+        const from = {
+            project_id: task.project_id,
+            goal_id: task.goal_id,
+            parent_task_id: task.parent_task_id,
+        };
         const placementBefore = placementOf(task);
         await task.update(entry.before, {
             skipWebhooks: task.user_id === userId,
@@ -737,6 +767,9 @@ async function undoWrites(user, job) {
         await moveSubtasksWithParent(task, placementBefore);
         if (fromProjectId && task.project_id !== fromProjectId) {
             await revokeProjectSharesForItem('task', task.id, fromProjectId);
+        }
+        if (task.parent_task_id !== from.parent_task_id) {
+            await revokeTaskSharesForMove(task.id, from);
         }
         if (entry.tags_before) {
             const tags = await Tag.findAll({
