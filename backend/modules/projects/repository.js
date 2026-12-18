@@ -16,6 +16,9 @@ const {
 } = require('../../models');
 const { projectAttachments } = require('../../services/entityAttachments');
 const permissionSources = require('../../services/permissionSources');
+const {
+    revokeProjectSharesForNotes,
+} = require('../../services/containerShareSync');
 const { Op } = require('sequelize');
 const {
     deleteFileFromDisk,
@@ -340,6 +343,18 @@ class ProjectsRepository extends BaseRepository {
         });
 
         // Orphan notes (they are reference material and may be useful without the project)
+        const orphanedNotes = await Note.findAll({
+            where: { project_id: project.id, user_id: userId },
+            attributes: ['uid'],
+            transaction,
+            raw: true,
+        });
+        // The project's collaborators keep no access to the orphaned notes.
+        await revokeProjectSharesForNotes(
+            transaction,
+            project,
+            orphanedNotes.map((n) => n.uid)
+        );
         await Note.update(
             { project_id: null },
             {

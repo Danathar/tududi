@@ -39,6 +39,7 @@ const {
 const permissionsService = require('../../services/permissionsService');
 const {
     revokeProjectSharesForItem,
+    revokeTaskSharesForMove,
 } = require('../../services/containerShareSync');
 const habitService = require('../habits/habitService');
 
@@ -751,6 +752,11 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
         const oldValues = captureOldValues(task);
         const oldStatus = task.status;
         const oldProjectId = task.project_id;
+        const oldPosition = {
+            project_id: task.project_id,
+            goal_id: task.goal_id,
+            parent_task_id: task.parent_task_id,
+        };
 
         if (recurrence_interval !== undefined) {
             try {
@@ -1016,6 +1022,16 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             taskAttributes.project_id !== oldProjectId
         ) {
             await revokeProjectSharesForItem('task', task.id, oldProjectId);
+        }
+        // Moving it to another goal or under another parent task takes away
+        // the access the old goal's or parent's shares gave.
+        if (
+            (taskAttributes.goal_id !== undefined &&
+                taskAttributes.goal_id !== oldPosition.goal_id) ||
+            (taskAttributes.parent_task_id !== undefined &&
+                taskAttributes.parent_task_id !== oldPosition.parent_task_id)
+        ) {
+            await revokeTaskSharesForMove(task.id, oldPosition);
         }
 
         if (typeof req.body.today === 'boolean') {

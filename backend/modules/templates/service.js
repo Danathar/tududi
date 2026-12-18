@@ -1,6 +1,7 @@
 'use strict';
 
 const entitlements = require('../../services/entitlementsService');
+const rolesService = require('../../services/rolesService');
 const https = require('https');
 const http = require('http');
 const { URL } = require('url');
@@ -244,6 +245,8 @@ class TemplatesService {
         }
 
         const templateJson = template.toJSON();
+        // A clone is a new project: same role capability as creating one.
+        await rolesService.assertCan(userId, 'create_projects');
         await entitlements.assertCanCreate(userId, 'project');
         const templateTaskCount = (templateJson.Tasks || []).length;
         if (templateTaskCount > 0) {

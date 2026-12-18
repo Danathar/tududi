@@ -57,6 +57,7 @@ const {
 const permissionsService = require('../../../services/permissionsService');
 const {
     revokeProjectSharesForItem,
+    revokeTaskSharesForMove,
 } = require('../../../services/containerShareSync');
 const { resolveTagsForTransaction } = require('./tagResolver');
 const relationsService = require('../../tasks/relations/service');
@@ -798,6 +799,11 @@ function registerTaskTools(server, context, tools) {
             }
 
             const oldValues = captureOldValues(task);
+            const oldPosition = {
+                project_id: task.project_id,
+                goal_id: task.goal_id,
+                parent_task_id: task.parent_task_id,
+            };
             const previousAssignedTo = task.assigned_to;
             const updates = {};
             if (params.name !== undefined) {
@@ -1074,6 +1080,15 @@ function registerTaskTools(server, context, tools) {
                     task.id,
                     oldValues.project_id
                 );
+            }
+            // Same for a move to another goal or under another parent task.
+            if (
+                (updates.goal_id !== undefined &&
+                    updates.goal_id !== oldPosition.goal_id) ||
+                (updates.parent_task_id !== undefined &&
+                    updates.parent_task_id !== oldPosition.parent_task_id)
+            ) {
+                await revokeTaskSharesForMove(task.id, oldPosition);
             }
 
             if (recurringOccurrence) {
