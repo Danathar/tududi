@@ -469,7 +469,12 @@ async function writePlan(user, job, plan) {
             ) {
                 moves.push({
                     taskId: task.id,
-                    fromProjectId: before.project_id,
+                    // Only a changed project drops the old project's rows.
+                    fromProjectId:
+                        before.project_id &&
+                        task.project_id !== before.project_id
+                            ? before.project_id
+                            : null,
                     from: position,
                 });
             }
@@ -537,7 +542,9 @@ async function writePlan(user, job, plan) {
 // open their own.
 async function revokeSharesOfMovedTasks(moves) {
     for (const { taskId, fromProjectId, from } of moves) {
-        await revokeProjectSharesForItem('task', taskId, fromProjectId);
+        if (fromProjectId) {
+            await revokeProjectSharesForItem('task', taskId, fromProjectId);
+        }
         await revokeTaskSharesForMove(taskId, from);
     }
 }

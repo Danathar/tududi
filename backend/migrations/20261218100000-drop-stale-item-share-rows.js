@@ -41,7 +41,10 @@ module.exports = {
                       WHERE resource_type = :type AND resource_uid = :uid ${only}`,
                     { type, uid }
                 );
-                holdersCache.set(key, rows.map((r) => r.user_id));
+                holdersCache.set(
+                    key,
+                    rows.map((r) => r.user_id)
+                );
             }
             return holdersCache.get(key);
         };
