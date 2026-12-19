@@ -11,16 +11,25 @@
 // one through MCP, and requires the stored results to match. A step added to
 // PATCH but not to MCP (or the reverse) shows up here as a named difference
 // instead of as a bug report later.
+//
+// A move to another goal or under another parent task also takes away the
+// access a share of the old goal or parent gave (#838), so the rows that give
+// a collaborator access are compared too.
 
 const request = require('supertest');
 const app = require('../../../app');
 const {
     Task,
+    Goal,
+    Permission,
     TaskEvent,
     RecurringCompletion,
     DailyPlanItem,
 } = require('../../../models');
-const { createTestUser } = require('../../helpers/testUtils');
+const {
+    createTestUser,
+    acceptAllInvitations,
+} = require('../../helpers/testUtils');
 const { createApiToken } = require('../../../modules/users/apiTokenService');
 const dailyPlanService = require('../../../modules/daily-plan/service');
 
@@ -83,11 +92,15 @@ function asPatchBody(mcpArguments) {
 }
 
 describe('MCP task edits match PATCH /api/task/:uid', () => {
-    let user, apiToken;
+    let user, mate, apiToken;
 
     beforeEach(async () => {
         user = await createTestUser({
             email: `mcp_parity_${Date.now()}@example.com`,
+        });
+        // The collaborator a share goes to, in the cases that share.
+        mate = await createTestUser({
+            email: `mcp_parity_mate_${Date.now()}@example.com`,
         });
         ({ rawToken: apiToken } = await createApiToken({
             userId: user.id,
@@ -121,7 +134,8 @@ describe('MCP task edits match PATCH /api/task/:uid', () => {
 
     // Everything an edit can leave behind: the row, its subtasks' statuses,
     // its history (without the web/mcp source, which is meant to differ), its
-    // recorded recurring completions and its daily plan entries.
+    // recorded recurring completions, its daily plan entries and the rows
+    // that give the collaborator access to it and its subtasks.
     async function storedState(task) {
         const row = await Task.findByPk(task.id);
         const state = {};
@@ -146,7 +160,33 @@ describe('MCP task edits match PATCH /api/task/:uid', () => {
         state.plan_items = await DailyPlanItem.count({
             where: { task_id: task.id },
         });
+        state.mate_rows = await Permission.count({
+            where: {
+                user_id: mate.id,
+                resource_uid: [task.uid, ...subtasks.map((s) => s.uid)],
+            },
+        });
         return state;
+    }
+
+    async function login(account) {
+        const agent = request.agent(app);
+        await agent
+            .post('/api/login')
+            .send({ email: account.email, password: 'password123' });
+        return agent;
+    }
+
+    async function shareWithMate(resourceType, resourceUid) {
+        const ownerAgent = await login(user);
+        const res = await ownerAgent.post('/api/shares').send({
+            resource_type: resourceType,
+            resource_uid: resourceUid,
+            target_user_email: mate.email,
+            access_level: 'rw',
+        });
+        expect(res.status).toBeLessThan(300);
+        await acceptAllInvitations(await login(mate));
     }
 
     function differences(viaPatch, viaMcp) {
@@ -287,6 +327,59 @@ describe('MCP task edits match PATCH /api/task/:uid', () => {
                     await storedState(viaMcp)
                 )
             ).toEqual([]);
+        });
+    });
+
+    // Moving a task out of a shared goal, or a subtask out from under a shared
+    // parent, drops the collaborator's rows for it (#838). update_task runs
+    // that step by hand, as PATCH does.
+    describe('update_task moving a task out of a share', () => {
+        async function expectSameMove(viaPatch, viaMcp, edit) {
+            // Both tasks start shared, so a path that skips the step keeps
+            // rows the other one dropped.
+            expect((await storedState(viaPatch)).mate_rows).toBeGreaterThan(0);
+            expect((await storedState(viaMcp)).mate_rows).toBeGreaterThan(0);
+
+            const patchResponse = await patchTask(viaPatch, asPatchBody(edit));
+            expect(patchResponse.status).toBe(200);
+            expectMcpSuccess(
+                await callMcpTool('update_task', { id: viaMcp.uid, ...edit })
+            );
+
+            const afterPatch = await storedState(viaPatch);
+            expect(afterPatch.mate_rows).toBe(0);
+            expect(differences(afterPatch, await storedState(viaMcp))).toEqual(
+                []
+            );
+        }
+
+        it('moving a task with a subtask out of a shared goal', async () => {
+            const goal = await Goal.create({ user_id: user.id, title: 'Goal' });
+            const seed = { goal_id: goal.id };
+            const viaPatch = await createTask(seed, { withSubtask: true });
+            const viaMcp = await createTask(seed, { withSubtask: true });
+            await shareWithMate('goal', goal.uid);
+
+            await expectSameMove(viaPatch, viaMcp, { goal_id: null });
+        });
+
+        it('moving a subtask from a shared parent to an unshared one', async () => {
+            const sharedParent = await createTask(
+                { name: 'Shared parent' },
+                { withSubtask: false }
+            );
+            const privateParent = await createTask(
+                { name: 'Private parent' },
+                { withSubtask: false }
+            );
+            const seed = { parent_task_id: sharedParent.id };
+            const viaPatch = await createTask(seed, { withSubtask: false });
+            const viaMcp = await createTask(seed, { withSubtask: false });
+            await shareWithMate('task', sharedParent.uid);
+
+            await expectSameMove(viaPatch, viaMcp, {
+                parent_task_id: privateParent.id,
+            });
         });
     });
 
