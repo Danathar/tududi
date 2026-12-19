@@ -348,9 +348,9 @@ describe('MCP task edits match PATCH /api/task/:uid', () => {
 
             const afterPatch = await storedState(viaPatch);
             expect(afterPatch.mate_rows).toBe(0);
-            expect(
-                differences(afterPatch, await storedState(viaMcp))
-            ).toEqual([]);
+            expect(differences(afterPatch, await storedState(viaMcp))).toEqual(
+                []
+            );
         }
 
         it('moving a task with a subtask out of a shared goal', async () => {
