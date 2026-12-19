@@ -11,11 +11,25 @@
 // requires the stored results to match. A step added to PATCH but not to
 // CalDAV or the import shows up here as a named difference instead of as a bug
 // report later.
+//
+// An import that moves a task under another parent, and the undo that moves
+// it back, also take away the access a share of the old parent gave (#838),
+// so the rows that give a collaborator access are compared too.
 
 const request = require('supertest');
 const app = require('../../../app');
-const { Task, TaskEvent, ImportJob, sequelize } = require('../../../models');
-const { createTestUser } = require('../../helpers/testUtils');
+const {
+    Task,
+    TaskEvent,
+    ImportJob,
+    Project,
+    Permission,
+    sequelize,
+} = require('../../../models');
+const {
+    createTestUser,
+    acceptAllInvitations,
+} = require('../../helpers/testUtils');
 const { createApiToken } = require('../../../modules/users/apiTokenService');
 const peopleService = require('../../../modules/people/service');
 const {
@@ -57,11 +71,16 @@ function shown(value) {
 }
 
 describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
-    let user, apiToken;
+    let user, mate, apiToken;
 
     beforeEach(async () => {
         user = await createTestUser({
             email: `parity_${Date.now()}_${Math.random()}@example.com`,
+            verified: true,
+        });
+        // The collaborator a share goes to, in the cases that share.
+        mate = await createTestUser({
+            email: `parity_mate_${Date.now()}_${Math.random()}@example.com`,
             verified: true,
         });
         ({ rawToken: apiToken } = await createApiToken({
@@ -92,8 +111,9 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
         return task;
     }
 
-    // Everything an edit can leave behind: the row, its subtasks' statuses and
-    // its history.
+    // Everything an edit can leave behind: the row, its subtasks' statuses,
+    // its history and the rows that give the collaborator access to it and
+    // its subtasks.
     async function storedState(task) {
         const row = await Task.findByPk(task.id);
         const state = {};
@@ -112,7 +132,37 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
         state.history = events.map(
             (event) => `${event.event_type}:${event.field_name}`
         );
+        state.mate_rows = await mateRows([
+            task.uid,
+            ...subtasks.map((subtask) => subtask.uid),
+        ]);
         return state;
+    }
+
+    function mateRows(uids) {
+        return Permission.count({
+            where: { user_id: mate.id, resource_uid: uids },
+        });
+    }
+
+    async function login(account) {
+        const agent = request.agent(app);
+        await agent
+            .post('/api/login')
+            .send({ email: account.email, password: 'password123' });
+        return agent;
+    }
+
+    async function shareWithMate(resourceType, resourceUid) {
+        const ownerAgent = await login(user);
+        const res = await ownerAgent.post('/api/shares').send({
+            resource_type: resourceType,
+            resource_uid: resourceUid,
+            target_user_email: mate.email,
+            access_level: 'rw',
+        });
+        expect(res.status).toBeLessThan(300);
+        await acceptAllInvitations(await login(mate));
     }
 
     function differences(viaPatch, viaOther, label) {
@@ -357,6 +407,103 @@ describe('CalDAV and import edits match PATCH /api/task/:uid', () => {
                 ).toEqual([]);
             }
         );
+
+        // A Parent column naming another task moves the row's task under
+        // it, which drops the access the old parent's share gave (#838).
+        it('moving a subtask from a shared parent to an unshared one', async () => {
+            const sharedParent = await createTask({ name: 'Shared parent' });
+            const privateParent = await createTask({ name: 'Private parent' });
+            const seed = { parent_task_id: sharedParent.id };
+            const viaPatch = await createTask(seed);
+            const viaImport = await createTask(seed);
+            await shareWithMate('task', sharedParent.uid);
+            // Both start shared, so a path that skips the step keeps rows
+            // the other one dropped.
+            expect((await storedState(viaPatch)).mate_rows).toBeGreaterThan(0);
+            expect((await storedState(viaImport)).mate_rows).toBeGreaterThan(0);
+
+            const patchResponse = await patchTask(viaPatch, {
+                parent_task_id: privateParent.id,
+            });
+            expect(patchResponse.status).toBe(200);
+            const { commit } = await importCsv(
+                `UID,Name,Parent\n${viaImport.uid},${viaImport.name},${privateParent.uid}\n`
+            );
+            expect(commit.status).toBe(200);
+            expect((await Task.findByPk(viaImport.id)).parent_task_id).toBe(
+                privateParent.id
+            );
+
+            const afterPatch = await storedState(viaPatch);
+            expect(afterPatch.mate_rows).toBe(0);
+            expect(
+                differences(afterPatch, await storedState(viaImport), 'import')
+            ).toEqual([]);
+        });
+
+        it('undo does not keep access through a parent the task is no longer under', async () => {
+            const firstParent = await createTask({ name: 'First parent' });
+            const secondParent = await createTask({ name: 'Second parent' });
+            const subtask = await createTask({
+                parent_task_id: firstParent.id,
+            });
+
+            const { agent, job, commit } = await importCsv(
+                `UID,Name,Parent\n${subtask.uid},${subtask.name},${secondParent.uid}\n`
+            );
+            expect(commit.status).toBe(200);
+            // Shared once the subtask sits under it, so the share reaches
+            // the subtask.
+            await shareWithMate('task', secondParent.uid);
+            expect(await mateRows([subtask.uid])).toBeGreaterThan(0);
+
+            const undo = await agent.post(`/api/imports/${job.uid}/undo`);
+            expect(undo.status).toBe(200);
+            expect((await Task.findByPk(subtask.id)).parent_task_id).toBe(
+                firstParent.id
+            );
+            expect(await mateRows([subtask.uid])).toBe(0);
+            // The parent it left stays shared.
+            expect(await mateRows([secondParent.uid])).toBeGreaterThan(0);
+        });
+
+        it('undo keeps access where the restored parent is still shared', async () => {
+            const project = await Project.create({
+                user_id: user.id,
+                name: 'Shared',
+            });
+            const firstParent = await createTask({
+                name: 'First parent',
+                project_id: project.id,
+            });
+            const secondParent = await createTask({
+                name: 'Second parent',
+                project_id: project.id,
+            });
+            const subtask = await createTask({
+                project_id: project.id,
+                parent_task_id: firstParent.id,
+            });
+            await shareWithMate('project', project.uid);
+            const before = await mateRows([subtask.uid]);
+            expect(before).toBeGreaterThan(0);
+
+            const { agent, job, commit } = await importCsv(
+                `UID,Name,Parent\n${subtask.uid},${subtask.name},${secondParent.uid}\n`
+            );
+            expect(commit.status).toBe(200);
+            expect((await Task.findByPk(subtask.id)).parent_task_id).toBe(
+                secondParent.id
+            );
+            expect(await mateRows([subtask.uid])).toBe(before);
+
+            const undo = await agent.post(`/api/imports/${job.uid}/undo`);
+            expect(undo.status).toBe(200);
+            expect((await Task.findByPk(subtask.id)).parent_task_id).toBe(
+                firstParent.id
+            );
+            expect(await mateRows([subtask.uid])).toBe(before);
+        });
 
         it('undo puts back subtasks the parent cascade closed', async () => {
             const parent = await createTask({}, Task.STATUS.NOT_STARTED);
