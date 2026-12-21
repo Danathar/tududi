@@ -1426,8 +1426,8 @@ function leavingState(w, n, state) {
  * script (`systemd-run --pipe bash <<< '...'`, `echo '...' | prlimit sh`).
  */
 function carryInput(from, to) {
-    const { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets } = from;
-    return Object.assign(to, { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets, outs: from.outs ?? [] });
+    const { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets, numericOuts } = from;
+    return Object.assign(to, { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets, numericOuts, outs: from.outs ?? [] });
 }
 
 /**
@@ -1541,6 +1541,24 @@ function inputTargetsOf(command) {
 }
 
 /**
+ * Every output target written anywhere in `command` that is only digits or `-`
+ * and is a file, not a descriptor: `>1`, `>-`, `>> 0`, `&>1`, `2>1`, `>|1`. The
+ * shared reader drops the operator, so it cannot tell `>1` (creates a file
+ * named 1) from `>&1` (copies a descriptor); the raw text can. `>&1`, `2>&-`
+ * and `<&3` are descriptor forms and are skipped. A target in quoted text is
+ * listed too, which can only refuse more.
+ */
+function numericOutputTargetsOf(command) {
+    const targets = [];
+    for (const m of command.matchAll(/(&>>?|>>?\|?)(&?)\s*((?:"[^"]*"|'[^']*'|\\[^]|[^\s;&|()<>"'\\])+)/g)) {
+        if (m[2] === '&' && m[1].startsWith('>')) continue; // `>&1`, `2>&-`: a descriptor copy or close
+        const target = m[3].replace(/["'\\]/g, '');
+        if (/^(?:\d+-?|-)$/.test(target)) targets.push(target);
+    }
+    return targets;
+}
+
+/**
  * The refusal for the redirections on a segment that runs `what` (git, node,
  * npm, or an exec that keeps them open for the rest of the shell), or null.
  * The shell opens an output target for writing before the command starts, so
@@ -1552,7 +1570,7 @@ function inputTargetsOf(command) {
  * revision.
  */
 function redirectRefusal(what, words) {
-    const written = (words.outs ?? []).find((t) => !NO_FILE_TARGET.test(t));
+    const written = (words.outs ?? []).find((t) => !NO_FILE_TARGET.test(t)) ?? (words.numericOuts ?? [])[0];
     if (written !== undefined) {
         return blockLocal(
             `Blocked: \`${what}\` with a redirection into \`${written}\`: the shell opens that file for writing ` +
@@ -1578,6 +1596,7 @@ function attachRedirects(words, from) {
     if (from.stdinFrom !== undefined && words.stdinFrom === undefined) words.stdinFrom = from.stdinFrom;
     if (from.outs?.length) words.outs = [...(words.outs ?? []), ...from.outs];
     if (from.inputTargets?.length) words.inputTargets = [...(words.inputTargets ?? []), ...from.inputTargets];
+    if (from.numericOuts?.length) words.numericOuts = [...(words.numericOuts ?? []), ...from.numericOuts];
 }
 
 // Words that only close a group: `{ ...; }`, `if ...; fi`, `for ...; done`, `case ...; esac`.
@@ -1660,7 +1679,7 @@ function evalTextSegments(segments, depth = 0) {
 function checkFunctionCallRedirect(call, state) {
     const name = commandWord(call);
     if (name === undefined || !state.functions?.has(name)) return null;
-    if (call.stdinFrom === undefined && !(call.outs ?? []).length && !(call.inputTargets ?? []).length) return null;
+    if (call.stdinFrom === undefined && !(call.outs ?? []).length && !(call.inputTargets ?? []).length && !(call.numericOuts ?? []).length) return null;
     for (const body of state.knownSegments ?? []) {
         spend();
         const copy = carryInput(body, body.slice());
@@ -2079,7 +2098,7 @@ function checkSegment(words, state) {
     // every command in the text inherits it: `eval git diff HEAD >.env` writes
     // .env as `git diff HEAD >.env` does. The text is checked with it.
     if (cmd === 'eval') {
-        state.carriedRedirects = { outs: words.outs ?? [], stdinFrom: words.stdinFrom, inputTargets: words.inputTargets ?? [] };
+        state.carriedRedirects = { outs: words.outs ?? [], stdinFrom: words.stdinFrom, inputTargets: words.inputTargets ?? [], numericOuts: words.numericOuts ?? [] };
         return checkCommand(args.join(' '), state);
     }
     // `trap 'exec <.env' DEBUG` runs its action as a command line later.
@@ -2108,7 +2127,11 @@ export function checkCommand(command, state = {}) {
     // shell started with it on) `/usr/bin/g@(i)t push --force` runs git.
     const segments = tokenize(command);
     const inputTargets = inputTargetsOf(command);
-    for (const words of segments) words.inputTargets = inputTargets;
+    const numericOuts = numericOutputTargetsOf(command);
+    for (const words of segments) {
+        words.inputTargets = inputTargets;
+        words.numericOuts = numericOuts;
+    }
     if (carried) for (const words of segments) attachRedirects(words, carried);
     const assigned = checkWordAssignments(command, segments, state);
     if (assigned) return assigned;
