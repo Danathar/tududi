@@ -1426,8 +1426,8 @@ function leavingState(w, n, state) {
  * script (`systemd-run --pipe bash <<< '...'`, `echo '...' | prlimit sh`).
  */
 function carryInput(from, to) {
-    const { pipedFrom, stdinFrom, hereString, heredocBody } = from;
-    return Object.assign(to, { pipedFrom, stdinFrom, hereString, heredocBody, outs: from.outs ?? [] });
+    const { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets } = from;
+    return Object.assign(to, { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets, outs: from.outs ?? [] });
 }
 
 /**
@@ -1523,6 +1523,22 @@ function unsafeInputTarget(target) {
 }
 
 /**
+ * Every `< file`, `N< file` and `<> file` target written anywhere in `command`,
+ * quotes off. The shared reader keeps only the last `<` target of a segment and
+ * drops its descriptor, so `git log --stdin <.env 3</dev/null` and
+ * `git log --stdin 3<.env <&3` read .env on stdin although the reader reports
+ * /dev/null or a descriptor. Reading the raw text lists them all; a target in
+ * quoted text or a heredoc is listed too, which can only refuse more.
+ */
+function inputTargetsOf(command) {
+    const targets = [];
+    for (const m of command.matchAll(/(?<!<)<>?(?![<(&])\s*("[^"]*"|'[^']*'|[^\s;&|()<>]+)/g)) {
+        targets.push(m[1].replace(/^(["'])(.*)\1$/, '$2'));
+    }
+    return targets;
+}
+
+/**
  * The refusal for the redirections on a segment that runs `what` (git, node,
  * npm, or an exec that keeps them open for the rest of the shell), or null.
  * The shell opens an output target for writing before the command starts, so
@@ -1543,8 +1559,8 @@ function redirectRefusal(what, words) {
                 'file with the Edit or Write tool.'
         );
     }
-    const from = words.stdinFrom;
-    if (from !== undefined && unsafeInputTarget(from)) {
+    const from = [words.stdinFrom, ...(words.inputTargets ?? [])].find((t) => t !== undefined && unsafeInputTarget(t));
+    if (from !== undefined) {
         return blockLocal(
             `Blocked: \`${what}\` reading its input from \`<${from}\`, a file outside the checkout, a word bash ` +
                 "rewrites first or a file that can hold secrets; git log --stdin prints each line it cannot read, so " +
@@ -2088,6 +2104,8 @@ export function checkCommand(command, state = {}) {
     // Code runs a command line by line, so after `shopt -s extglob` (or in a
     // shell started with it on) `/usr/bin/g@(i)t push --force` runs git.
     const segments = tokenize(command);
+    const inputTargets = inputTargetsOf(command);
+    for (const words of segments) words.inputTargets = inputTargets;
     if (carried) for (const words of segments) attachRedirects(words, carried);
     const assigned = checkWordAssignments(command, segments, state);
     if (assigned) return assigned;
