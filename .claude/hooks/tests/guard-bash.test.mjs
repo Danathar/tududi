@@ -1123,6 +1123,12 @@ const blockedLocal = [
     // Counts that coincide must not pair a segment with another statement's targets.
     ['echo $(a;b;c) |& git log >1 |& cat', 'with a redirection into'],
     ['echo $(:;:;:) |& npm test >0 |& cat', 'with a redirection into'],
+    // A case pattern's `)` ends a tokenizer segment but not a statement: the counts coincide.
+    ['case x in a) git log -1 >1 ;; esac', 'with a redirection into `1`'],
+    ['case x in a) git log -1 2>0 ;; esac', 'with a redirection into `0`'],
+    ['case x in a) npm test >1 ;; esac', 'with a redirection into `1`'],
+    ['case x in a) git log -1 >- ;; esac', 'with a redirection into `-`'],
+    ['case x in a) node --test >1 ;; esac', 'with a redirection into `1`'],
     ['git log -1 >notes.txt', 'with a redirection into `notes.txt`'],
     ['git log -1 >>.claude/hooks/guard-bash.mjs', 'with a redirection into'],
     ['>.claude/settings.json git log -1', 'with a redirection into'],
