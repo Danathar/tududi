@@ -1562,8 +1562,8 @@ function unquoteWord(word) {
  * and is a file, not a descriptor: `>1`, `>-`, `>> 0`, `&>1`, `2>1`, `>|1`. The
  * shared reader drops the operator, so it cannot tell `>1` (creates a file
  * named 1) from `>&1` (copies a descriptor); the raw text can. `>&1`, `2>&-`
- * and `<&3` are descriptor forms and are skipped. A target in quoted text is
- * listed too, which can only refuse more.
+ * and `<&3` are descriptor forms and are skipped. Callers pass text whose quoted
+ * operators are masked (maskQuotedOperators), or raw text when it cannot be.
  */
 function numericOutputTargetsOf(command) {
     const targets = [];
@@ -1573,6 +1573,62 @@ function numericOutputTargetsOf(command) {
         if (/^(?:\d+-?|-)$/.test(target)) targets.push(target);
     }
     return targets;
+}
+
+/**
+ * `command` with every shell operator character that sits in quoted text or
+ * after a backslash made inert (`_`), so `--grep 'count > 0'` and `echo '>1'`
+ * hold no redirect. Quotes stay, so a quoted target (`>'1'`, `>$'1'`) is still
+ * one word. Returns null when the text cannot be masked safely (an unclosed
+ * quote, or a heredoc whose body may hold stray quotes): the caller then reads
+ * the raw text, which can only refuse more.
+ */
+function maskQuotedOperators(command) {
+    if (command.includes('<<')) return null;
+    const inert = (c) => (/[<>;&|()\n\s]/.test(c) ? '_' : c);
+    let out = '';
+    let quote = null; // `'`, `"` or `$'` (ANSI-C: a backslash escapes there too)
+    for (let i = 0; i < command.length; i++) {
+        const c = command[i];
+        if (quote === null) {
+            if (c === '\\' && i + 1 < command.length) {
+                out += '\\' + inert(command[++i]);
+            } else if (c === "'" || c === '"') {
+                quote = c;
+                out += c;
+            } else if (c === '$' && command[i + 1] === "'") {
+                quote = "$'";
+                out += "$'";
+                i++;
+            } else {
+                out += c;
+            }
+        } else if (quote === "'") {
+            if (c === "'") quote = null;
+            out += c === "'" ? c : inert(c);
+        } else if (c === '\\' && i + 1 < command.length) {
+            out += '\\' + inert(command[++i]);
+        } else if (c === (quote === '"' ? '"' : "'")) {
+            quote = null;
+            out += c;
+        } else {
+            out += inert(c);
+        }
+    }
+    return quote === null ? out : null;
+}
+
+/**
+ * The numeric output targets of each top-level statement of `command` (split at
+ * `;`, `&`, `|` and newlines outside quotes), one list per statement, or null
+ * when the statements cannot be told apart from quoting alone.
+ */
+function numericOutputTargetsByStatement(command) {
+    const masked = maskQuotedOperators(command);
+    if (masked === null) return null;
+    // A redirect operator is not a separator: `2>&1`, `&>1`, `>|1` stay whole.
+    const parts = masked.split(/(?<![<>&|])(?:&&|\|\||[;\n|]|&(?![>]))(?![>&|]|\d*&)/);
+    return parts.map((part) => numericOutputTargetsOf(part));
 }
 
 /**
@@ -2144,11 +2200,16 @@ export function checkCommand(command, state = {}) {
     // shell started with it on) `/usr/bin/g@(i)t push --force` runs git.
     const segments = tokenize(command);
     const inputTargets = inputTargetsOf(command);
-    const numericOuts = numericOutputTargetsOf(command);
-    for (const words of segments) {
+    // Quoted `>` is text, not a redirect; a target goes only to the statement
+    // that holds it. When the statements and segments do not line up, every
+    // segment takes every target (more refusals, never fewer).
+    const byStatement = numericOutputTargetsByStatement(command);
+    const allNumeric = byStatement === null ? numericOutputTargetsOf(command) : byStatement.flat();
+    const aligned = byStatement !== null && byStatement.length === segments.length;
+    segments.forEach((words, at) => {
         words.inputTargets = inputTargets;
-        words.numericOuts = numericOuts;
-    }
+        words.numericOuts = aligned ? byStatement[at] : allNumeric;
+    });
     if (carried) for (const words of segments) attachRedirects(words, carried);
     const assigned = checkWordAssignments(command, segments, state);
     if (assigned) return assigned;

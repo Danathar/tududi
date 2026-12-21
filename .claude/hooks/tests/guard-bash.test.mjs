@@ -17,6 +17,14 @@ function run(command, toolName = 'Bash') {
 }
 
 const allowed = [
+    // A `>` inside quotes is text, not a redirect.
+    "npm test -- --test-name-pattern='count > 0'",
+    "node --test --test-name-pattern 'a > 1'",
+    "git log --grep 'a -> 1'",
+    'git log --grep "a -> 1"',
+    "echo '>1'; git status",
+    "git status; echo hi >1",
+    "echo 'a'>1; git status",
     'gh pr view 3',
     'gh pr list --state open',
     'gh issue view 21 --json title',
@@ -1119,13 +1127,15 @@ const blockedLocal = [
     // A file named only digits or `-` is still a file; only `>&N` / `>&-` copy or close a descriptor.
     ['git log -1 --format=TEXT >1', 'with a redirection into `1`'],
     ['git log -1 >-', 'with a redirection into `-`'],
+    ["git log --grep '>' >1", 'with a redirection into `1`'],
+    ['git status; git log -1 >1', 'with a redirection into `1`'],
     ['npm test > 0', 'with a redirection into `0`'],
     ['git log -1 >>1', 'with a redirection into `1`'],
     // ANSI-C and locale quoting still name a file, even when the decoded name is only digits or `-`.
     [String.raw`git log -1 >$'1'`, 'with a redirection into'],
+    [String.raw`git log -1 >$'\u0031'`, 'with a redirection into'],
     [String.raw`git log -1 >$'\x31'`, 'with a redirection into'],
     [String.raw`git log -1 >$'\061'`, 'with a redirection into'],
-    [String.raw`git log -1 >$'1'`, 'with a redirection into'],
     [String.raw`git log -1 >$"1"`, 'with a redirection into'],
     [String.raw`git log -1 >$'-'`, 'with a redirection into'],
     [String.raw`git log -1 >$'0'-`, 'with a redirection into'],
