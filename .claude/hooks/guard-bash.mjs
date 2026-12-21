@@ -1532,8 +1532,10 @@ function unsafeInputTarget(target) {
  */
 function inputTargetsOf(command) {
     const targets = [];
-    for (const m of command.matchAll(/(?<!<)<>?(?![<(&])\s*("[^"]*"|'[^']*'|[^\s;&|()<>]+)/g)) {
-        targets.push(m[1].replace(/^(["'])(.*)\1$/, '$2'));
+    // A word may mix quoted and bare parts (`.e''nv`, `.e"n"v`, `\.env`); bash
+    // drops the quotes and backslashes, so the target is read with them off.
+    for (const m of command.matchAll(/(?<!<)<>?(?![<(&])\s*((?:"[^"]*"|'[^']*'|\\[^]|[^\s;&|()<>"'\\])+)/g)) {
+        targets.push(m[1].replace(/["'\\]/g, ''));
     }
     return targets;
 }
@@ -1575,6 +1577,7 @@ function redirectRefusal(what, words) {
 function attachRedirects(words, from) {
     if (from.stdinFrom !== undefined && words.stdinFrom === undefined) words.stdinFrom = from.stdinFrom;
     if (from.outs?.length) words.outs = [...(words.outs ?? []), ...from.outs];
+    if (from.inputTargets?.length) words.inputTargets = [...(words.inputTargets ?? []), ...from.inputTargets];
 }
 
 // Words that only close a group: `{ ...; }`, `if ...; fi`, `for ...; done`, `case ...; esac`.
@@ -1657,7 +1660,7 @@ function evalTextSegments(segments, depth = 0) {
 function checkFunctionCallRedirect(call, state) {
     const name = commandWord(call);
     if (name === undefined || !state.functions?.has(name)) return null;
-    if (call.stdinFrom === undefined && !(call.outs ?? []).length) return null;
+    if (call.stdinFrom === undefined && !(call.outs ?? []).length && !(call.inputTargets ?? []).length) return null;
     for (const body of state.knownSegments ?? []) {
         spend();
         const copy = carryInput(body, body.slice());
@@ -2076,7 +2079,7 @@ function checkSegment(words, state) {
     // every command in the text inherits it: `eval git diff HEAD >.env` writes
     // .env as `git diff HEAD >.env` does. The text is checked with it.
     if (cmd === 'eval') {
-        state.carriedRedirects = { outs: words.outs ?? [], stdinFrom: words.stdinFrom };
+        state.carriedRedirects = { outs: words.outs ?? [], stdinFrom: words.stdinFrom, inputTargets: words.inputTargets ?? [] };
         return checkCommand(args.join(' '), state);
     }
     // `trap 'exec <.env' DEBUG` runs its action as a command line later.
