@@ -121,6 +121,13 @@
 //     whichever file it matches first.
 //   - any command still being checked after BUDGET_MS: Claude Code runs a
 //     command whose hook times out or dies.
+//   - git, node or npm with a redirection that writes a file (`>FILE`, `>>`,
+//     `1<>`; `2>&1` and /dev/null are fine), or that reads one outside the
+//     checkout, one bash rewrites or one holding secrets on stdin
+//     (`git log --stdin <.env`). A redirection after a group closer, on eval,
+//     on coproc or on a call of a shell function counts for the commands
+//     inside; `exec <FILE`, `exec >FILE` and a trap action that runs one are
+//     refused the same way.
 //
 // Read-only gh commands (view, list, status, diff, checks, api GET, ...) are
 // always allowed. The command is split into segments on && || ; | & newlines,
@@ -1412,14 +1419,15 @@ function leavingState(w, n, state) {
 }
 
 /**
- * `to`, carrying the stdin the tokenizer found for the segment `from`: a
- * heredoc body, a here-string, a `< file` and the segment piped into it. A
+ * `to`, carrying the stdin the tokenizer found for the segment `from` (a
+ * heredoc body, a here-string, a `< file` and the segment piped into it) and
+ * its output targets, which redirectRefusal() reads. A
  * command read out of a segment keeps them, so a shell there reads them as its
  * script (`systemd-run --pipe bash <<< '...'`, `echo '...' | prlimit sh`).
  */
 function carryInput(from, to) {
     const { pipedFrom, stdinFrom, hereString, heredocBody } = from;
-    return Object.assign(to, { pipedFrom, stdinFrom, hereString, heredocBody });
+    return Object.assign(to, { pipedFrom, stdinFrom, hereString, heredocBody, outs: from.outs ?? [] });
 }
 
 /**
@@ -1485,6 +1493,173 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 }
 
 // ---------------------------------------------------------------------------
+// Redirections
+// ---------------------------------------------------------------------------
+
+// Redirection targets that name no file: a descriptor copy or close (`2>&1`,
+// `>&-`, `<&3`) leaves a number or `-`, and /dev/null takes or gives nothing.
+const NO_FILE_TARGET = /^(?:\d+-?|-|\/dev\/null)$/;
+
+// Files that can hold secrets, by name: .env files, netrc files, the npm login
+// file, git's credential store and private keys by extension or SSH name.
+const SECRET_FILE =
+    /^(?:\.env(?:\..*)?|[._]netrc|\.npmrc|\.git-credentials|.*\.(?:pem|key|priv|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?)$/i;
+// Login files known by their folder, and anything under .ssh/ but a public key.
+const SECRET_PATH =
+    /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json|\.aws\/credentials|\.kube\/config|gcloud\/application_default_credentials\.json|git\/credentials)$/;
+const SSH_PATH = /(?:^|\/)\.ssh(?:\/|$)/;
+
+/**
+ * Whether reading `target` on stdin could hand a command a file it must not
+ * print: anything but /dev/null or a descriptor that leaves the checkout (`~`,
+ * an absolute path, a `..` step), that bash rewrites first (`$`, a backtick, a
+ * wildcard, a brace group), or that has the shape of a file holding secrets.
+ */
+function unsafeInputTarget(target) {
+    if (NO_FILE_TARGET.test(target)) return false;
+    if (/^[~/]/.test(target) || /[$`*?[{]/.test(target) || /(?:^|\/)\.\.(?:\/|$)/.test(target)) return true;
+    if ((SECRET_PATH.test(target) || SSH_PATH.test(target)) && !target.endsWith('.pub')) return true;
+    return SECRET_FILE.test(basename(target));
+}
+
+/**
+ * The refusal for the redirections on a segment that runs `what` (git, node,
+ * npm, or an exec that keeps them open for the rest of the shell), or null.
+ * The shell opens an output target for writing before the command starts, so
+ * `git log -1 >.claude/hooks/guard-bash.mjs` empties this hook whatever git
+ * prints, and `git log --format=` or `git show REV:PATH` print chosen text
+ * into any file with no prompt; `1<>FILE` writes too. An input file outside
+ * the checkout, one bash rewrites or one holding secrets reaches the command
+ * on stdin, and `git log --stdin <.env` prints each line it cannot read as a
+ * revision.
+ */
+function redirectRefusal(what, words) {
+    const written = (words.outs ?? []).find((t) => !NO_FILE_TARGET.test(t));
+    if (written !== undefined) {
+        return blockLocal(
+            `Blocked: \`${what}\` with a redirection into \`${written}\`: the shell opens that file for writing ` +
+                `before ${what} starts, so a pre-approved command could write chosen text into any file (this hook ` +
+                'included) with no prompt. Read the output directly (2>&1 and >/dev/null are fine), or write the ' +
+                'file with the Edit or Write tool.'
+        );
+    }
+    const from = words.stdinFrom;
+    if (from !== undefined && unsafeInputTarget(from)) {
+        return blockLocal(
+            `Blocked: \`${what}\` reading its input from \`<${from}\`, a file outside the checkout, a word bash ` +
+                "rewrites first or a file that can hold secrets; git log --stdin prints each line it cannot read, so " +
+                "the file's lines reach the output. Redirect from a file inside the checkout, spelled out " +
+                '(</dev/null is fine).'
+        );
+    }
+    return null;
+}
+
+/** Add the stdin file and output targets of `from` to the segment `words`. */
+function attachRedirects(words, from) {
+    if (from.stdinFrom !== undefined && words.stdinFrom === undefined) words.stdinFrom = from.stdinFrom;
+    if (from.outs?.length) words.outs = [...(words.outs ?? []), ...from.outs];
+}
+
+// Words that only close a group: `{ ...; }`, `if ...; fi`, `for ...; done`, `case ...; esac`.
+// The `)` of a subshell already ends its segment and leaves no word.
+const GROUP_CLOSERS = new Set(['}', 'fi', 'done', 'esac']);
+
+/**
+ * A redirection written after a group closer (`{ git log --stdin; } <.env`,
+ * `( git diff HEAD ) >.env`, `done >.env`, `coproc { ...; } <.env`) applies to
+ * every command in the group, but the reader hangs it on the closer's own
+ * segment. Give it to every earlier segment in the line as well: where the
+ * group began is not tracked, and reading more commands than the shell would
+ * can only refuse more.
+ */
+function spreadGroupRedirects(segments) {
+    segments.forEach((closer, at) => {
+        if (!closer.every((w) => GROUP_CLOSERS.has(w))) return;
+        if (closer.stdinFrom === undefined && !(closer.outs ?? []).length) return;
+        for (const inner of segments.slice(0, at)) attachRedirects(inner, closer);
+    });
+}
+
+// A shell function's name: `f() { ...; }` (also `f () ...`) and `function f ...`.
+// A name starts only after a character that cannot be part of one, so a long
+// word is tried once from its start, not from every character in it.
+const FUNCTION_NAME_CHAR = String.raw`[^\s;&|()<>'"\x60$={}\\]`;
+const FUNCTION_NAME = `${FUNCTION_NAME_CHAR}+`;
+const POSIX_FUNCTION = new RegExp(`(?<!${FUNCTION_NAME_CHAR})(${FUNCTION_NAME})\\s*\\(\\s*\\)`, 'g');
+const KEYWORD_FUNCTION = new RegExp(`(?<![\\w-])function\\s+(${FUNCTION_NAME})`, 'g');
+
+/**
+ * The names of the shell functions `command` defines. The raw text is read,
+ * quotes included, so a function defined inside eval text
+ * (`eval 'f() { git diff HEAD; }'`) counts too. A name found where no function
+ * is defined only makes more calls checked, which can only refuse more.
+ */
+function definedFunctions(command) {
+    const names = new Set();
+    for (const m of command.matchAll(POSIX_FUNCTION)) names.add(m[1]);
+    for (const m of command.matchAll(KEYWORD_FUNCTION)) names.add(m[1]);
+    return names;
+}
+
+/** The command word of a segment, past assignments, shell keywords and `coproc`, or undefined. */
+function commandWord(words) {
+    return words.find((w) => !isAssignment(w) && !KEYWORDS.has(w) && w !== 'coproc');
+}
+
+// How deep evalTextSegments() reads an eval inside eval text.
+const MAX_EVAL_DEPTH = 4;
+
+/**
+ * The segments of the text each eval in `segments` runs, and of any eval in
+ * that text. eval runs its text in this shell, so a function it defines
+ * (`eval 'f() { git diff HEAD; }'; f >.env`) runs those commands when called.
+ */
+function evalTextSegments(segments, depth = 0) {
+    const out = [];
+    for (const words of segments) {
+        spend();
+        if (commandWord(words) !== 'eval') continue;
+        const inner = tokenize(words.slice(words.indexOf('eval') + 1).join(' '));
+        out.push(...inner);
+        if (depth + 1 < MAX_EVAL_DEPTH) out.push(...evalTextSegments(inner, depth + 1));
+    }
+    return out;
+}
+
+/**
+ * A redirection written on the call of a shell function (`f >.env`, `f <.env`)
+ * applies to every command the function's body runs, so `f() { git diff HEAD; };
+ * f >.env` truncates .env as `git diff HEAD >.env` does, and a body may call a
+ * function defined after it. Where each body starts and ends is not tracked:
+ * every segment the line holds (and those of the lines around it and of eval
+ * text) is checked again as though the call's redirection were written on it,
+ * which reads more commands than the shell would and can only refuse more. A
+ * descriptor form (`2>&1`) and /dev/null name no file and pass as they do on
+ * the plain command. The checks made this way do not look for calls again.
+ */
+function checkFunctionCallRedirect(call, state) {
+    const name = commandWord(call);
+    if (name === undefined || !state.functions?.has(name)) return null;
+    if (call.stdinFrom === undefined && !(call.outs ?? []).length) return null;
+    for (const body of state.knownSegments ?? []) {
+        spend();
+        const copy = carryInput(body, body.slice());
+        attachRedirects(copy, call);
+        const r = checkSegment(copy, Object.assign(Object.create(state), { rechecking: true }));
+        if (r) {
+            return {
+                ...r,
+                reason:
+                    `\`${name}\` is a shell function called with a redirection, and bash applies it to every command ` +
+                    `the function runs, so each is checked as though the redirection were written on it. ${r.reason}`,
+            };
+        }
+    }
+    return null;
+}
+
+// ---------------------------------------------------------------------------
 // Segment / command analysis
 // ---------------------------------------------------------------------------
 
@@ -1530,8 +1705,12 @@ function checkSegment(words, state) {
     // run time, so no argument check below sees the real command line.
     let xargsFed = false;
     for (;;) {
-        while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]))) {
+        // `function f { ...; }` and `coproc [NAME] { ...; }` run their body in
+        // this shell (or beside it): the words after the header are read as the
+        // command, so `function f { HOME=/tmp; }` is the assignment it holds.
+        while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]) || w[0] === 'function' || w[0] === 'coproc')) {
             if (isAssignment(w[0])) assign(w[0]);
+            if (w[0] === 'function' || (w[0] === 'coproc' && w[2] === '{')) w.shift();
             w.shift();
         }
         const envBlock = checkCodeEnv(Object.keys(inlineEnv));
@@ -1642,6 +1821,12 @@ function checkSegment(words, state) {
         // bash's `exec -c` clears the environment just as `env -i` does. The
         // options are already one letter each (`exec -cl` is `-c -l`).
         if (cmd === 'exec') {
+            // `exec <.env` and `exec 3<.env` keep the file open as stdin (or a
+            // descriptor) for every later command in the shell, and `exec >FILE`
+            // sends all later output into FILE, so they are refused here whether
+            // or not a command follows.
+            const kept = redirectRefusal('exec', words);
+            if (kept) return kept;
             for (let k = 1; k < w.length && w[k].startsWith('-') && w[k] !== '--'; k++) {
                 if (w[k] === '-a') k++;
                 else if (w[k] === '-c') state = Object.assign(Object.create(state), { envCleared: true });
@@ -1807,7 +1992,7 @@ function checkSegment(words, state) {
             return blockLocal(`Blocked: \`${cmd}\` with PATH= set in the same command can run a different program.`);
         }
         const refusal = cmd === 'npm' ? checkNpm(args) : checkNode(args);
-        return refusal ?? blockAfterDirectoryChange(cmd, state);
+        return refusal ?? redirectRefusal(cmd, words) ?? blockAfterDirectoryChange(cmd, state);
     }
     if (cmd === 'gh') {
         const envRepo = inlineEnv.GH_REPO ?? state.exportedGhRepo ?? null;
@@ -1821,7 +2006,8 @@ function checkSegment(words, state) {
                     'which can make it run a program.' + LINKING_HINT
             );
         }
-        const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {}) ?? blockAfterDirectoryChange(cmd, state);
+        const refusal =
+            checkGit(args, inlineEnv, state.exportedEnv ?? {}) ?? redirectRefusal('git', words) ?? blockAfterDirectoryChange(cmd, state);
         if (refusal || !state.envCleared) return refusal;
         return blockLocal(
             'Blocked: `env -i` (`--ignore-environment`, a lone `-`) and `exec -c` run git without the GIT_CONFIG_* ' +
@@ -1870,12 +2056,28 @@ function checkSegment(words, state) {
         }
         return null;
     }
-    if (cmd === 'eval') return checkCommand(args.join(' '), state);
+    // bash opens a redirection written on eval before eval runs its text, so
+    // every command in the text inherits it: `eval git diff HEAD >.env` writes
+    // .env as `git diff HEAD >.env` does. The text is checked with it.
+    if (cmd === 'eval') {
+        state.carriedRedirects = { outs: words.outs ?? [], stdinFrom: words.stdinFrom };
+        return checkCommand(args.join(' '), state);
+    }
+    // `trap 'exec <.env' DEBUG` runs its action as a command line later.
+    if (cmd === 'trap') {
+        const action = args.find((a) => !a.startsWith('-'));
+        const refusal = action === undefined ? null : checkCommand(action, state);
+        if (refusal) return refusal;
+    }
     return checkUnlistedProgram(carryInput(words, w), inlineEnv, state);
 }
 
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
+    // A redirection on the eval that runs this text applies to every command in
+    // it; taken off the state first, so a substitution in the text does not take it.
+    const carried = state.carriedRedirects;
+    state.carriedRedirects = undefined;
     // A line that mentions CDPATH anywhere has a cd that searches it, whichever
     // statement sets it (`export CDPATH=...`, `declare`, `readonly`, an array)
     // and wherever the cd stands, a substitution before the assignment included.
@@ -1886,13 +2088,26 @@ export function checkCommand(command, state = {}) {
     // Code runs a command line by line, so after `shopt -s extglob` (or in a
     // shell started with it on) `/usr/bin/g@(i)t push --force` runs git.
     const segments = tokenize(command);
+    if (carried) for (const words of segments) attachRedirects(words, carried);
     const assigned = checkWordAssignments(command, segments, state);
     if (assigned) return assigned;
+    // The functions the line defines (also inside eval text, which runs in this
+    // shell) and every segment a call of one may run, kept on the state so an
+    // eval's text and a substitution see the ones around them.
+    state.functions = new Set([...(state.functions ?? []), ...definedFunctions(command)]);
+    state.knownSegments = [...(state.knownSegments ?? []), ...segments, ...evalTextSegments(segments)];
     // Kept on the state so a substitution sees it: `ln -s /tmp t; x="$(cd t && git log -1)"`.
     state.linking = Boolean(state.linking) || mentionsLinker(command);
     for (const sub of extractSubstitutions(command)) {
         const r = checkCommand(sub, state);
         if (r) return r;
+    }
+    spreadGroupRedirects(segments);
+    if (!state.rechecking) {
+        for (const words of segments) {
+            const r = checkFunctionCallRedirect(words, state);
+            if (r) return r;
+        }
     }
     for (const words of segments) {
         const r = checkSegment(words, state);

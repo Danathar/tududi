@@ -102,6 +102,22 @@ const allowed = [
     'echo $[ 1 + 2 ]; git log -1',
     '[[ 1 -eq 1 ]] && git log -1',
     'exec {fd}>/dev/null; git log -1',
+    // A redirection that names no file, or reads a plain file inside the
+    // checkout, is ordinary work on git, node and npm, and so is one on a
+    // command that is not git.
+    'git log -1 2>&1',
+    'git diff HEAD >/dev/null',
+    'git log --stdin </dev/null',
+    'git log --stdin <revs.txt',
+    'npm test 2>&1',
+    'exec </dev/null; git log --stdin',
+    '{ git log -1; } 2>&1',
+    '{ echo hi; } >out.txt; git log -1',
+    'coproc git log -1',
+    "eval 'git diff HEAD' 2>&1",
+    'eval echo hi >out; git diff HEAD',
+    'f() { git diff HEAD; }; f',
+    'f() { git log --stdin; }; f </dev/null',
     'arr[0]=1; git log -1',
     'declare -n r=out; r=1; git log -1',
     'command -v git',
@@ -1086,6 +1102,45 @@ const blockedLocal = [
     ["echo $'\\c' ; git diff --no-index /dev/null .env", 'no-index'],
     ["echo $'\\c\\\\' ; git diff --no-index /dev/null .env", 'no-index'],
     ["echo $(echo $'\\'') $(git diff --no-index /dev/null .env)", 'no-index'],
+    // The shell opens a redirection target before the command starts, so a
+    // pre-approved git, node or npm command with one writes any file (this
+    // hook included) with no prompt, and one reading a secret file on stdin
+    // prints it. A redirection after a group closer, on eval, on a call of a
+    // shell function or on coproc applies to the commands inside, and
+    // `exec <FILE` keeps the file on stdin for every later command.
+    ['git log -1 >notes.txt', 'with a redirection into `notes.txt`'],
+    ['git log -1 >>.claude/hooks/guard-bash.mjs', 'with a redirection into'],
+    ['>.claude/settings.json git log -1', 'with a redirection into'],
+    ['git log -1 1<>notes.txt', 'with a redirection into `notes.txt`'],
+    ['npm test >.claude/hooks/guard-bash.mjs', '`npm` with a redirection into'],
+    ['node --test >.claude/hooks/guard-bash.mjs', '`node` with a redirection into'],
+    ['git log --stdin <.env', 'reading its input from `<.env`'],
+    ['git log --stdin <~/.git-credentials', 'reading its input from'],
+    ['git log --stdin <"$HOME/.aws/credentials"', 'reading its input from'],
+    ['{ git diff HEAD; } >.env', 'with a redirection into'],
+    ['( git diff HEAD ) >.env', 'with a redirection into'],
+    ['case x in x) git diff HEAD;; esac >.env', 'with a redirection into'],
+    ['{ git log --stdin; } <.env', 'reading its input from'],
+    ['coproc NAME { git diff HEAD; } >.env', 'with a redirection into'],
+    ['coproc git diff HEAD >.env', 'with a redirection into'],
+    ["eval 'git log --stdin' <.env", 'reading its input from'],
+    ['{ eval git diff HEAD; } >.env', 'with a redirection into'],
+    ['f() { git diff HEAD; }; f >.env', 'is a shell function called with a redirection'],
+    ['function f { git diff HEAD; }; f >.env', 'is a shell function called with a redirection'],
+    ['function f while true; do git log --stdin; done; f <.env', 'is a shell function called with a redirection'],
+    ["f() { git diff HEAD; }; eval 'f >.env'", 'is a shell function called with a redirection'],
+    ["eval 'f() { git diff HEAD; }'; eval f >.env", 'is a shell function called with a redirection'],
+    // A function body is not told apart, so a call's redirection counts for the git beside it too.
+    ['f() { echo hi; }; f >out; git diff HEAD', 'is a shell function called with a redirection'],
+    ['exec <.env; git log --stdin', '`exec` reading its input from `<.env`'],
+    ['exec 3<.env; git log --stdin <&3', '`exec` reading its input from'],
+    ["trap 'exec <.env' DEBUG; git log --stdin", '`exec` reading its input from'],
+    ["eval 'exec <.env'; git log --stdin", '`exec` reading its input from'],
+    ['exec >.claude/hooks/guard-bash.mjs; git log -1', '`exec` with a redirection into'],
+    // `function NAME { ...; }` runs its body in this shell, as `NAME() { ...; }` does.
+    ['function f { HOME=/tmp; }; f; git log -p', 'HOME'],
+    ['function f { local HOME=/tmp; git log -p; }; f', 'HOME'],
+    ['function f { cd /tmp; }; f; git diff -- x .env', 'may move the shell out of this checkout'],
 ];
 
 for (const command of allowed) {

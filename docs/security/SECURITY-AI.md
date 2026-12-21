@@ -105,6 +105,20 @@ assigned without a `NAME=value` word, too: `read`, `printf -v`, `let`, `(( ))`,
 (`exec {HOME}>/dev/null`), element 0 (`PATH[0]=x`), a nameref
 (`declare -n r=HOME`) and `command -p printf -v`.
 
+The guard refuses a redirection on git, node or npm that writes a file
+(`git log -1 >notes.txt`, `>>`, `1<>`): the shell opens the file before the
+command starts, so a pre-approved command could write chosen text into any
+file, this hook included. `2>&1` and `>/dev/null` are fine. It also refuses an
+input redirection on them from a file outside the checkout, a word bash
+rewrites or a file that can hold secrets (`git log --stdin <.env`), since git
+prints each line it cannot read. A redirection written after a group closer
+(`{ ...; } >.env`, `done <.env`), on `eval`, on `coproc` or on a call of a
+shell function counts for every command inside. Where a function body ends is
+not tracked, so a call with a redirection counts for every command on the line.
+`exec <FILE` and `exec >FILE` are refused under the same rules, since they keep
+the file open for every later command, and so is a `trap` action that runs
+one. `function NAME { ...; }` bodies are read like `NAME() { ...; }` bodies.
+
 The guard reads a command line through `.claude/hooks/shell-reader.mjs`, which
 splits words, resolves quotes, `$'...'`, braces, wildcards and wrappers the way
 the shell would, and names no repository. It is a byte-identical copy of the
