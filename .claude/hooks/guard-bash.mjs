@@ -1541,6 +1541,23 @@ function inputTargetsOf(command) {
 }
 
 /**
+ * A shell word with its quoting taken off the way bash does: `$'..'` decodes
+ * its escapes (`\x31`, `\061`, `\u0031` are the digit 1), `$".."` is a plain
+ * double-quoted piece, and quotes and backslashes elsewhere just drop away.
+ */
+function unquoteWord(word) {
+    const ansiC = (body) =>
+        body.replace(/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|[^])/g, (_, e) => {
+            if (/^[xuU]/.test(e) && e.length > 1) return String.fromCodePoint(parseInt(e.slice(1), 16));
+            if (/^[0-7]/.test(e)) return String.fromCharCode(parseInt(e, 8) & 255);
+            return { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', f: '\f', v: '\v' }[e] ?? e;
+        });
+    return word
+        .replace(/\$'((?:[^'\\]|\\[^])*)'|\$"([^"]*)"/g, (_, a, d) => (a !== undefined ? ansiC(a) : d))
+        .replace(/["'\\]/g, '');
+}
+
+/**
  * Every output target written anywhere in `command` that is only digits or `-`
  * and is a file, not a descriptor: `>1`, `>-`, `>> 0`, `&>1`, `2>1`, `>|1`. The
  * shared reader drops the operator, so it cannot tell `>1` (creates a file
@@ -1552,7 +1569,7 @@ function numericOutputTargetsOf(command) {
     const targets = [];
     for (const m of command.matchAll(/(&>>?|>>?\|?)(&?)\s*((?:"[^"]*"|'[^']*'|\\[^]|[^\s;&|()<>"'\\])+)/g)) {
         if (m[2] === '&' && m[1].startsWith('>')) continue; // `>&1`, `2>&-`: a descriptor copy or close
-        const target = m[3].replace(/["'\\]/g, '');
+        const target = unquoteWord(m[3]);
         if (/^(?:\d+-?|-)$/.test(target)) targets.push(target);
     }
     return targets;
