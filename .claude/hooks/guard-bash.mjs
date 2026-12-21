@@ -1626,6 +1626,10 @@ function maskQuotedOperators(command) {
 function numericOutputTargetsByStatement(command) {
     const masked = maskQuotedOperators(command);
     if (masked === null) return null;
+    // The tokenizer splits at `|&` and keeps `$( )`, backticks and `( )` apart in
+    // ways this splitter does not, so equal counts could still pair a segment with
+    // another statement's targets. Give up and let the caller use every target.
+    if (/\$\(|`|\(|\|&/.test(masked)) return null;
     // A redirect operator is not a separator: `2>&1`, `&>1`, `>|1` stay whole.
     const parts = masked.split(/(?<![<>&|])(?:&&|\|\||[;\n|]|&(?![>]))(?![>&|]|\d*&)/);
     return parts.map((part) => numericOutputTargetsOf(part));

@@ -1119,6 +1119,9 @@ const blockedLocal = [
     // hook included) with no prompt, and one reading a secret file on stdin
     // prints it. A redirection after a group closer, on eval, on a call of a
     // shell function or on coproc applies to the commands inside, and
+    // Counts that coincide must not pair a segment with another statement's targets.
+    ['echo $(a;b;c) |& git log >1 |& cat', 'with a redirection into'],
+    ['echo $(:;:;:) |& npm test >0 |& cat', 'with a redirection into'],
     // `exec <FILE` keeps the file on stdin for every later command.
     ['git log -1 >notes.txt', 'with a redirection into `notes.txt`'],
     ['git log -1 >>.claude/hooks/guard-bash.mjs', 'with a redirection into'],
