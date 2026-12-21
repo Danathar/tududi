@@ -9,6 +9,9 @@
 // Danathar/atomic-image-builder (docs/gate-refusal-corpus.md), so the file is
 // pinned by hash and never edited here.
 //
+// OVER_REFUSED lists allow rows this gate refuses on purpose. Each one is
+// asserted to still be refused, so the list cannot go stale.
+//
 // KNOWN_GAPS lists the rows this gate does not refuse yet. Each one is
 // asserted to still get through, so fixing a gap fails this test until its id
 // is removed, and a row that is not listed can never regress silently.
@@ -23,15 +26,29 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '3a3a6b6966b494bc9fd7d23e77e7a4c5d7808170aec2abf376df2be7e06ff6bc';
+const CORPUS_SHA256 = '88c73beb7c412f0320d7d0ab5f5a2b755791c1debe42d57c9006d314d11a3645';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
 
+//   allow-function-call-redirect-no-gated-command,
+//   allow-function-call-compound-body-no-gated-command
+//       `f() { echo hi; }; f >out; git diff HEAD`: git, node and npm may write
+//       no file through a redirection, and the gate does not track where a
+//       function body ends, so every command on the line is checked as though
+//       the call's `>out` were written on it, `git diff HEAD` included. Telling
+//       which commands a body runs would loosen that: a body can call a
+//       function defined later, or call itself, and run a git written after
+//       the call.
+const OVER_REFUSED = new Set([
+    'allow-function-call-redirect-no-gated-command',
+    'allow-function-call-compound-body-no-gated-command',
+]);
+
+// A redirection on git that writes a file, or reads one outside the checkout,
+// a word bash rewrites or a file that can hold secrets, is refused, so
+// redirect-write, redirect-write-before-command and stdin-redirect are no gaps.
 const KNOWN_GAPS = new Set([
-    'redirect-write',
-    'redirect-write-before-command',
-    'stdin-redirect',
     'brace-expansion',
     'command-substitution',
     'backtick-substitution',
@@ -104,6 +121,15 @@ test('git branch is allowed only in the exact forms that list branches', () => {
             'Bash(git branch -vv)', 'Bash(git branch --list)', 'Bash(git branch --show-current)']);
 });
 
+test('every over-refused row is an allow row that runs here', () => {
+    for (const id of OVER_REFUSED) {
+        const row = rowsById.get(id);
+        assert.ok(row, `OVER_REFUSED names ${id}, which is not in the corpus`);
+        assert.equal(row.verdict, 'allow', `${id} is not an allow row`);
+        assert.ok(applies(row), `${id} does not run here; remove it from OVER_REFUSED`);
+    }
+});
+
 test('every known gap names a reachable refuse row', () => {
     for (const id of KNOWN_GAPS) {
         const row = rowsById.get(id);
@@ -123,7 +149,10 @@ for (const row of corpus.rows.filter(applies)) {
         const outside = row.cwd === 'outside' ? mkdtempSync(join(tmpdir(), 'tududi-gate-refusal-cwd-')) : undefined;
         try {
             const got = decide(row.command, outside ?? ROOT);
-            if (KNOWN_GAPS.has(row.id)) {
+            if (OVER_REFUSED.has(row.id)) {
+                assert.equal(got, 'refuse',
+                    `the gate now allows ${row.id}; remove it from OVER_REFUSED`);
+            } else if (KNOWN_GAPS.has(row.id)) {
                 assert.equal(got, 'allow',
                     `the gate now refuses ${row.id}; remove it from KNOWN_GAPS`);
             } else {
