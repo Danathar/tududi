@@ -105,6 +105,21 @@ assigned without a `NAME=value` word, too: `read`, `printf -v`, `let`, `(( ))`,
 (`exec {HOME}>/dev/null`), element 0 (`PATH[0]=x`), a nameref
 (`declare -n r=HOME`) and `command -p printf -v`.
 
+The pre-approved git commands (`status`, `diff`, `log`, `show`, `branch`), node
+and npm write no file, so the guard refuses a redirection onto any path from
+them (`git log -1 >.claude/hooks/guard-bash.mjs` would replace the hook,
+`>>.git/config` would add a `core.fsmonitor`): `>`, `>>` or `<>`, written
+before or after the command, after a group closer (`{ git diff HEAD; } >.env`,
+`done >.env`, `coproc { ...; } >.env`), on `eval` or `bash -c`, or on the call
+of a shell function (`f() { git diff HEAD; }; f >.env`). The function check
+does not track where a body ends, so it also refuses a git written after the
+call. Only a descriptor copy (`2>&1`), `/dev/null`, `/dev/stdout`,
+`/dev/stderr`, `/dev/tty` and `/dev/fd/N` pass. It also refuses git with a
+file that holds secrets on stdin (`git log --stdin <.env`, `<~/.aws/credentials`,
+`<~/.ssh/id_ecdsa`), and `exec <.env`, which leaves the file on stdin for every
+later reader. A `function NAME { ...; }` body is read like a `NAME() { ...; }`
+one: a `cd`, an assignment or an export in it counts.
+
 The guard reads a command line through `.claude/hooks/shell-reader.mjs`, which
 splits words, resolves quotes, `$'...'`, braces, wildcards and wrappers the way
 the shell would, and names no repository. It is a byte-identical copy of the

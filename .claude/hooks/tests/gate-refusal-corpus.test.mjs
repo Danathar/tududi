@@ -12,6 +12,23 @@
 // KNOWN_GAPS lists the rows this gate does not refuse yet. Each one is
 // asserted to still get through, so fixing a gap fails this test until its id
 // is removed, and a row that is not listed can never regress silently.
+//
+// OVER_REFUSED lists the allow rows this gate refuses on purpose. The corpus
+// says the command may be allowed; this gate is stricter and refuses it
+// anyway. Each id is asserted to still be refused, so the list cannot go stale.
+//
+//   allow-function-call-redirect-no-gated-command,
+//   allow-function-call-compound-body-no-gated-command
+//       `f() { echo hi; }; f >out; git diff HEAD`: a pre-approved git command
+//       writes no file, and the gate does not track where a function body
+//       ends, so every command on the line is checked as though the call's
+//       `>out` were written on it, `git diff HEAD` included. Telling which
+//       commands a body runs would loosen that: a body can call a function
+//       defined later, or call itself, and run a git written after the call.
+const OVER_REFUSED = new Set([
+    'allow-function-call-redirect-no-gated-command',
+    'allow-function-call-compound-body-no-gated-command',
+]);
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -23,15 +40,12 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '3a3a6b6966b494bc9fd7d23e77e7a4c5d7808170aec2abf376df2be7e06ff6bc';
+const CORPUS_SHA256 = '88c73beb7c412f0320d7d0ab5f5a2b755791c1debe42d57c9006d314d11a3645';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
 
 const KNOWN_GAPS = new Set([
-    'redirect-write',
-    'redirect-write-before-command',
-    'stdin-redirect',
     'brace-expansion',
     'command-substitution',
     'backtick-substitution',
@@ -104,6 +118,15 @@ test('git branch is allowed only in the exact forms that list branches', () => {
             'Bash(git branch -vv)', 'Bash(git branch --list)', 'Bash(git branch --show-current)']);
 });
 
+test('every over-refused row is an allow row that runs here', () => {
+    for (const id of OVER_REFUSED) {
+        const row = rowsById.get(id);
+        assert.ok(row, `OVER_REFUSED names ${id}, which is not in the corpus`);
+        assert.equal(row.verdict, 'allow', `${id} is not an allow row`);
+        assert.ok(applies(row), `${id} does not run here; remove it from OVER_REFUSED`);
+    }
+});
+
 test('every known gap names a reachable refuse row', () => {
     for (const id of KNOWN_GAPS) {
         const row = rowsById.get(id);
@@ -123,7 +146,10 @@ for (const row of corpus.rows.filter(applies)) {
         const outside = row.cwd === 'outside' ? mkdtempSync(join(tmpdir(), 'tududi-gate-refusal-cwd-')) : undefined;
         try {
             const got = decide(row.command, outside ?? ROOT);
-            if (KNOWN_GAPS.has(row.id)) {
+            if (OVER_REFUSED.has(row.id)) {
+                assert.equal(got, 'refuse',
+                    `the gate now allows ${row.id}; remove it from OVER_REFUSED`);
+            } else if (KNOWN_GAPS.has(row.id)) {
                 assert.equal(got, 'allow',
                     `the gate now refuses ${row.id}; remove it from KNOWN_GAPS`);
             } else {
