@@ -2,8 +2,11 @@
 
 // Tools that create or change data refuse arguments they do not declare, so a
 // misspelled or unsupported field is an error rather than a silent no-op.
-// Read tools stay lenient: an extra filter there changes nothing.
+// Read tools stay lenient, except those named in STRICT_READ_TOOLS: for
+// list_tasks an ignored filter such as project_uid does not "change nothing",
+// it silently returns every task.
 const WRITE_TOOL = /^(create|update|add)_/;
+const STRICT_READ_TOOLS = new Set(['list_tasks']);
 
 function matchesEnum(value, allowed) {
     return allowed.includes(value);
@@ -26,7 +29,8 @@ function assertScalarType(key, value, type) {
 /**
  * Check a tool call's arguments against the tool's inputSchema: arguments
  * must be an object, required fields must be present, enum fields must hold
- * one of the listed values, and write tools reject undeclared fields.
+ * one of the listed values, and write tools (and list_tasks) reject
+ * undeclared fields.
  * Throws an Error whose message names the problem.
  */
 function validateToolArguments(tool, args) {
@@ -38,7 +42,7 @@ function validateToolArguments(tool, args) {
         throw new Error(`Arguments for ${tool.name} must be an object`);
     }
 
-    if (WRITE_TOOL.test(tool.name)) {
+    if (WRITE_TOOL.test(tool.name) || STRICT_READ_TOOLS.has(tool.name)) {
         const unsupported = Object.keys(params).filter(
             (key) => !(key in properties)
         );
