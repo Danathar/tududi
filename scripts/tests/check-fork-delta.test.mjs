@@ -12,10 +12,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+    addedRows,
     compare,
     lastSyncedUpstream,
     parseDelta,
     parseLedger,
+    unrecorded,
 } from '../check-fork-delta.mjs';
 
 const SCRIPT = path.resolve(
@@ -104,6 +106,39 @@ test('lastSyncedUpstream reads the subject, not a PR merge body', () => {
     );
 });
 
+test('addedRows reads only the rows a ledger diff adds or edits', () => {
+    const diff = [
+        '--- a/docs/fork-delta.md',
+        '+++ b/docs/fork-delta.md',
+        '@@ -1,2 +1,3 @@',
+        ' | [#1](u) | `README.md` | why | fork only |',
+        '-| [#2](u) | `old.js` | why | fork only |',
+        '+| [#2](u) | `old.js`, `app.js` | why | fork only |',
+        '+| [#9](u) | `lib.js` | why | fork only |',
+        '+Prose that names `prose.js`.',
+    ].join('\n');
+    assert.deepEqual(Object.fromEntries(addedRows(diff)), {
+        'old.js': ['#2'],
+        'app.js': ['#2'],
+        'lib.js': ['#9'],
+    });
+});
+
+test('unrecorded names the pull request’s changes no new row covers', () => {
+    const rows = addedRows('+| [#9](u) | `lib.js` | why | fork only |');
+    // README.md differs from upstream but only an older row names it;
+    // back.js is back to upstream's content; own.js is not upstream's.
+    assert.deepEqual(
+        unrecorded(
+            ['README.md', 'lib.js', 'back.js', 'own.js'],
+            ['README.md', 'lib.js'],
+            rows
+        ),
+        ['README.md']
+    );
+    assert.deepEqual(unrecorded(['lib.js'], ['lib.js'], rows), []);
+});
+
 // The script end to end, in a throwaway repository: an upstream commit, a
 // fork commit on top of it, and the ledger the fork keeps.
 function repo() {
@@ -138,11 +173,15 @@ function repo() {
     return { dir, write, upstream };
 }
 
-const run = (dir, args) =>
-    spawnSync(process.execPath, [SCRIPT, ...args], {
+const run = (dir, args, env = {}) => {
+    const base = { ...process.env };
+    delete base.GITHUB_EVENT_NAME;
+    return spawnSync(process.execPath, [SCRIPT, ...args], {
         cwd: dir,
         encoding: 'utf8',
+        env: { ...base, ...env },
     });
+};
 
 test('the script passes when every change has a row and fails when one has none', (t) => {
     const { dir, write, upstream } = repo();
@@ -167,4 +206,99 @@ test('the script asks for a ref when no sync merge is in the history', (t) => {
     const res = run(dir, []);
     assert.equal(res.status, 2);
     assert.match(res.stderr, /pass the upstream ref/);
+});
+
+// A pull request as actions/checkout sees it: HEAD is the merge of main and
+// the branch. Main's ledger already has a row for README.md (#1).
+function pullRequest(branch) {
+    const r = repo();
+    const { dir, write } = r;
+    const git = (...args) =>
+        execFileSync(
+            'git',
+            ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args],
+            {
+                cwd: dir,
+                encoding: 'utf8',
+            }
+        ).trim();
+    write('docs/fork-delta.md', ledger([[1, ['README.md', 'release.sh']]]));
+    git('add', '-A');
+    git('commit', '-q', '-m', 'ledger');
+    git('checkout', '-q', '-b', 'pr');
+    branch(write);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'pr');
+    git('checkout', '-q', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'main moves on');
+    git('merge', '-q', '--no-ff', '-m', 'merge pr', 'pr');
+    return r;
+}
+
+const PR = { GITHUB_EVENT_NAME: 'pull_request' };
+
+test('on a pull request a second change to a listed file needs its own row', (t) => {
+    const { dir, upstream } = pullRequest((write) => {
+        write('README.md', 'fork, changed again\n');
+    });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+    const pushed = run(dir, [upstream]);
+    assert.equal(pushed.status, 0, pushed.stderr);
+
+    const res = run(dir, [upstream], PR);
+    assert.equal(res.status, 1);
+    assert.match(
+        res.stderr,
+        /add a row for this pull request naming: README\.md/
+    );
+});
+
+test('on a pull request a row the pull request adds satisfies the check', (t) => {
+    const { dir, upstream } = pullRequest((write) => {
+        write('README.md', 'fork, changed again\n');
+        write(
+            'docs/fork-delta.md',
+            ledger([
+                [1, ['README.md', 'release.sh']],
+                [2, ['README.md']],
+            ])
+        );
+    });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const res = run(dir, [upstream], PR);
+    assert.equal(res.status, 0, res.stderr);
+});
+
+test('on a pull request the fork’s own files need no row', (t) => {
+    const { dir, upstream } = pullRequest((write) => {
+        write('own.js', 'fork only\n');
+    });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const res = run(dir, [upstream], PR);
+    assert.equal(res.status, 0, res.stderr);
+});
+
+test('on a sync pull request upstream’s changes need no row', (t) => {
+    const { dir, upstream } = pullRequest((write) => {
+        write('README.md', 'fork, changed again\n');
+    });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    // Rebuild the merge so the branch holds a merge of upstream whose
+    // subject starts `chore: sync upstream`.
+    const git = (...args) =>
+        execFileSync(
+            'git',
+            ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args],
+            { cwd: dir, encoding: 'utf8' }
+        ).trim();
+    git('reset', '-q', '--hard', 'HEAD^1');
+    git('checkout', '-q', '-b', 'up', upstream);
+    git('commit', '-q', '--allow-empty', '-m', 'upstream moves on');
+    git('checkout', '-q', 'pr');
+    git('merge', '-q', '--no-ff', '-m', 'chore: sync upstream x..y', 'up');
+    git('checkout', '-q', 'main');
+    git('merge', '-q', '--no-ff', '-m', 'merge pr', 'pr');
+    const res = run(dir, [upstream], PR);
+    assert.equal(res.status, 0, res.stderr);
 });
