@@ -2,7 +2,8 @@
 // Checks docs/fork-delta.md against the files this fork actually changes.
 // An upstream-owned file is one the upstream commit has; every such file that
 // HEAD modifies or deletes must be named in a ledger row, and every file a row
-// names must still differ from upstream. Exits 1 on either kind of drift.
+// names must still differ from upstream. Exits 1 on either kind of drift, or,
+// on a pull request, when it adds no row for a file it changes (see below).
 // Usage: node scripts/check-fork-delta.mjs [<upstream-ref>] [--ledger <file>]
 // With no ref, the upstream parent of the last `chore: sync upstream` merge.
 // On a pull request (GITHUB_EVENT_NAME=pull_request, HEAD the merge commit
@@ -166,7 +167,12 @@ function checkPullRequest(cwd, ledgerPath, delta) {
     const parents = git(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd)
         .trim()
         .split(' ');
-    if (parents.length !== 3) return;
+    if (parents.length !== 3) {
+        console.log(
+            'Per-pull-request row check skipped: HEAD is not a merge commit (check out the pull_request merge ref).'
+        );
+        return;
+    }
     const merges = git(
         ['log', '--merges', '--format=%s', 'HEAD^1..HEAD^2'],
         cwd

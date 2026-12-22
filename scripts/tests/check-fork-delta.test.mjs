@@ -170,7 +170,7 @@ function repo() {
     unlinkSync(path.join(dir, 'release.sh'));
     git('add', '-A');
     git('commit', '-q', '-m', 'fork');
-    return { dir, write, upstream };
+    return { dir, write, upstream, git };
 }
 
 const run = (dir, args, env = {}) => {
@@ -212,16 +212,7 @@ test('the script asks for a ref when no sync merge is in the history', (t) => {
 // the branch. Main's ledger already has a row for README.md (#1).
 function pullRequest(branch) {
     const r = repo();
-    const { dir, write } = r;
-    const git = (...args) =>
-        execFileSync(
-            'git',
-            ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args],
-            {
-                cwd: dir,
-                encoding: 'utf8',
-            }
-        ).trim();
+    const { dir, write, git } = r;
     write('docs/fork-delta.md', ledger([[1, ['README.md', 'release.sh']]]));
     git('add', '-A');
     git('commit', '-q', '-m', 'ledger');
@@ -280,18 +271,12 @@ test('on a pull request the fork’s own files need no row', (t) => {
 });
 
 test('on a sync pull request upstream’s changes need no row', (t) => {
-    const { dir, upstream } = pullRequest((write) => {
+    const { dir, upstream, git } = pullRequest((write) => {
         write('README.md', 'fork, changed again\n');
     });
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     // Rebuild the merge so the branch holds a merge of upstream whose
     // subject starts `chore: sync upstream`.
-    const git = (...args) =>
-        execFileSync(
-            'git',
-            ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args],
-            { cwd: dir, encoding: 'utf8' }
-        ).trim();
     git('reset', '-q', '--hard', 'HEAD^1');
     git('checkout', '-q', '-b', 'up', upstream);
     git('commit', '-q', '--allow-empty', '-m', 'upstream moves on');
@@ -301,4 +286,13 @@ test('on a sync pull request upstream’s changes need no row', (t) => {
     git('merge', '-q', '--no-ff', '-m', 'merge pr', 'pr');
     const res = run(dir, [upstream], PR);
     assert.equal(res.status, 0, res.stderr);
+});
+
+test('on a pull request whose HEAD is not a merge commit the check says it is skipped', (t) => {
+    const { dir, upstream, write } = repo();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    write('docs/fork-delta.md', ledger([[1, ['README.md', 'release.sh']]]));
+    const res = run(dir, [upstream], PR);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /Per-pull-request row check skipped/);
 });
