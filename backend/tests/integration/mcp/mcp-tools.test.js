@@ -434,7 +434,7 @@ describe('MCP Tools Integration', () => {
                 const response = await callMcpTool(
                     apiTokenValue,
                     'create_task',
-                    { name: 'Task', project_uid: 'abc' }
+                    { name: 'Task', not_a_field: 'abc' }
                 );
 
                 expect(response.status).toBe(200);
@@ -442,7 +442,7 @@ describe('MCP Tools Integration', () => {
                     true
                 );
                 const { content } = getToolContent(response);
-                expect(content._rawError).toContain('project_uid');
+                expect(content._rawError).toContain('not_a_field');
             });
 
             it('should create a task with required fields', async () => {
