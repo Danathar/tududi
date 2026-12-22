@@ -2,9 +2,14 @@
 // Checks docs/fork-delta.md against the files this fork actually changes.
 // An upstream-owned file is one the upstream commit has; every such file that
 // HEAD modifies or deletes must be named in a ledger row, and every file a row
-// names must still differ from upstream. Exits 1 on either kind of drift.
+// names must still differ from upstream. Exits 1 on either kind of drift, or,
+// on a pull request, when it adds no row for a file it changes (see below).
 // Usage: node scripts/check-fork-delta.mjs [<upstream-ref>] [--ledger <file>]
 // With no ref, the upstream parent of the last `chore: sync upstream` merge.
+// On a pull request (GITHUB_EVENT_NAME=pull_request, HEAD the merge commit
+// actions/checkout makes) it also requires the pull request itself to add or
+// edit a row naming each upstream-owned file it changes, so a second change to
+// a file an older row already names still gets its own row.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -64,6 +69,37 @@ export function compare(ledger, delta) {
     };
 }
 
+/**
+ * Rows a diff of the ledger adds or edits, read like parseLedger.
+ * @param {string} ledgerDiff `git diff` output for the ledger
+ * @returns {Map<string, string[]>}
+ */
+export function addedRows(ledgerDiff) {
+    return parseLedger(
+        ledgerDiff
+            .split('\n')
+            .filter((line) => line.startsWith('+| [#'))
+            .map((line) => line.slice(1))
+            .join('\n')
+    );
+}
+
+/**
+ * Files a pull request changes that differ from upstream but that no row the
+ * pull request adds or edits names. A file the pull request returns to
+ * upstream's content is left out: the whole-fork check asks to drop its row.
+ * @param {string[]} prDelta parseDelta of the pull request's own diff
+ * @param {string[]} delta parseDelta of the fork against upstream
+ * @param {Map<string, string[]>} rows addedRows of the pull request
+ * @returns {string[]}
+ */
+export function unrecorded(prDelta, delta, rows) {
+    const changed = new Set(delta);
+    return [...new Set(prDelta)]
+        .filter((f) => changed.has(f) && !rows.has(f))
+        .sort();
+}
+
 function git(args, cwd) {
     return execFileSync('git', args, { cwd, encoding: 'utf8' });
 }
@@ -118,9 +154,48 @@ function main(argv) {
         }
         process.exit(1);
     }
+    checkPullRequest(cwd, ledgerPath, delta);
     console.log(
         `${ledgerPath} covers all ${delta.length} upstream files changed against ${ref}.`
     );
+}
+
+// On a pull request, HEAD is the merge of the base (HEAD^1) and the branch
+// (HEAD^2). A sync brings in upstream's changes, which take no rows.
+function checkPullRequest(cwd, ledgerPath, delta) {
+    if (process.env.GITHUB_EVENT_NAME !== 'pull_request') return;
+    const parents = git(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd)
+        .trim()
+        .split(' ');
+    if (parents.length !== 3) {
+        console.log(
+            'Per-pull-request row check skipped: HEAD is not a merge commit (check out the pull_request merge ref).'
+        );
+        return;
+    }
+    const merges = git(
+        ['log', '--merges', '--format=%s', 'HEAD^1..HEAD^2'],
+        cwd
+    );
+    if (merges.split('\n').some((s) => s.startsWith('chore: sync upstream'))) {
+        return;
+    }
+    const prDelta = parseDelta(
+        git(['diff', '--name-status', '--no-renames', 'HEAD^1', 'HEAD'], cwd)
+    );
+    const rows = addedRows(
+        git(['diff', '--no-renames', 'HEAD^1', 'HEAD', '--', ledgerPath], cwd)
+    );
+    const missing = unrecorded(prDelta, delta, rows);
+    if (missing.length) {
+        console.error(
+            `This pull request changes upstream-owned files that no row it adds to ${ledgerPath} names:`
+        );
+        for (const f of missing) {
+            console.error(`  - add a row for this pull request naming: ${f}`);
+        }
+        process.exit(1);
+    }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

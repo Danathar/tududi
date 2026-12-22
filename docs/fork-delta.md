@@ -35,6 +35,9 @@ touched it (keep ours). See
   upstream-owned file that no row names, and on a named file that is now the
   same as upstream. With no ref it uses the upstream commit of the last sync
   merge; during a sync, pass `upstream/main` (or the release tag).
+  On a pull request, CI also fails when the pull request changes an
+  upstream-owned file and adds or edits no row naming it, even if an older
+  row already names that file. Sync pull requests are exempt.
 
 The rows below were backfilled from `git log` for every PR merged since the
 fork started (#1) that changed an upstream-owned file. Sync merges are left
@@ -175,3 +178,5 @@ out.
 | [#841](https://github.com/Danathar/tududi/issues/841) | `backend/migrations/20261217100000-drop-stale-item-share-rows.js`, `backend/modules/projects/coverImage.js`, `backend/services/itemShareCleanup.js`, `backend/tests/unit/modules/ai-assistant/baseUrlGuard.test.js` | chore: sync upstream v2.1.5..v2.1.8; these upstream files from chrisvel/tududi PR #2192 are left out because the fork's own ports (#838 for share cleanup, cover checks and its own migration; an `http.Agent` with `guardedLookup` in the AI service for the connect-time check) already cover them | fork only |
 | [#849](https://github.com/Danathar/tududi/pull/849) | `frontend/components/Shared/AttachmentCard.tsx`, `frontend/components/Shared/AttachmentsPanel.tsx` | fix: attachment buttons are `type="button"` so they do not submit the task panel form; port of chrisvel/tududi#2188 | fork only |
 | [#850](https://github.com/Danathar/tududi/pull/850) | `backend/modules/tasks/queries/metrics-queries.js`, `backend/tests/integration/tasks-metrics.test.js` | fix: open task counts in metrics leave out cancelled and archived tasks, as the All Tasks active filter does; port of chrisvel/tududi#2191 | fork only |
+| [#853](https://github.com/Danathar/tududi/pull/853) | `backend/modules/url/service.js`, `backend/tests/unit/modules/url/service.test.js` | fix: Inbox link previews decode entities in titles and read meta tags in any attribute order; port of chrisvel/tududi#2194 | fork only |
+| [#851](https://github.com/Danathar/tududi/pull/851) | `backend/tests/integration/mcp/mcp-tools.test.js` | fix: `list_tasks` and `create_task` reject unknown fields; the new tests for the check are fork only (the check itself is in the fork-only `backend/modules/mcp/argumentValidation.js`) | fork only |
