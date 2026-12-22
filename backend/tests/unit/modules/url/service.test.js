@@ -292,4 +292,85 @@ describe('UrlService metadata decoding', () => {
         const result = await urlService.getTitle('https://example.com/');
         expect(result.title).toBe('Caf\u00e9');
     });
+
+    it('leaves a surrogate character reference as typed', async () => {
+        page('<title>a&#xD800;b&#xDFFF;c&#xE000;</title>');
+
+        const result = await urlService.getTitle('https://example.com/');
+        expect(result.title).toBe('a&#xD800;b&#xDFFF;c');
+    });
+
+    it('reads unquoted attribute values', async () => {
+        page('<meta property=og:title content=Jenkins>');
+
+        const result = await urlService.getTitle('https://example.com/');
+        expect(result.title).toBe('Jenkins');
+    });
+
+    it('treats an attribute without a value as empty', async () => {
+        page('<meta property="og:title" content><title>Fallback</title>');
+
+        const result = await urlService.getTitle('https://example.com/');
+        expect(result.title).toBe('Fallback');
+    });
+
+    it('gives no description when it is only whitespace', async () => {
+        page('<title>T</title><meta name="description" content="  &#32; ">');
+
+        const result = await urlService.getTitle('https://example.com/');
+        expect(result.title).toBe('T');
+        expect(result.description).toBeNull();
+    });
+
+    it('cuts a title longer than 100 characters', async () => {
+        page(`<title>${'a'.repeat(100)}bcd</title>`);
+
+        const result = await urlService.getTitle('https://example.com/');
+        expect(result.title).toBe(`${'a'.repeat(100)}...`);
+    });
+
+    it('reads a page with an unknown charset as UTF-8', async () => {
+        page(Buffer.from('<html><head><title>Café</title></head></html>'), {
+            'content-type': 'text/html; charset=x-no-such-charset',
+        });
+
+        const result = await urlService.getTitle('https://example.com/');
+        expect(result.title).toBe('Café');
+    });
+
+    it('parses a page as soon as it reaches the size cap', async () => {
+        // A destroyed response sends no 'end', so the cap must parse on its
+        // own instead of waiting for one.
+        https.request.mockImplementationOnce((options, callback) => {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            res.headers = { 'content-type': 'text/html' };
+            res.resume = jest.fn();
+            let destroyed = false;
+            res.destroy = jest.fn(() => {
+                destroyed = true;
+            });
+            callback(res);
+            process.nextTick(() =>
+                res.emit(
+                    'data',
+                    Buffer.from(
+                        `<html><head><title>Big</title>${'x'.repeat(50000)}`
+                    )
+                )
+            );
+            process.nextTick(() => {
+                if (!destroyed) {
+                    res.emit('end');
+                }
+            });
+
+            const req = new EventEmitter();
+            req.end = jest.fn();
+            return req;
+        });
+
+        const result = await urlService.getTitle('https://example.com/');
+        expect(result.title).toBe('Big');
+    });
 });
