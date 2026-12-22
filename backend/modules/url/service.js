@@ -37,137 +37,153 @@ const NAMED_ENTITIES = {
     gt: '>',
     quot: '"',
     apos: "'",
-    nbsp: ' ',
+    nbsp: '\u00a0',
+    ndash: '\u2013',
+    mdash: '\u2014',
+    hellip: '\u2026',
+    lsquo: '\u2018',
+    rsquo: '\u2019',
+    sbquo: '\u201a',
+    ldquo: '\u201c',
+    rdquo: '\u201d',
+    bdquo: '\u201e',
+    laquo: '\u00ab',
+    raquo: '\u00bb',
+    middot: '\u00b7',
+    bull: '\u2022',
+    copy: '\u00a9',
+    reg: '\u00ae',
+    trade: '\u2122',
+    euro: '\u20ac',
+    pound: '\u00a3',
+    times: '\u00d7',
 };
 
-// Decodes the named entities above plus decimal (&#39;) and hex (&#x27;)
-// character references in a single pass, so "&amp;lt;" stays "&lt;".
-function decodeHtmlEntities(text) {
-    return text.replace(
-        /&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi,
+// Decodes numeric entities and the named ones that show up in page titles.
+// One pass, so "&amp;lt;" becomes "&lt;" and not "<".
+function decodeHtmlEntities(value) {
+    return value.replace(
+        /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z]+));/g,
         (match, dec, hex, name) => {
-            if (dec || hex) {
-                const codePoint = dec ? parseInt(dec, 10) : parseInt(hex, 16);
-                if (codePoint > 0 && codePoint <= 0x10ffff) {
-                    return String.fromCodePoint(codePoint);
-                }
+            if (name) {
+                return Object.prototype.hasOwnProperty.call(
+                    NAMED_ENTITIES,
+                    name.toLowerCase()
+                )
+                    ? NAMED_ENTITIES[name.toLowerCase()]
+                    : match;
+            }
+            const code = dec ? parseInt(dec, 10) : parseInt(hex, 16);
+            if (
+                !code ||
+                code > 0x10ffff ||
+                (code >= 0xd800 && code <= 0xdfff)
+            ) {
                 return match;
             }
-            const decoded = NAMED_ENTITIES[name.toLowerCase()];
-            return decoded === undefined ? match : decoded;
+            return String.fromCodePoint(code);
         }
     );
 }
 
-// Returns the content="..." of a <meta> tag whose `attr` is `value`, or null.
-// The closing quote must match the opening one (backreference), so a
-// double-quoted value can contain an apostrophe and vice versa.
-function matchMetaContent(html, attr, value) {
-    // attr and value are fixed strings from this file, never user input.
-    const pattern = new RegExp(
-        `<meta[^>]+${attr}=["']${value}["'][^>]+content=(["'])([\\s\\S]*?)\\1`,
-        'i'
-    );
-    const match = html.match(pattern);
-    return match && match[2] ? match[2] : null;
+const ATTRIBUTE_PATTERN =
+    /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+function parseAttributes(tag) {
+    const attributes = {};
+    const body = tag.replace(/^<meta\b/i, '').replace(/\/?>$/, '');
+    for (const match of body.matchAll(ATTRIBUTE_PATTERN)) {
+        const name = match[1].toLowerCase();
+        if (!(name in attributes)) {
+            attributes[name] = match[2] ?? match[3] ?? match[4] ?? '';
+        }
+    }
+    return attributes;
+}
+
+// Maps each meta property/name (lowercased) to its content, first one wins.
+// Attribute order and quote style do not matter, and a value may contain
+// the other quote character ("Don't").
+function collectMetaTags(html) {
+    const meta = {};
+    for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
+        const attributes = parseAttributes(tag);
+        const key = (
+            attributes.property ||
+            attributes.name ||
+            ''
+        ).toLowerCase();
+        if (key && attributes.content !== undefined && !(key in meta)) {
+            meta[key] = attributes.content;
+        }
+    }
+    return meta;
+}
+
+function cleanText(value, maxLength) {
+    if (!value) {
+        return null;
+    }
+    let text = decodeHtmlEntities(value).replace(/\s+/g, ' ').trim();
+    if (!text) {
+        return null;
+    }
+    if (text.length > maxLength) {
+        text = text.substring(0, maxLength) + '...';
+    }
+    return text;
 }
 
 // Fast regex-based metadata extraction (much faster than cheerio for head content)
 function extractMetadataFromHtml(html) {
     try {
-        // Extract title with priority: og:title > twitter:title > title tag
-        let title = null;
+        const meta = collectMetaTags(html);
+        const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
 
-        // Try og:title first
-        const ogTitleMatch = matchMetaContent(html, 'property', 'og:title');
-        if (ogTitleMatch) {
-            title = ogTitleMatch;
-        } else {
-            // Try twitter:title
-            const twitterTitleMatch = matchMetaContent(
-                html,
-                'name',
-                'twitter:title'
-            );
-            if (twitterTitleMatch) {
-                title = twitterTitleMatch;
-            } else {
-                // Fallback to title tag
-                const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-                if (titleMatch) {
-                    title = titleMatch[1].trim();
-                }
-            }
-        }
-
-        if (title) {
-            title = decodeHtmlEntities(title.trim());
-
-            if (title.length > 100) {
-                title = title.substring(0, 100) + '...';
-            }
-        }
-
-        // Extract image with priority: og:image > twitter:image
-        let image = null;
-        const ogImageMatch = matchMetaContent(html, 'property', 'og:image');
-        if (ogImageMatch) {
-            image = ogImageMatch;
-        } else {
-            const twitterImageMatch = matchMetaContent(
-                html,
-                'name',
-                'twitter:image'
-            );
-            if (twitterImageMatch) {
-                image = twitterImageMatch;
-            }
-        }
-
-        // Extract description
-        let description = null;
-        const ogDescMatch = matchMetaContent(
-            html,
-            'property',
-            'og:description'
+        const title = cleanText(
+            meta['og:title'] ||
+                meta['twitter:title'] ||
+                (titleMatch && titleMatch[1]),
+            100
         );
-        if (ogDescMatch) {
-            description = ogDescMatch;
-        } else {
-            const twitterDescMatch = matchMetaContent(
-                html,
-                'name',
-                'twitter:description'
-            );
-            if (twitterDescMatch) {
-                description = twitterDescMatch;
-            } else {
-                const metaDescMatch = matchMetaContent(
-                    html,
-                    'name',
-                    'description'
-                );
-                if (metaDescMatch) {
-                    description = metaDescMatch;
-                }
-            }
-        }
+        const rawImage = meta['og:image'] || meta['twitter:image'];
+        const image = rawImage
+            ? decodeHtmlEntities(rawImage).trim() || null
+            : null;
+        const description = cleanText(
+            meta['og:description'] ||
+                meta['twitter:description'] ||
+                meta.description,
+            150
+        );
 
-        if (image) image = decodeHtmlEntities(image);
-        if (description) description = decodeHtmlEntities(description);
-
-        if (description && description.length > 150) {
-            description = description.substring(0, 150) + '...';
-        }
-
-        return {
-            title,
-            image,
-            description,
-        };
+        return { title, image, description };
     } catch (error) {
         logError('Error parsing HTML:', error);
         return { title: null, image: null, description: null };
+    }
+}
+
+function charsetFromContentType(contentType) {
+    const match = /charset\s*=\s*["']?([^\s"';]+)/i.exec(contentType || '');
+    return match ? match[1] : null;
+}
+
+// Decodes the page with the charset from the Content-Type header, else the
+// one a <meta> tag declares, else UTF-8 (Shift_JIS and EUC-KR pages came out
+// as mojibake when everything was read as UTF-8).
+function decodeHtml(buffer, contentType) {
+    let charset = charsetFromContentType(contentType);
+    if (!charset) {
+        const head = buffer.toString('latin1');
+        const metaCharset =
+            /<meta[^>]+charset\s*=\s*["']?\s*([^\s"'/>;]+)/i.exec(head);
+        charset = metaCharset ? metaCharset[1] : null;
+    }
+    try {
+        return new TextDecoder(charset || 'utf-8').decode(buffer);
+    } catch {
+        return new TextDecoder('utf-8').decode(buffer);
     }
 }
 
@@ -328,37 +344,54 @@ function fetchMetadataViaHttp(normalizedUrl, maxRedirects = MAX_REDIRECTS) {
                         return;
                     }
 
-                    let data = '';
+                    // Bytes are kept as they arrive and decoded once, so a
+                    // multi-byte character split across chunks stays whole.
+                    const chunks = [];
                     let totalBytes = 0;
                     const maxBytes = 40000;
                     let foundMeta = false;
+                    const parse = () =>
+                        extractMetadataFromHtml(
+                            decodeHtml(Buffer.concat(chunks), contentType)
+                        );
 
                     res.on('data', (chunk) => {
-                        totalBytes += chunk.length;
-                        if (totalBytes > maxBytes) {
-                            res.destroy();
-                            conclude(extractMetadataFromHtml(data));
+                        const remaining = maxBytes - totalBytes;
+                        if (remaining <= 0) {
                             return;
                         }
-                        data += chunk;
+                        const piece =
+                            chunk.length > remaining
+                                ? chunk.subarray(0, remaining)
+                                : chunk;
+                        chunks.push(piece);
+                        totalBytes += piece.length;
+                        if (totalBytes >= maxBytes) {
+                            res.destroy();
+                            conclude(parse());
+                            return;
+                        }
 
+                        // Markers are ASCII, so a latin1 view finds them in
+                        // any ASCII-compatible charset.
+                        const seen = Buffer.concat(chunks).toString('latin1');
                         if (
                             !foundMeta &&
-                            (data.includes('og:title') ||
-                                data.includes('twitter:title') ||
-                                data.includes('</title>'))
+                            (seen.includes('og:title') ||
+                                seen.includes('twitter:title') ||
+                                seen.includes('</title>'))
                         ) {
                             foundMeta = true;
                         }
 
-                        if (foundMeta && data.includes('</head>')) {
+                        if (foundMeta && seen.includes('</head>')) {
                             res.destroy();
-                            conclude(extractMetadataFromHtml(data));
+                            conclude(parse());
                         }
                     });
 
                     res.on('end', () => {
-                        conclude(extractMetadataFromHtml(data));
+                        conclude(parse());
                     });
                     res.on('error', () => {
                         conclude(null);
