@@ -139,6 +139,17 @@ test('unrecorded names the pull request’s changes no new row covers', () => {
     assert.deepEqual(unrecorded(['lib.js'], ['lib.js'], rows), []);
 });
 
+test('unrecorded lists each file once, in sorted order', () => {
+    assert.deepEqual(
+        unrecorded(
+            ['z.js', 'a.js', 'm.js', 'a.js'],
+            ['a.js', 'm.js', 'z.js'],
+            new Map()
+        ),
+        ['a.js', 'm.js', 'z.js']
+    );
+});
+
 // The script end to end, in a throwaway repository: an upstream commit, a
 // fork commit on top of it, and the ledger the fork keeps.
 function repo() {
@@ -239,6 +250,10 @@ test('on a pull request a second change to a listed file needs its own row', (t)
 
     const res = run(dir, [upstream], PR);
     assert.equal(res.status, 1);
+    assert.match(
+        res.stderr,
+        /^This pull request changes upstream-owned files that no row it adds to docs\/fork-delta\.md names:$/m
+    );
     assert.match(
         res.stderr,
         /add a row for this pull request naming: README\.md/

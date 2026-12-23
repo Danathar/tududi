@@ -252,6 +252,13 @@
             "original": "Ctx",
             "replacement": "true",
             "reason": "Equivalent: a browser without an audio context class has never created a context, so `new Ctx()` throws inside the try block, whose catch leaves audioContext null, the same state as skipping the block."
+        },
+        {
+            "file": "scripts/check-fork-delta.mjs",
+            "mutator": "MethodExpression",
+            "original": "git(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd)\n        .trim()",
+            "replacement": "git(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd)",
+            "reason": "Equivalent: the only whitespace the trim removes is the newline after the last parent, and the next step splits on single spaces, so the count of parents the check compares with 3 is the same either way."
         }
     ]
 }
