@@ -82,8 +82,18 @@ git merge-base origin/main upstream/main
 git describe --tags upstream/main
 ```
 
-The second number is the lag. Syncing is the owner's decision and happens by
-hand; a growing lag is information, not an alarm.
+The second number is the lag. It counts commits, not missing changes: the hive
+also ports single upstream commits between release syncs, one `upstream/port`
+issue each, and a port lands under a new commit, so an upstream commit that is
+already in `main` still counts until the next sync merge. The upstream changes
+not yet in `main` are the open `upstream/port` issues:
+
+```bash
+gh issue list --repo Danathar/tududi --label upstream/port --state open
+```
+
+Syncs and ports are run by the hive as described above; the owner can still
+sync by hand. A growing lag is information, not an alarm.
 
 ## Status on 2026-10-09
 
@@ -100,6 +110,37 @@ was read; the next reading is a new dated section or file, not an edit.
 | ACMM | 38 open `[ACMM L<n>]` issues (#11 to #48), one per missing criterion. The evaluator's current level was not read for this page: see the Hive dashboard card | `gh issue list --repo Danathar/tududi --state open` |
 | Open pull requests | 1 (`acmm/pr-automation`) at the first reading; 9 (#49 to #57, the `acmm/*` branches) when re-read later the same day | `gh pr list --repo Danathar/tududi --state open` |
 | Fork version | `package.json` `version` is `v1.7.11`, upstream's | `package.json:3` |
+
+## Status on 2026-12-23
+
+Read on 2026-12-23 at `origin/main` = `178d9cee`. Left as it was read; the next
+reading is a new dated section or file, not an edit. The previous reading is
+"Status on 2026-10-09" above. Pull request counts are all-time, and "closed"
+includes merged.
+
+| measure | reading | how it was read |
+|---|---|---|
+| Upstream sync lag | 4 commits behind, 474 ahead; `upstream/main` = `44afc542` (`v2.1.8-4-g44afc542`, committed 2026-12-22); merge base `26ecf456` (`v2.1.8`). All 4 were already ported on 2026-12-22 (#849, #850, #851, #853), and 0 `upstream/port` issues are open (253 filed in all) | `git fetch upstream && git rev-list --left-right --count origin/main...upstream/main` printed `474 4`; `gh api -X GET search/issues -f q="repo:Danathar/tududi is:issue label:upstream/port"`, then with `is:open` |
+| Upstream syncs | 36 merges titled `chore: sync upstream`; the last five (2026-11-06 to 2026-12-20, ending at v2.1.8) were hive PRs (#565, #653, #676, #679, #842). Releases v2.1.6 and v2.1.7 had no sync merge of their own: their changes were ported one by one (#720, #779) and #842 merged v2.1.5 to v2.1.8 in one go | `git log --merges --format=%s origin/main \| grep -c '^chore: sync upstream'`; `gh api repos/Danathar/tududi/commits/<sha>/pulls` |
+| Fork delta | 133 rows in [`fork-delta.md`](fork-delta.md), each a fork PR that changed an upstream-owned file | `grep -c '^\| \[#' docs/fork-delta.md` |
+| CI on `main` | last 10 push runs of `ci.yml` on `main` all `success` (2026-12-19 to 2026-12-23) | `gh run list --repo Danathar/tududi --workflow ci.yml --branch main --limit 10` |
+| Published image | last 5 `docker-publish.yml` runs on `main` all `success`; the newest built `178d9cee`, the current `main` | `gh run list --repo Danathar/tududi --workflow docker-publish.yml --branch main --limit 5` |
+| Nightly compliance | failed on 2026-12-23 in `npm audit` after four green nights; issue #860 | `gh run list --repo Danathar/tududi --workflow nightly-compliance.yml --limit 5` |
+| Branch protection | ruleset `protect main` (id 24817503) `active` | `gh api repos/Danathar/tududi/rulesets` |
+| Coverage floors | [`.coverage-thresholds.json`](../.coverage-thresholds.json) sets floors for three areas: `backend` 91% lines, `backend-modules` 81%, `frontend` 45% | file at `178d9cee` |
+| ACMM | 0 open and 38 closed `[ACMM` issues: the 38 (#11 to #48) the 2026-10-09 reading found open are all closed | `gh api -X GET search/issues -f q="repo:Danathar/tududi is:issue ACMM in:title is:open"`, then without `is:open` |
+| Pull requests | 314 merged, 7 closed unmerged, 0 open; 295 of the merged ones merged on or after 2026-10-10 | `gh api -X GET search/issues -f q="repo:Danathar/tududi is:pr is:merged"`, with `is:closed is:unmerged`, `is:open` and `is:merged merged:>=2026-10-10` |
+| Change-flow metrics | `pr-metrics.yml` writes them to its run summary every Monday (newest run 2026-12-21, `success`; its figures were not read for this page); the only snapshot kept in [`metrics/`](metrics/) is `2026-10-09.md` | `gh run list --repo Danathar/tududi --workflow pr-metrics.yml --limit 3`; `ls docs/metrics` |
+| Fork version | `package.json` `version` is `v2.1.8`, upstream's | `package.json:3` |
+
+What the reading says: upstream is not where the fork falls behind. Upstream
+changes reach `main` within a day or two, as a port or a release sync,
+and the commit lag of 4 overstates what is missing, which is nothing. The cost
+of staying close is the fork delta: 133 fork PRs now edit files upstream also
+owns, and each is a place a future sync can conflict. This reading does
+not judge review time or reverts: the weekly metrics run computes them, but the
+only copy kept in the repository is from 2026-10-09, before almost all of the
+314 merged pull requests. The `npm audit` failure is a single night so far (#860).
 
 ## Keeping this page honest
 

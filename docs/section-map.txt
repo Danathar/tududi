@@ -225,5 +225,7 @@
   prose: narrative: a command to read the lag
 ## Status on 2026-10-09
   prose: narrative: a dated reading, left as it was read
+## Status on 2026-12-23
+  prose: narrative: a dated reading, left as it was read
 ## Keeping this page honest
   prose: narrative: how to keep the page current
