@@ -16,12 +16,14 @@ jest.mock('../../../hooks/useTrialStatus', () => {
     };
 });
 
-jest.mock('react-i18next', () => ({
-    useTranslation: () => ({
-        t: (key: string, fallback?: any) =>
-            typeof fallback === 'string' ? fallback : key,
-    }),
-}));
+// Keep `t` referentially stable, as the real i18next hook does, so the
+// component's useMemo dependencies are really exercised.
+jest.mock('react-i18next', () => {
+    const t = (key: string, fallback?: any) =>
+        typeof fallback === 'string' ? fallback : key;
+    const value = { t };
+    return { useTranslation: () => value };
+});
 
 const setSettings = (settings: Record<string, boolean>) =>
     act(() => {
@@ -292,6 +294,20 @@ describe('AppLauncherModal', () => {
 
         expect(screen.getByTestId('app-launcher-reports')).toBeInTheDocument();
         expect(screen.queryByTestId('app-launcher-daily-brief')).toBeNull();
+    });
+
+    it('adds the Daily Brief tile once AI becomes allowed after mount', () => {
+        aiAllowed = false;
+        const props = { isOpen: true, onClose: jest.fn(), onSelect: jest.fn() };
+        const { rerender } = render(<AppLauncherModal {...props} />);
+        expect(screen.queryByTestId('app-launcher-daily-brief')).toBeNull();
+
+        aiAllowed = true;
+        rerender(<AppLauncherModal {...props} />);
+
+        expect(
+            screen.getByTestId('app-launcher-daily-brief')
+        ).toBeInTheDocument();
     });
 
     it('closes on Escape, the close button and a backdrop click', () => {

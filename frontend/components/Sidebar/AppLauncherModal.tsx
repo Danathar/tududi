@@ -318,6 +318,7 @@ const AppLauncherModal: React.FC<AppLauncherModalProps> = ({
         ].filter((group) => group.length > 0);
     }, [
         t,
+        aiEnabled,
         calendarEnabled,
         habitsEnabled,
         eisenhowerEnabled,
