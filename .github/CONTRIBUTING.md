@@ -22,7 +22,7 @@ Please be respectful and constructive in all interactions. We want to foster an 
 
 ### Prerequisites
 
-- Node.js (v22 or higher recommended)
+- Node.js 22.15 or newer
 - npm
 - Git
 

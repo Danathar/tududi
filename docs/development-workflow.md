@@ -8,7 +8,7 @@
 
 ### Prerequisites
 
-- **Node.js** v22+ (recommended - check package.json engines field)
+- **Node.js** 22.15 or newer (the development server needs it)
 - **npm** (comes with Node.js)
 - **Git**
 - **PostgreSQL** 14+ (the dev compose file runs one in Docker, see below)
