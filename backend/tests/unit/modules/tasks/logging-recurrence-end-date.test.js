@@ -3,9 +3,7 @@ jest.mock('../../../../modules/tasks/taskEventService', () => ({
     logEvent: jest.fn(),
 }));
 
-const {
-    logTaskUpdate,
-} = require('../../../../modules/tasks/taskEventService');
+const { logTaskUpdate } = require('../../../../modules/tasks/taskEventService');
 const {
     captureOldValues,
     logTaskChanges,
