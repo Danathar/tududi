@@ -147,6 +147,20 @@ describe('VTODO Serializer', () => {
         expect(vtodoString).toContain('BYDAY=MO,WE,FR');
     });
 
+    it('should end a timed recurrence with the end day in the user timezone', async () => {
+        const vtodoString = await serializeTaskToVTODO(
+            {
+                ...basicTask,
+                due_date: new Date('2030-04-08T16:00:00Z'),
+                due_has_time: true,
+                recurrence_type: 'daily',
+                recurrence_end_date: new Date('2030-04-10T00:00:00Z'),
+            },
+            { userTimezone: 'America/New_York' }
+        );
+        expect(vtodoString).toContain('UNTIL=20300411T035959Z');
+    });
+
     it('should include RELATED-TO for subtasks', async () => {
         const subtask = {
             ...basicTask,

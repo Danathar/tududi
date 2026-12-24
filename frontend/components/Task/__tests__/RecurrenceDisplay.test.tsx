@@ -27,4 +27,23 @@ describe('RecurrenceDisplay', () => {
         const endDay = new Date(2030, 3, 10).toLocaleDateString();
         expect(screen.getByText(`Until ${endDay}`)).toBeInTheDocument();
     });
+
+    // Catches a lost timezone option even when the tests run in UTC.
+    it('formats the stored end day in UTC', () => {
+        const format = jest.spyOn(Date.prototype, 'toLocaleDateString');
+        try {
+            render(
+                <RecurrenceDisplay
+                    recurrenceType="daily"
+                    recurrenceInterval={1}
+                    recurrenceEndDate="2030-04-10T00:00:00.000Z"
+                />
+            );
+            expect(format).toHaveBeenCalledWith(undefined, {
+                timeZone: 'UTC',
+            });
+        } finally {
+            format.mockRestore();
+        }
+    });
 });

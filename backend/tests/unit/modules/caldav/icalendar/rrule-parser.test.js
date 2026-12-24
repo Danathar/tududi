@@ -168,6 +168,12 @@ describe('RRULE Parser', () => {
             expect(result.recurrence_end_date).toBeNull();
         });
 
+        it('should drop an UNTIL with text before the date', () => {
+            const result = parseRRULE('FREQ=DAILY;UNTIL=x20300410');
+            expect(result.recurrence_type).toBe('daily');
+            expect(result.recurrence_end_date).toBeNull();
+        });
+
         it.each(['20251399', '20251399T120000Z'])(
             'should drop an UNTIL that is not a real date: %s',
             (until) => {
