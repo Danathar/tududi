@@ -4,12 +4,26 @@ import '@testing-library/jest-dom';
 import AppLauncherModal from '../AppLauncherModal';
 import { useStore } from '../../../store/useStore';
 
-jest.mock('react-i18next', () => ({
-    useTranslation: () => ({
-        t: (key: string, fallback?: any) =>
-            typeof fallback === 'string' ? fallback : key,
-    }),
-}));
+let aiAllowed = true;
+
+jest.mock('../../../hooks/useTrialStatus', () => {
+    const ReactActual = jest.requireActual('react');
+    return {
+        useAiAllowed: () => {
+            ReactActual.useState(null);
+            return aiAllowed;
+        },
+    };
+});
+
+// Keep `t` referentially stable, as the real i18next hook does, so the
+// component's useMemo dependencies are really exercised.
+jest.mock('react-i18next', () => {
+    const t = (key: string, fallback?: any) =>
+        typeof fallback === 'string' ? fallback : key;
+    const value = { t };
+    return { useTranslation: () => value };
+});
 
 const setSettings = (settings: Record<string, boolean>) =>
     act(() => {
@@ -36,7 +50,9 @@ const renderModal = (
 
 describe('AppLauncherModal', () => {
     beforeEach(() => {
+        aiAllowed = true;
         setSettings({
+            aiAssistantEnabled: true,
             calendarEnabled: true,
             habitsEnabled: true,
             eisenhowerEnabled: true,
@@ -160,6 +176,7 @@ describe('AppLauncherModal', () => {
                 'kanban',
                 'productivity',
                 'reports',
+                'daily-brief',
             ]);
             expect(idsIn('bottom')).toEqual(['templates', 'access']);
         });
@@ -175,9 +192,10 @@ describe('AppLauncherModal', () => {
             renderModal();
 
             expect(idsIn('links').slice(0, 2)).toEqual(['tasks', 'today']);
-            expect(idsIn('sections').slice(0, 5)).toEqual([
+            expect(idsIn('sections').slice(0, 6)).toEqual([
                 'productivity',
                 'reports',
+                'daily-brief',
                 'notes',
                 'eisenhower',
                 'kanban',
@@ -231,6 +249,65 @@ describe('AppLauncherModal', () => {
         fireEvent.click(screen.getByTestId('app-launcher-projects'));
 
         expect(onSelect).toHaveBeenCalledWith('/projects', 'Projects');
+    });
+
+    it('opens the Daily Brief from the Insights tiles', () => {
+        const { onSelect } = renderModal();
+
+        const tile = screen.getByTestId('app-launcher-daily-brief');
+        expect(tile).toHaveTextContent('Daily Brief');
+        fireEvent.click(tile);
+
+        expect(onSelect).toHaveBeenCalledWith(
+            '/insights/daily-brief',
+            'Daily Brief'
+        );
+
+        const sectionIds = Array.from(
+            screen
+                .getByTestId('app-launcher-group-sections')
+                .querySelectorAll('[data-testid^="app-launcher-"]')
+        ).map((el) =>
+            el.getAttribute('data-testid')!.replace('app-launcher-', '')
+        );
+        const productivity = sectionIds.indexOf('productivity');
+        const reports = sectionIds.indexOf('reports');
+        const dailyBrief = sectionIds.indexOf('daily-brief');
+        expect(productivity).toBeGreaterThanOrEqual(0);
+        expect(reports).toBe(productivity + 1);
+        expect(dailyBrief).toBe(reports + 1);
+    });
+
+    it('leaves out the Daily Brief tile when the AI assistant is turned off', () => {
+        setSettings({ aiAssistantEnabled: false });
+
+        renderModal();
+
+        expect(screen.getByTestId('app-launcher-reports')).toBeInTheDocument();
+        expect(screen.queryByTestId('app-launcher-daily-brief')).toBeNull();
+    });
+
+    it('leaves out the Daily Brief tile when AI is locked for the account', () => {
+        aiAllowed = false;
+
+        renderModal();
+
+        expect(screen.getByTestId('app-launcher-reports')).toBeInTheDocument();
+        expect(screen.queryByTestId('app-launcher-daily-brief')).toBeNull();
+    });
+
+    it('adds the Daily Brief tile once AI becomes allowed after mount', () => {
+        aiAllowed = false;
+        const props = { isOpen: true, onClose: jest.fn(), onSelect: jest.fn() };
+        const { rerender } = render(<AppLauncherModal {...props} />);
+        expect(screen.queryByTestId('app-launcher-daily-brief')).toBeNull();
+
+        aiAllowed = true;
+        rerender(<AppLauncherModal {...props} />);
+
+        expect(
+            screen.getByTestId('app-launcher-daily-brief')
+        ).toBeInTheDocument();
     });
 
     it('closes on Escape, the close button and a backdrop click', () => {
