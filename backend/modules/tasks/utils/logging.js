@@ -5,6 +5,7 @@ const { parsePriority, parseStatus } = require('../core/parsers');
 const {
     getSafeTimezone,
     utcToUserDateString,
+    recurrenceEndDay,
 } = require('../../../utils/timezone-utils');
 
 // Priority and status arrive as names ('high', 'done'), numbers or numeric
@@ -80,7 +81,6 @@ async function logTaskChanges(
             'note',
             'recurrence_type',
             'recurrence_interval',
-            'recurrence_end_date',
             'recurrence_weekday',
             'recurrence_month_day',
             'recurrence_week_of_month',
@@ -115,6 +115,27 @@ async function logTaskChanges(
                 changes.due_date = {
                     oldValue: oldDateStr,
                     newValue: reqBody.due_date || null,
+                };
+            }
+        }
+
+        // The stored end date is a Date and the request sends a string, so
+        // compare the calendar days they name.
+        if (reqBody.recurrence_end_date !== undefined) {
+            const userTimezone = await resolveTimezone(timezone, userId);
+            const oldEndDay = recurrenceEndDay(
+                oldValues.recurrence_end_date,
+                userTimezone
+            );
+            const newEndDay = recurrenceEndDay(
+                reqBody.recurrence_end_date,
+                userTimezone
+            );
+
+            if (oldEndDay !== newEndDay) {
+                changes.recurrence_end_date = {
+                    oldValue: oldValues.recurrence_end_date,
+                    newValue: reqBody.recurrence_end_date,
                 };
             }
         }

@@ -59,6 +59,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- A task's activity history no longer says the end date of a repeating task
+  changed when you only edited other repeat settings, such as the interval.
 - A recurring task with an end date now includes that day. Before, the series
   stopped one occurrence early, or two for users west of UTC. Completing,
   skipping, the Upcoming preview, the next dates list and CalDAV sync all
