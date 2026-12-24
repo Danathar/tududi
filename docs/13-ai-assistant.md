@@ -125,7 +125,7 @@ The `max_tokens` -> `max_completion_tokens` retry and the `response_format` drop
 ```
 frontend/
   components/AI/
-    DailyAssistant.tsx         # Daily brief widget on Today page
+    DailyAssistant.tsx         # Daily brief widget on Insights > Daily Brief
     TaskAIInsights.tsx         # Insights panel on task detail view
     ProjectAIInsights.tsx      # Insights panel on project detail view
   utils/aiAssistantService.ts  # Typed API client for all AI endpoints
@@ -142,7 +142,7 @@ backend/modules/ai-assistant/
 
 ### Daily Brief
 
-Appears on the Today page inside the `DailyAssistant` component. Generates once and caches the result for that day.
+Has its own page, **Insights > Daily Brief** (`/insights/daily-brief`), which shows the `DailyAssistant` component. Open it from the Insights section of the sidebar or from the app launcher; both links appear only when the AI assistant is on and the account's plan allows AI. Generates once and caches the result for that day.
 
 **What it returns:**
 
