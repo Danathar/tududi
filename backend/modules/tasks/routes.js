@@ -530,7 +530,8 @@ router.post(
                 validateDeferUntilAndDueDate(
                     taskAttributes.defer_until,
                     taskAttributes.due_date,
-                    recurringParentEndDate
+                    recurringParentEndDate,
+                    timezone
                 );
             } catch (error) {
                 return respondToClientError(res, error);
@@ -832,7 +833,8 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             validateDeferUntilAndDueDate(
                 finalDeferUntil,
                 finalDueDate,
-                recurringParentEndDate
+                recurringParentEndDate,
+                timezone
             );
         } catch (error) {
             return respondToClientError(res, error);

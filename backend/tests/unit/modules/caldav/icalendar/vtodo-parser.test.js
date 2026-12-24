@@ -331,8 +331,8 @@ END:VTODO`
         expect(task).not.toHaveProperty('habit_current_streak');
     });
 
-    // #229: a DATE UNTIL (required when DTSTART is a DATE) is the end of
-    // that day in the user's timezone, not an Invalid Date.
+    // #229: a DATE UNTIL (required when DTSTART is a DATE) is that
+    // day, stored as midnight UTC, not an Invalid Date.
     it('should parse an RRULE with a date-only UNTIL', async () => {
         const vtodo = basicVTODO.replace(
             'END:VTODO',
@@ -342,7 +342,7 @@ END:VTODO`
         expect(task.recurrence_type).toBe('daily');
         expect(task.recurrence_end_date).toBeInstanceOf(Date);
         expect(task.recurrence_end_date.toISOString()).toBe(
-            '2025-12-31T22:59:59.999Z'
+            '2025-12-31T00:00:00.000Z'
         );
     });
 

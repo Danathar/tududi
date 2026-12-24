@@ -59,6 +59,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- A recurring task with an end date now includes that day. Before, the series
+  stopped one occurrence early, or two for users west of UTC. Completing,
+  skipping, the Upcoming preview, the next dates list and CalDAV sync all
+  treat the end date as a day in your timezone. Ported from upstream
+  chrisvel/tududi#2202.
 - The development server now starts on webpack-dev-server 6, which drops the
   `websocket-driver` package that `npm audit` reports as critical. Running
   `npm start` needs Node 22.15 or newer. Ported from upstream

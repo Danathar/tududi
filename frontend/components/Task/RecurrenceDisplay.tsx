@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RecurrenceType } from '../../entities/Task';
 import { getFirstDayOfWeek } from '../../utils/profileService';
+import { recurrenceEndTimeZone } from '../../utils/recurrenceEnd';
 
 interface RecurrenceDisplayProps {
     recurrenceType: RecurrenceType;
@@ -128,7 +129,9 @@ const RecurrenceDisplay: React.FC<RecurrenceDisplayProps> = ({
     const formatEndDate = (dateString: string) => {
         try {
             const date = new Date(dateString);
-            return date.toLocaleDateString();
+            return date.toLocaleDateString(undefined, {
+                timeZone: recurrenceEndTimeZone(dateString),
+            });
         } catch {
             return dateString;
         }
