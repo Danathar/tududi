@@ -59,6 +59,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- A recurring task with an end date now includes that day. Before, the series
+  stopped one occurrence early, or two for users west of UTC. Completing,
+  skipping, the Upcoming preview, the next dates list and CalDAV sync all
+  treat the end date as a day in your timezone. Ported from upstream
+  chrisvel/tududi#2202.
 - People a project was shared with no longer keep access to tasks and notes
   that left it in ways the earlier fix did not cover: notes left behind when
   the project is deleted, tasks moved to another goal, and subtasks moved

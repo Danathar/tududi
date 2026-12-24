@@ -455,6 +455,46 @@ describe('RecurringTaskService - UTC Consistency', () => {
             expect(occurrences.length).toBeLessThanOrEqual(5);
         });
 
+        it.each([
+            ['UTC', '2030-04-08T23:59:59.999Z', '2030-04-10T00:00:00.000Z'],
+            [
+                'Asia/Tokyo',
+                '2030-04-08T14:59:59.999Z',
+                '2030-04-10T00:00:00.000Z',
+            ],
+            [
+                'America/New_York',
+                '2030-04-09T03:59:59.999Z',
+                '2030-04-10T00:00:00.000Z',
+            ],
+            // Stored by an earlier CalDAV import as the end of the local day.
+            [
+                'America/New_York',
+                '2030-04-09T03:59:59.999Z',
+                '2030-04-11T03:59:59.999Z',
+            ],
+        ])('should include the end date in %s', (timezone, due, end) => {
+            const task = {
+                recurrence_type: 'daily',
+                recurrence_interval: 1,
+                due_date: new Date(due),
+                recurrence_end_date: new Date(end),
+            };
+
+            const occurrences = calculateVirtualOccurrences(
+                task,
+                7,
+                null,
+                timezone
+            );
+
+            expect(occurrences.map((o) => o.due_date)).toEqual([
+                '2030-04-08',
+                '2030-04-09',
+                '2030-04-10',
+            ]);
+        });
+
         it('should handle weekly recurrence', () => {
             const task = {
                 recurrence_type: 'weekly',

@@ -106,6 +106,32 @@ describe('RRULE Parser', () => {
             expect(result.recurrence_end_date.getDate()).toBe(31);
         });
 
+        it.each([
+            ['a date', '20300410', 'America/New_York'],
+            ['the end of the day in UTC', '20300410T235959Z', 'UTC'],
+            [
+                'the end of the day west of UTC',
+                '20300411T035959Z',
+                'America/New_York',
+            ],
+            [
+                'the start of the day east of UTC',
+                '20300409T150000Z',
+                'Asia/Tokyo',
+            ],
+            ['a floating time', '20300410T235959', 'Asia/Tokyo'],
+            [
+                'midnight UTC, as Tududi used to send it',
+                '20300410T000000Z',
+                'America/New_York',
+            ],
+        ])('should read the end day from %s', (_label, until, timezone) => {
+            const result = parseRRULE(`FREQ=DAILY;UNTIL=${until}`, timezone);
+            expect(result.recurrence_end_date.toISOString()).toBe(
+                '2030-04-10T00:00:00.000Z'
+            );
+        });
+
         it('should parse weekly with BYDAY and UNTIL', () => {
             const result = parseRRULE(
                 'FREQ=WEEKLY;BYDAY=MO,FR;UNTIL=20270101T000000Z'
@@ -115,24 +141,24 @@ describe('RRULE Parser', () => {
             expect(result.recurrence_end_date).toBeInstanceOf(Date);
         });
 
-        // #229: RFC 5545 makes UNTIL a DATE when DTSTART is one. It runs
-        // through that whole day, like a DATE due date.
-        it('should parse a date-only UNTIL as the end of that day', () => {
+        // #229: RFC 5545 makes UNTIL a DATE when DTSTART is one. The end day
+        // is stored as midnight UTC, whatever the user's timezone.
+        it('should parse a date-only UNTIL as that day', () => {
             const result = parseRRULE('FREQ=DAILY;UNTIL=20251231');
             expect(result.recurrence_type).toBe('daily');
             expect(result.recurrence_end_date).toBeInstanceOf(Date);
             expect(result.recurrence_end_date.toISOString()).toBe(
-                '2025-12-31T23:59:59.999Z'
+                '2025-12-31T00:00:00.000Z'
             );
         });
 
-        it('should read a date-only UNTIL in the given timezone', () => {
+        it('should keep the day of a date-only UNTIL in any timezone', () => {
             const result = parseRRULE(
                 'FREQ=DAILY;UNTIL=20250630',
                 'America/New_York'
             );
             expect(result.recurrence_end_date.toISOString()).toBe(
-                '2025-07-01T03:59:59.999Z'
+                '2025-06-30T00:00:00.000Z'
             );
         });
 
@@ -141,6 +167,15 @@ describe('RRULE Parser', () => {
             expect(result.recurrence_type).toBe('daily');
             expect(result.recurrence_end_date).toBeNull();
         });
+
+        it.each(['20251399', '20251399T120000Z'])(
+            'should drop an UNTIL that is not a real date: %s',
+            (until) => {
+                const result = parseRRULE(`FREQ=DAILY;UNTIL=${until}`);
+                expect(result.recurrence_type).toBe('daily');
+                expect(result.recurrence_end_date).toBeNull();
+            }
+        );
     });
 
     describe('Round-trip compatibility', () => {
