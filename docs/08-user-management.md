@@ -430,6 +430,7 @@ to an account, so it cannot be used to discover who has signed up - Declining re
     - The sidebar can be dragged wider or narrower by its right edge, from 90% to 110% of the default width (double-click the edge to reset; the arrow keys, Home and End also work when it is focused)
     - The width is saved to the profile when the drag ends, as `sidebar_settings.widthPercent` (a number from 90 to 110, default 100)
     - The launcher leaves out pages whose feature is turned off (Calendar, Habits, Eisenhower, Kanban, Templates), shows Everyone only when the account has collaborators, and shows Access only to admins
+    - **Daily Brief** appears, in the launcher and under Insights, only when the AI assistant is on and the account's plan allows AI
 
 ### Task Summary Settings
 
