@@ -13,7 +13,7 @@ The codebase guide is [CLAUDE.md](../CLAUDE.md).
 Tududi is a self-hosted task manager. Frontend: React 18 + TypeScript, Webpack,
 Tailwind, Zustand + SWR, i18next. Backend: Express + Sequelize on SQLite
 (default) or PostgreSQL (`DATABASE_URL`). Tests: Jest, Supertest, Playwright.
-Node 22.
+Node 22.15 or newer.
 
 ## Commands (all from the repository root; names are in `package.json`)
 

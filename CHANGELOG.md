@@ -59,6 +59,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- The development server now starts on webpack-dev-server 6, which drops the
+  `websocket-driver` package that `npm audit` reports as critical. Running
+  `npm start` needs Node 22.15 or newer. Ported from upstream
+  chrisvel/tududi#2201.
 - People a project was shared with no longer keep access to tasks and notes
   that left it in ways the earlier fix did not cover: notes left behind when
   the project is deleted, tasks moved to another goal, and subtasks moved
