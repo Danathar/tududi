@@ -59,6 +59,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Restoring a backup now keeps a project's restricted setting, notes pinned to
+  the sidebar, whether a note's public page shows its color and background, the
+  day a habit reminder was last sent, and the created and updated dates of
+  people. Before, these went back to their defaults without a word, also when
+  moving from 1.x to 2.0.
 - A task's activity history no longer says the end date of a repeating task
   changed when you only edited other repeat settings, such as the interval.
 - A recurring task with an end date now includes that day. Before, the series
