@@ -1135,6 +1135,7 @@ async function importOwnData(
             });
             const row = await Person.create(
                 {
+                    ...keptDates(person),
                     uid: existing ? generateUid() : person.uid,
                     user_id: userId,
                     name: nameTaken ? `${person.name} (imported)` : person.name,
@@ -1149,7 +1150,7 @@ async function importOwnData(
                             ctx.userIdByUid?.[person.linked_user_uid]) ||
                         null,
                 },
-                { transaction }
+                { transaction, silent: !!person.updated_at }
             );
             uidMaps.people[person.uid] = row.uid;
             count('people', 'created');
@@ -1203,6 +1204,11 @@ async function importOwnData(
                         is_maintenance: !!project.is_maintenance,
                         is_template: !!project.is_template,
                         template_category: project.template_category ?? null,
+                        // Backups from before this setting have none.
+                        visibility:
+                            project.visibility === 'restricted'
+                                ? 'restricted'
+                                : 'area',
                         area_id: await resolve(
                             Area,
                             project.area_uid,
@@ -1286,6 +1292,7 @@ async function importOwnData(
                     habit_interval_days: task.habit_interval_days,
                     habit_time_of_day: task.habit_time_of_day,
                     habit_reminder_time: task.habit_reminder_time,
+                    habit_reminder_sent_on: task.habit_reminder_sent_on ?? null,
                     habit_strength: task.habit_strength || 0,
                     habit_color: task.habit_color,
                     assigned_to: mapPerson(task.assigned_to),
@@ -1398,6 +1405,8 @@ async function importOwnData(
                     content: note.content,
                     color: note.color,
                     background: note.background ?? null,
+                    pin_to_sidebar: !!note.pin_to_sidebar,
+                    public_inherit_style: note.public_inherit_style ?? true,
                     project_id: await resolve(
                         Project,
                         note.project_uid,
