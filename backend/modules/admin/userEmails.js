@@ -225,9 +225,13 @@ const EMAILS = [
             if (!last) {
                 return 'They have not made anything yet (see the empty account email)';
             }
-            const sent = await engagement.lastSent('comeBack', [user.id]);
+            // The next-morning email is that quiet spell's nudge too.
+            const sent = await engagement.lastSent(
+                ['comeBack', 'nextMorning'],
+                [user.id]
+            );
             return sent.has(user.id) && sent.get(user.id) >= last
-                ? 'Already sent; it goes out again once they have been active'
+                ? 'A come back or next-morning email already went out; it goes out again once they have been active'
                 : null;
         },
         vars: ({ user }) => engagement.comeBackVars(user),
