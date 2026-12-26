@@ -121,7 +121,7 @@ const SubscriptionRequired: React.FC = () => {
     };
     const onTrial = status?.reason === 'trial';
     const readOnly = !!status?.read_only;
-    const nextPrice = status?.pricing?.next;
+    const nextPrice = status?.pricing.next;
     const formatDate = (value?: string | null) =>
         value ? new Date(value).toLocaleDateString() : '';
 
