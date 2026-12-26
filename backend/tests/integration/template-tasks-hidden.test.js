@@ -94,6 +94,27 @@ describe('tasks inside a project template', () => {
         expect(await places[place]()).toEqual(before);
     });
 
+    it('do not appear in someday suggestions', async () => {
+        await agent.post('/api/task').send({
+            name: 'Launch someday',
+            project_id: project.id,
+            tags: [{ name: 'someday' }],
+        });
+        const suggested = async () => {
+            const { body } = await agent.get('/api/tasks/metrics');
+            return body.suggested_tasks.map((task) => task.id).sort();
+        };
+        const before = await suggested();
+        const original = await Task.findOne({
+            where: { name: 'Launch someday' },
+        });
+        expect(before).toContain(original.id);
+
+        await saveTemplate();
+
+        expect(await suggested()).toEqual(before);
+    });
+
     it('do not send due, deferred or reminder notices', async () => {
         const template = await saveTemplate();
         await Task.destroy({ where: { project_id: project.id } });

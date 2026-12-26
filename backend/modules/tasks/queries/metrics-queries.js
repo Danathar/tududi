@@ -7,6 +7,7 @@ const {
 } = require('../../../utils/timezone-utils');
 const { getTaskIncludeConfigLight } = require('./query-builders');
 const permissionsService = require('../../../services/permissionsService');
+const { notInTemplate } = require('../../../services/templateTasks');
 
 // Statuses that indicate a task is in the "today plan" (actively being worked on)
 // Used to exclude from overdue/due-today sections to avoid duplicates
@@ -487,7 +488,7 @@ async function fetchSomedayFallbackTasks(
             },
             parent_task_id: null,
             recurring_parent_id: null,
-            ...(scopeWhere ? { [Op.and]: [scopeWhere] } : {}),
+            [Op.and]: [notInTemplate(), ...(scopeWhere ? [scopeWhere] : [])],
         },
         include: getTaskIncludeConfigLight(),
         order: [
