@@ -20,15 +20,19 @@ jest.mock('../../../utils/projectsService', () => ({
 jest.mock('../../../utils/profileService', () => ({
     getInboxRecentlyCapturedExpanded: jest.fn(async () => false),
 }));
-jest.mock('react-i18next', () => ({
-    useTranslation: () => ({ t: (key: string) => key }),
-}));
-jest.mock('../../Shared/ToastContext', () => ({
-    useToast: () => ({
+// The mount effect depends on `t` and `showSuccessToast`, so both must keep
+// the same identity across renders, or every re-render restarts the polling.
+jest.mock('react-i18next', () => {
+    const translation = { t: (key: string) => key };
+    return { useTranslation: () => translation };
+});
+jest.mock('../../Shared/ToastContext', () => {
+    const toast = {
         showSuccessToast: jest.fn(),
         showErrorToast: jest.fn(),
-    }),
-}));
+    };
+    return { useToast: () => toast };
+});
 jest.mock('../InboxItemDetail', () => () => null);
 jest.mock('../QuickCaptureInput', () => () => null);
 jest.mock('../../Project/ProjectModal', () => () => null);
