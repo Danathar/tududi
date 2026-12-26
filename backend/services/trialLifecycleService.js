@@ -6,6 +6,7 @@ const entitlements = require('./entitlementsService');
 const { isAdmin } = require('./rolesService');
 const { logError, logInfo } = require('./logService');
 const { deliver } = require('./emailDeliveryService');
+const { upcomingPrice } = require('./pricingService');
 
 // The end of a Cloud trial that nobody paid for: reminders while it runs,
 // then a warning email a week before the account is deleted, and the
@@ -162,6 +163,9 @@ async function deleteExpiredTrials({ now = new Date() } = {}) {
 const TRIAL_REMINDER_DAYS = [3, 1];
 
 function trialReminderVars(daysLeft, endsOn) {
+    const rise = upcomingPrice();
+    // Loaded here so the billing module is only pulled in when an email is.
+    const billing = require('../modules/billing/service');
     const base = getConfig().frontendUrl.replace(/\/$/, '');
     return {
         daysLeft,
@@ -170,6 +174,12 @@ function trialReminderVars(daysLeft, endsOn) {
             ? (getConfig().hosted.trialReadOnlyDays ?? 30)
             : null,
         subscribeUrl: `${base}/subscription/new`,
+        // Only mention Team where it can be bought, as the plans page does.
+        teamAvailable: billing.purchasablePlans().some((p) => p.seats > 1),
+        priceRise: rise && {
+            ...rise,
+            currency: getConfig().pricing.currency,
+        },
     };
 }
 

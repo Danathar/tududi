@@ -7,6 +7,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Added
 
+- The Cloud plans page and the trial reminder email announce a decided price
+  rise until the day it starts, as the marketing page already does.
 - MCP apps that sign in with OAuth (claude.ai connectors, ChatGPT, the Claude
   apps) can now connect to tududi without an API key: tududi runs its own
   OAuth server, you approve the app on a consent page, and Profile > MCP
@@ -59,6 +61,9 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- The Cloud plans page and the trial reminder email say what the trial and Pro
+  include: the trial already has the AI assistant and one member, and Pro is
+  for one person.
 - The sign-in page can load its sign-in options again when your session has
   used up its request limit, instead of showing "Could not load the sign-in
   options". Hidden browser tabs also stop checking for new inbox items and
