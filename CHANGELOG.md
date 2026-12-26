@@ -59,6 +59,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- A project started from a template now begins on the day you choose in every
+  timezone, where the Americas got it a day early. Its tasks also keep their
+  due times, start dates, time estimates, subtask order and subtask tags.
+  Templates saved before this change have already lost those details; save
+  the project as a template again to get them back.
 - Restoring a backup now keeps a project's restricted setting, notes pinned to
   the sidebar, whether a note's public page shows its color and background, the
   day a habit reminder was last sent, and the created and updated dates of
