@@ -64,6 +64,11 @@ Notable changes to tududi. Versions match the git tags and the
 - The Cloud plans page and the trial reminder email say what the trial and Pro
   include: the trial already has the AI assistant and one member, and Pro is
   for one person.
+- The sign-in page can load its sign-in options again when your session has
+  used up its request limit, instead of showing "Could not load the sign-in
+  options". Hidden browser tabs also stop checking for new inbox items and
+  notifications, so many open tabs use up less of that limit. Ported from
+  upstream chrisvel/tududi#2205.
 - A project started from a template now begins on the day you choose in every
   timezone, where the Americas got it a day early. Its tasks also keep their
   due times, start dates, time estimates, subtask order and subtask tags.
