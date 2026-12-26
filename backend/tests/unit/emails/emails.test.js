@@ -44,6 +44,13 @@ const SAMPLES = {
         endsOn: new Date(Date.now() + 3 * DAY),
         readOnlyDays: 30,
         subscribeUrl: 'https://example.com/subscription/new',
+        teamAvailable: true,
+        priceRise: {
+            monthly: 7,
+            annual: 70,
+            currency: 'EUR',
+            from: new Date('2027-01-01T00:00:00Z'),
+        },
     },
     deletionWarning: {
         deleteOn: new Date(Date.now() + 7 * DAY),
@@ -148,6 +155,30 @@ describe('emails', () => {
         );
         expect(email.text).toContain('expires in 1 minute.');
         expect(email.text).toMatch(/Best regards,\nThe Tududi Team$/);
+    });
+
+    it('announces a price rise in the trial reminder only when one is coming', () => {
+        const render = (priceRise) =>
+            renderEmail('trialReminder', {
+                language: 'en',
+                ...SAMPLES.trialReminder,
+                priceRise,
+            }).text;
+        expect(render(SAMPLES.trialReminder.priceRise)).toContain(
+            'From January 1, 2027 the price per person goes to €7 a month or €70 a year.'
+        );
+        expect(render(null)).not.toContain('the price per person goes to');
+    });
+
+    it('mentions the Team plan in the trial reminder only where it is sold', () => {
+        const render = (teamAvailable) =>
+            renderEmail('trialReminder', {
+                language: 'en',
+                ...SAMPLES.trialReminder,
+                teamAvailable,
+            }).text;
+        expect(render(true)).toContain('A Team plan lets you add members');
+        expect(render(false)).not.toContain('A Team plan');
     });
 
     it('says what the trial includes only when there is one', () => {
