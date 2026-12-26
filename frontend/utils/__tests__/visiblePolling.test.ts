@@ -49,6 +49,20 @@ describe('startVisiblePolling', () => {
 
         jest.advanceTimersByTime(5000);
         expect(poll).not.toHaveBeenCalled();
+
+        const clearSpy = jest.spyOn(global, 'clearInterval');
+        stop();
+        expect(clearSpy).not.toHaveBeenCalled();
+        clearSpy.mockRestore();
+    });
+
+    it('keeps a single timer when shown while already polling', () => {
+        const poll = jest.fn();
+        const stop = startVisiblePolling(poll, 1000);
+
+        setHidden(false);
+        jest.advanceTimersByTime(1000);
+        expect(poll).toHaveBeenCalledTimes(2);
         stop();
     });
 
