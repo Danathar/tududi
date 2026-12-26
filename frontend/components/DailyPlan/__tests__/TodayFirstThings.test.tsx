@@ -1,5 +1,11 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+    render,
+    screen,
+    fireEvent,
+    waitFor,
+    act,
+} from '@testing-library/react';
 import '@testing-library/jest-dom';
 import TodayFirstThings from '../TodayFirstThings';
 import { analyzeInboxText } from '../../../utils/inboxService';
@@ -12,8 +18,19 @@ import {
 } from '../../../utils/dailyPlanService';
 
 let mockLanguage = 'en';
+// Shows the key each text is looked up by instead of its English fallback.
+let mockShowKeys = false;
 jest.mock('react-i18next', () => {
-    const t = (_key: string, fallback: string) => fallback;
+    const t = (
+        key: string,
+        fallback: string,
+        values?: Record<string, unknown>
+    ) =>
+        mockShowKeys
+            ? key
+            : fallback.replace(/{{(\w+)}}/g, (_m, name) =>
+                  String(values?.[name])
+              );
     return {
         useTranslation: () => ({ t, i18n: { language: mockLanguage } }),
     };
@@ -97,6 +114,7 @@ describe('TodayFirstThings', () => {
         mockProjects = [];
         mockAreas = [];
         mockLanguage = 'en';
+        mockShowKeys = false;
         (analyzeInboxText as jest.Mock).mockImplementation(
             async (text: string) => {
                 if (text === 'Call the dentist tomorrow') {
@@ -306,7 +324,17 @@ describe('TodayFirstThings', () => {
         expect(screen.getByTestId('first-things-input')).toHaveValue(
             'Thing 31\nThing 32'
         );
-        expect(screen.getByTestId('first-things-overflow')).toBeInTheDocument();
+        expect(screen.getByTestId('first-things-overflow')).toHaveTextContent(
+            'The list holds 30 things.'
+        );
+
+        // Nothing but spaces left in the box: there is nothing to warn about.
+        const input = screen.getByTestId('first-things-input');
+        fireEvent.change(input, { target: { value: '   ' } });
+        expect(
+            screen.queryByTestId('first-things-overflow')
+        ).not.toBeInTheDocument();
+        fireEvent.change(input, { target: { value: 'Thing 31\nThing 32' } });
 
         // Adding now would close the box with text still in it.
         fireEvent.click(screen.getByTestId('first-things-submit'));
@@ -318,6 +346,9 @@ describe('TodayFirstThings', () => {
         // With room made, the rest goes in and everything is added.
         const remove = screen.getAllByRole('button', { name: 'Remove' });
         fireEvent.click(remove[0]);
+        expect(
+            screen.queryByTestId('first-things-overflow')
+        ).not.toBeInTheDocument();
         fireEvent.click(remove[1]);
         fireEvent.click(screen.getByTestId('first-things-submit'));
 
@@ -331,10 +362,19 @@ describe('TodayFirstThings', () => {
     it('adds each line of a pasted list', async () => {
         render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
 
-        fireEvent.paste(screen.getByTestId('first-things-input'), {
-            clipboardData: { getData: () => 'One\nTwo\n\nThree' },
-        });
+        const allowed = fireEvent.paste(
+            screen.getByTestId('first-things-input'),
+            {
+                clipboardData: {
+                    getData: (format: string) =>
+                        format === 'text' ? '  One  \nTwo\n\nThree' : '',
+                },
+            }
+        );
 
+        // The browser must not also put the list in the box.
+        expect(allowed).toBe(false);
+        expect(analyzeInboxText).toHaveBeenCalledWith('One');
         expect(await screen.findByText('One')).toBeInTheDocument();
         expect(screen.getByText('Two')).toBeInTheDocument();
         expect(screen.getByText('Three')).toBeInTheDocument();
@@ -472,5 +512,311 @@ describe('TodayFirstThings', () => {
         render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
 
         expect(screen.getByTestId('first-things-submit')).toBeDisabled();
+    });
+
+    it('keeps the box clean while a first line is being typed', () => {
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+        const input = screen.getByTestId('first-things-input');
+        expect(input).toHaveAttribute('rows', '1');
+
+        fireEvent.change(input, { target: { value: 'Buy milk' } });
+
+        expect(
+            screen.queryByTestId('first-things-overflow')
+        ).not.toBeInTheDocument();
+        expect(
+            screen.queryByTestId('first-things-lines')
+        ).not.toBeInTheDocument();
+    });
+
+    it('grows the box with its text, up to four rows', () => {
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+        const input = screen.getByTestId('first-things-input');
+
+        fireEvent.change(input, { target: { value: 'One\nTwo' } });
+        expect(input).toHaveAttribute('rows', '2');
+
+        fireEvent.change(input, { target: { value: '1\n2\n3\n4\n5\n6' } });
+        expect(input).toHaveAttribute('rows', '4');
+    });
+
+    it('cannot be sent with only spaces in the box', () => {
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+
+        fireEvent.change(screen.getByTestId('first-things-input'), {
+            target: { value: '   ' },
+        });
+
+        expect(screen.getByTestId('first-things-submit')).toBeDisabled();
+    });
+
+    it('still makes the task when a line cannot be analyzed', async () => {
+        (analyzeInboxText as jest.Mock).mockRejectedValue(new Error('down'));
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Buy milk');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(createTask).toHaveBeenCalledWith({ name: 'Buy milk' });
+        expect(carryOverTasks).toHaveBeenCalledWith(TODAY, ['t1']);
+    });
+
+    it('copes with an analysis that leaves fields out', async () => {
+        (analyzeInboxText as jest.Mock).mockResolvedValue({});
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Buy milk');
+        await act(async () => {});
+
+        expect(screen.getByRole('listitem').textContent).toBe('Buy milk');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(createTask).toHaveBeenCalledWith({ name: 'Buy milk' });
+    });
+
+    it('analyzes a line once and adds no empty tag list', async () => {
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Buy milk');
+        await act(async () => {});
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(analyzeInboxText).toHaveBeenCalledTimes(1);
+        expect(createTask).toHaveBeenCalledWith({ name: 'Buy milk' });
+    });
+
+    it('creates the new project by name, as planned', async () => {
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Draft the budget +Work #money');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(createProject).toHaveBeenCalledWith({
+            name: 'Work',
+            status: 'planned',
+        });
+    });
+
+    it('starts the shared project list when there is none yet', async () => {
+        mockProjects = undefined as unknown as typeof mockProjects;
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Draft the budget +Work #money');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(mockProjects).toEqual([{ uid: 'p1', name: 'Work' }]);
+    });
+
+    it('passes over a listed project that has no name', async () => {
+        mockProjects = [{ uid: 'blank' } as { uid: string; name: string }];
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Draft the budget +Work #money');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(createTask).toHaveBeenCalledWith(
+            expect.objectContaining({ project_uid: 'p1' })
+        );
+    });
+
+    it('remembers a new project even if the shared list is reloaded', async () => {
+        (createTask as jest.Mock).mockRejectedValueOnce(
+            new Error('Network down')
+        );
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Draft the budget +Work #money');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+        await screen.findByRole('alert');
+        mockProjects = [];
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(createProject).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps areas apart whose names only match in capitals', async () => {
+        (analyzeInboxText as jest.Mock).mockImplementation(
+            async (text: string) =>
+                analysis(text, {
+                    parsed_area: { uid: null, name: text },
+                })
+        );
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Straße');
+        type('Strasse');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(createArea).toHaveBeenCalledTimes(2);
+    });
+
+    it('marks only the lines that already became tasks', async () => {
+        (createTask as jest.Mock)
+            .mockResolvedValueOnce({ uid: 't1' })
+            .mockRejectedValueOnce(new Error('Network down'));
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+
+        type('Buy milk');
+        type('Pay rent');
+        const icons = () =>
+            screen
+                .getAllByRole('listitem')
+                .map((item) => item.querySelector('svg'));
+        for (const icon of icons()) {
+            expect(icon).toHaveClass('text-gray-300');
+        }
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+        await screen.findByRole('alert');
+
+        const [made, waiting] = screen.getAllByRole('listitem');
+        expect(made.querySelector('button')).toBeNull();
+        expect(waiting.querySelector('button')).not.toBeNull();
+        expect(icons()[0]).toHaveClass('text-emerald-500');
+        expect(icons()[1]).toHaveClass('text-gray-300');
+    });
+
+    it('locks the box while it is adding', async () => {
+        let finish: (task: { uid: string }) => void = () => undefined;
+        (createTask as jest.Mock).mockReturnValue(
+            new Promise((resolve) => {
+                finish = resolve;
+            })
+        );
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Buy milk');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        const button = screen.getByTestId('first-things-submit');
+        expect(button).toHaveTextContent('Adding...');
+        expect(button).toBeDisabled();
+        expect(screen.getByTestId('first-things-input')).toBeDisabled();
+
+        await act(async () => finish({ uid: 't1' }));
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+    });
+
+    it('styles a chip for another day, the project and each tag', async () => {
+        (analyzeInboxText as jest.Mock).mockResolvedValue(
+            analysis('  Call  ', {
+                parsed_due_date: '2026-12-27T09:00:00',
+                parsed_projects: ['Work'],
+                parsed_tags: ['money'],
+            })
+        );
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+
+        type('Call');
+
+        const day = await screen.findByTitle(
+            'Stays off today: it is for another day'
+        );
+        expect(day).toHaveTextContent('27');
+        expect(day).toHaveClass('rounded-full', 'bg-amber-50');
+        expect(screen.getByText('Work')).toHaveClass(
+            'rounded-full',
+            'bg-blue-50'
+        );
+        expect(screen.getByText('#money')).toHaveClass(
+            'rounded-full',
+            'bg-gray-200/70'
+        );
+        expect(
+            screen.getByRole('listitem').querySelector('p')?.textContent
+        ).toBe('Call');
+    });
+
+    it('shows a chip row only for a line that has something to show', async () => {
+        (analyzeInboxText as jest.Mock).mockImplementation(
+            async (text: string) =>
+                analysis(text, {
+                    parsed_tags: text === 'Tagged' ? ['money'] : [],
+                })
+        );
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+
+        type('Plain');
+        type('Tagged');
+        await screen.findByText('#money');
+
+        const [plain, tagged] = screen
+            .getAllByRole('listitem')
+            .map((item) => item.querySelector('p')?.parentElement);
+        expect(plain?.children).toHaveLength(1);
+        expect(tagged?.children).toHaveLength(2);
+        expect(tagged?.children[1].children).toHaveLength(1);
+    });
+
+    it('looks every text up by its own translation key', async () => {
+        mockShowKeys = true;
+        (createTask as jest.Mock).mockRejectedValueOnce('offline');
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+        const key = (name: string) => `dailyPlan.firstThings.${name}`;
+        const input = screen.getByTestId('first-things-input');
+        const button = screen.getByTestId('first-things-submit');
+
+        for (const name of ['kicker', 'title', 'subtitle', 'hintSyntax']) {
+            expect(screen.getByText(key(name))).toBeInTheDocument();
+        }
+        expect(input).toHaveAttribute('aria-label', key('inputLabel'));
+        expect(button).toHaveTextContent(key('submit'));
+        for (const name of ['promptWork', 'promptHome', 'promptPutOff']) {
+            expect(input).toHaveAttribute('placeholder', key(name));
+            type('Call the dentist tomorrow');
+        }
+        expect(input).toHaveAttribute('placeholder', key('placeholderMore'));
+        expect(await screen.findAllByTitle(key('notToday'))).toHaveLength(3);
+        expect(
+            screen.getAllByRole('button', { name: key('remove') })
+        ).toHaveLength(3);
+
+        fireEvent.click(button);
+        expect(button).toHaveTextContent(key('adding'));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            key('error')
+        );
+
+        fireEvent.paste(input, {
+            clipboardData: { getData: () => 'x\n'.repeat(31) },
+        });
+        expect(screen.getByTestId('first-things-overflow')).toHaveTextContent(
+            key('listFull')
+        );
+    });
+
+    it('says what the box is for in plain words', () => {
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+
+        for (const text of [
+            'A fresh start',
+            "What's on your mind?",
+            'Write one thing per line and press Enter after each. They go on your plan for today, and you can sort them out later.',
+            'Try "Call the dentist tomorrow #home" or "Draft the budget +Work".',
+        ]) {
+            expect(screen.getByText(text)).toBeInTheDocument();
+        }
+        expect(screen.getByTestId('first-things-input')).toHaveAttribute(
+            'aria-label',
+            'Something on your mind'
+        );
+        expect(screen.getByTestId('first-things-submit')).toHaveTextContent(
+            'Add to today'
+        );
     });
 });

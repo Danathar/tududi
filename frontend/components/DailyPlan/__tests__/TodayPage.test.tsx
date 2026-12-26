@@ -13,7 +13,10 @@ import {
     fetchDailyPlan,
     fetchPlanCandidates,
     saveDailyPlanItems,
+    carryOverTasks,
+    startDailyPlan,
 } from '../../../utils/dailyPlanService';
+import { createTask } from '../../../utils/tasksService';
 import {
     fetchCalendarEvents,
     fetchCalendarFeeds,
@@ -100,6 +103,12 @@ jest.mock('../../../utils/dateUtils', () => ({
 
 jest.mock('../../../utils/tasksService', () => ({
     toggleTaskCompletion: jest.fn(),
+    createTask: jest.fn(),
+}));
+
+jest.mock('../../../utils/inboxService', () => ({
+    ...jest.requireActual('../../../utils/inboxService'),
+    analyzeInboxText: jest.fn().mockResolvedValue(null),
 }));
 
 jest.mock('../../../utils/dailyPlanService', () => ({
@@ -107,6 +116,8 @@ jest.mock('../../../utils/dailyPlanService', () => ({
     fetchDailyPlan: jest.fn(),
     fetchPlanCandidates: jest.fn(),
     saveDailyPlanItems: jest.fn(),
+    carryOverTasks: jest.fn(),
+    startDailyPlan: jest.fn(),
 }));
 
 jest.mock('../../../utils/calendarFeedsService', () => ({
@@ -628,6 +639,101 @@ describe('TodayPage', () => {
             );
         }
     );
+
+    const newAccount = { date: '2026-09-24', has_tasks: false, plan: null };
+
+    it('loads the day again each time the first-things box is done', async () => {
+        (fetchDailyPlan as jest.Mock).mockResolvedValue(newAccount);
+        (createTask as jest.Mock).mockResolvedValue({ uid: 't1' });
+        (carryOverTasks as jest.Mock).mockResolvedValue({});
+        (startDailyPlan as jest.Mock).mockResolvedValue({});
+        render(<TodayPage />);
+
+        for (const loads of [2, 3]) {
+            fireEvent.change(await screen.findByTestId('first-things-input'), {
+                target: { value: `Thing ${loads}` },
+            });
+            fireEvent.click(screen.getByTestId('first-things-submit'));
+            await waitFor(() =>
+                expect(fetchDailyPlan).toHaveBeenCalledTimes(loads)
+            );
+            await waitFor(() =>
+                expect(
+                    screen.getByTestId('first-things-input')
+                ).not.toBeDisabled()
+            );
+        }
+    });
+
+    it('loads the day again for every capture that holds a task', async () => {
+        (fetchDailyPlan as jest.Mock).mockResolvedValue(newAccount);
+        render(<TodayPage />);
+        await screen.findByTestId('today-first-things');
+
+        for (const loads of [2, 3]) {
+            act(() => {
+                emitCaptureSaved({
+                    scope: null,
+                    items: [
+                        { target: 'inbox' } as any,
+                        { target: 'task' } as any,
+                    ],
+                    undone: false,
+                });
+            });
+            await waitFor(() =>
+                expect(fetchDailyPlan).toHaveBeenCalledTimes(loads)
+            );
+        }
+    });
+
+    it('does not reload for a capture once the account has tasks', async () => {
+        (fetchDailyPlan as jest.Mock).mockResolvedValue({
+            ...newAccount,
+            has_tasks: true,
+        });
+        render(<TodayPage />);
+        await screen.findByTestId('today-unplanned');
+
+        await act(async () => {
+            emitCaptureSaved({
+                scope: null,
+                items: [{ target: 'task' } as any],
+                undone: false,
+            });
+        });
+
+        expect(fetchDailyPlan).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a draft plan in view for an account with no tasks of its own', async () => {
+        (fetchDailyPlan as jest.Mock).mockResolvedValue({
+            ...newAccount,
+            plan: {
+                uid: 'p',
+                date: '2026-09-24',
+                started_at: null,
+                items: [
+                    {
+                        task_uid: 'shared',
+                        position: 0,
+                        start_minute: null,
+                        duration_minutes: 30,
+                        task: { uid: 'shared', name: 'Shared', status: 0 },
+                    },
+                ],
+            },
+        });
+
+        render(<TodayPage />);
+
+        expect(
+            await screen.findByText('Continue planning')
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByTestId('today-first-things')
+        ).not.toBeInTheDocument();
+    });
 });
 
 describe('DurationChips', () => {

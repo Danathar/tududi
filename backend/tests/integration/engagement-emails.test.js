@@ -175,6 +175,22 @@ describe('Engagement emails', () => {
             ).toContain(user.id);
         });
 
+        it('goes on the seventh quiet day to the millisecond', async () => {
+            const user = await createTestUser({
+                email: uniqueEmail('seventh'),
+            });
+            await Task.create({ name: 'Started', user_id: user.id });
+            const last = (await engagement.lastActivity([user.id])).get(
+                user.id
+            );
+
+            expect(
+                await engagement.nudgeQuietAccounts({
+                    now: new Date(last.getTime() + engagement.QUIET_DAYS * DAY),
+                })
+            ).toContain(user.id);
+        });
+
         it("leaves a trial alone within the trial reminders' days of its end", async () => {
             const user = await createTestUser({ email: uniqueEmail('ending') });
             await entitlements.startTrial(user.id);

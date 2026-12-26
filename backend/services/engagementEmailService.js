@@ -216,7 +216,6 @@ async function runningTrialEnds(userIds, now) {
             user_id: userIds,
             trial_ends_at: { [Op.gt]: now },
         }),
-        raw: true,
     });
     return new Map(accounts.map((a) => [a.user_id, new Date(a.trial_ends_at)]));
 }

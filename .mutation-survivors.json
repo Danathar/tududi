@@ -259,6 +259,83 @@
             "original": "git(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd)\n        .trim()",
             "replacement": "git(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd)",
             "reason": "Equivalent: the only whitespace the trim removes is the newline after the last parent, and the next step splits on single spaces, so the count of parents the check compares with 3 is the same either way."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "ConditionalExpression",
+            "original": "resolved?.parsed_area",
+            "replacement": "true",
+            "reason": "Equivalent: resolveArea only reaches this with an analysis that names an area without a uid, and ensureAnalysisArea then either throws or returns that analysis with a parsed_area."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "OptionalChaining",
+            "original": "resolved?.parsed_area",
+            "replacement": "resolved.parsed_area",
+            "reason": "Equivalent: ensureAnalysisArea returns null only when given null, and resolveArea has already returned in that case."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "ConditionalExpression",
+            "original": "added.length > 0",
+            "replacement": "true",
+            "reason": "Equivalent: with nothing added, appending an empty list leaves the same lines and there is nothing to analyze."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "EqualityOperator",
+            "original": "added.length > 0",
+            "replacement": "added.length >= 0",
+            "reason": "Equivalent: with nothing added, appending an empty list leaves the same lines and there is nothing to analyze."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "UpdateOperator",
+            "original": "nextId.current++",
+            "replacement": "nextId.current--",
+            "reason": "Equivalent: line ids only have to be unique, and counting down gives unique ids too."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "ConditionalExpression",
+            "original": "busy",
+            "replacement": "false",
+            "reason": "Equivalent: the only caller is the submit button, which is disabled while busy, so the guard is never reached with busy true."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "ConditionalExpression",
+            "original": "current.length === 0",
+            "replacement": "false",
+            "reason": "Equivalent: the button is disabled unless there is a line or some text in the box, and any such text adds a line or stops at the overflow return."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "ArrowFunction",
+            "original": "() => null",
+            "replacement": "() => undefined",
+            "reason": "Equivalent: a failed analysis is only tested for being falsy, so undefined behaves like null."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "OptionalChaining",
+            "original": "useStore\n                                .getState()\n                                .projectsStore?.projects",
+            "replacement": "useStore.getState().projectsStore.projects",
+            "reason": "Equivalent: the app store always has projectsStore; only its projects list can be missing."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayFirstThings.tsx",
+            "mutator": "ConditionalExpression",
+            "original": "uid",
+            "replacement": "true",
+            "reason": "Equivalent: uid is a non-empty string or null, and a stored null reads back the same as no entry."
+        },
+        {
+            "file": "frontend/components/DailyPlan/TodayPage.tsx",
+            "mutator": "ArithmeticOperator",
+            "original": "key + 1",
+            "replacement": "key - 1",
+            "reason": "Equivalent: reloadKey is only watched for changing, so counting down reloads the day the same way."
         }
     ]
 }
