@@ -57,6 +57,28 @@ describe('CalDAV Basic auth hardening', () => {
         expect(res.status).toBe(403);
     });
 
+    it('records when a calendar app last signed in as the user', async () => {
+        const user = await createTestUser({
+            email: `caldav_seen_${Date.now()}@example.com`,
+        });
+        const lastSeen = async () =>
+            (await User.findByPk(user.id, { attributes: ['last_seen_at'] }))
+                .last_seen_at;
+        expect(await lastSeen()).toBeNull();
+
+        await request(app)
+            .propfind(`/caldav/${user.email}/`)
+            .set('Authorization', basic(user.email, 'password123'))
+            .set('Content-Type', 'application/xml')
+            .send('<?xml version="1.0"?><D:propfind xmlns:D="DAV:"/>');
+
+        // Written without holding up the request.
+        for (let i = 0; i < 50 && !(await lastSeen()); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(await lastSeen()).not.toBeNull();
+    });
+
     describe('when password login is disabled', () => {
         let originalEnv;
 

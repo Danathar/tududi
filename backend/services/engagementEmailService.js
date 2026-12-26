@@ -27,6 +27,12 @@ const EMPTY_UNTIL_DAYS = 14;
 const QUIET_DAYS = 7;
 const QUIET_UNTIL_DAYS = 30;
 
+// A 7-day trial is over (and the account read-only) before seven quiet
+// days pass, so a running trial gets the come back email after
+// TRIAL_QUIET_DAYS instead, but only while more days are left than the
+// first trial reminder's (3), so the two never go out together.
+const TRIAL_QUIET_DAYS = 2;
+
 function models() {
     return require('../models');
 }
@@ -199,12 +205,35 @@ async function nudgeEmptyAccounts({ now = new Date() } = {}) {
     return sendEach(empty, (user) => sendEmptyAccount(user), 'empty account');
 }
 
-// Owners whose last activity was QUIET_DAYS to QUIET_UNTIL_DAYS ago and who
-// have not had this email since.
+// When each running, never-paid trial among `userIds` ends, as a Map of id
+// to Date.
+async function runningTrialEnds(userIds, now) {
+    if (!userIds.length) return new Map();
+    const { unpaidTrialWhere } = require('./trialLifecycleService');
+    const accounts = await models().BillingAccount.findAll({
+        attributes: ['user_id', 'trial_ends_at'],
+        where: unpaidTrialWhere({
+            user_id: userIds,
+            trial_ends_at: { [Op.gt]: now },
+        }),
+        raw: true,
+    });
+    return new Map(accounts.map((a) => [a.user_id, new Date(a.trial_ends_at)]));
+}
+
+// Owners whose last activity was QUIET_DAYS (TRIAL_QUIET_DAYS on a running
+// trial) to QUIET_UNTIL_DAYS ago and who have not had this email since. A
+// trial within the trial reminders' days of its end gets none: the
+// reminders go out then.
 async function nudgeQuietAccounts({ now = new Date() } = {}) {
     if (!isOn()) return [];
     const from = new Date(now.getTime() - QUIET_UNTIL_DAYS * DAY_MS);
-    const to = new Date(now.getTime() - QUIET_DAYS * DAY_MS);
+    const to = new Date(now.getTime() - TRIAL_QUIET_DAYS * DAY_MS);
+    const longQuiet = new Date(now.getTime() - QUIET_DAYS * DAY_MS);
+    const { TRIAL_REMINDER_DAYS } = require('./trialLifecycleService');
+    const remindersFrom = new Date(
+        now.getTime() + Math.max(...TRIAL_REMINDER_DAYS) * DAY_MS
+    );
 
     const active = await lastActivity();
     const quietIds = [...active]
@@ -212,7 +241,7 @@ async function nudgeQuietAccounts({ now = new Date() } = {}) {
         .map(([id]) => id);
     if (!quietIds.length) return [];
 
-    const [users, sent] = await Promise.all([
+    const [users, sent, trialEnds] = await Promise.all([
         models().User.findAll({
             attributes: USER_FIELDS,
             where: {
@@ -223,10 +252,18 @@ async function nudgeQuietAccounts({ now = new Date() } = {}) {
             },
         }),
         lastSent('comeBack', quietIds),
+        runningTrialEnds(quietIds, now),
     ]);
     const due = users.filter((u) => {
+        const last = active.get(u.id);
+        const trialEnd = trialEnds.get(u.id);
+        if (trialEnd) {
+            if (trialEnd <= remindersFrom) return false;
+        } else if (last > longQuiet) {
+            return false;
+        }
         const at = sent.get(u.id);
-        return !at || at < active.get(u.id);
+        return !at || at < last;
     });
     return sendEach(due, (user) => sendComeBack(user), 'come back');
 }
@@ -234,6 +271,7 @@ async function nudgeQuietAccounts({ now = new Date() } = {}) {
 module.exports = {
     EMPTY_AFTER_DAYS,
     QUIET_DAYS,
+    TRIAL_QUIET_DAYS,
     lastActivity,
     lastSent,
     whyNot,

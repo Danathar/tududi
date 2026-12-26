@@ -1,8 +1,9 @@
-const { EmailDelivery, Role, Task } = require('../../models');
+const { BillingAccount, EmailDelivery, Role, Task } = require('../../models');
 const { getConfig } = require('../../config/config');
 const entitlements = require('../../services/entitlementsService');
 const emailService = require('../../services/emailService');
 const engagement = require('../../services/engagementEmailService');
+const lifecycle = require('../../services/trialLifecycleService');
 const { createTestUser } = require('../helpers/testUtils');
 
 jest.mock('../../services/emailService', () => ({
@@ -16,6 +17,9 @@ const DAY = 24 * 60 * 60 * 1000;
 const inDays = (n) => new Date(Date.now() + n * DAY);
 let seq = 0;
 const uniqueEmail = (p) => `${p}_${Date.now()}_${seq++}@example.com`;
+
+const deliveries = (user, email) =>
+    EmailDelivery.count({ where: { user_id: user.id, email } });
 
 const sentTo = (user) =>
     emailService.sendEmail.mock.calls
@@ -136,6 +140,85 @@ describe('Engagement emails', () => {
             expect(
                 await engagement.nudgeQuietAccounts({ now: inDays(18) })
             ).toContain(user.id);
+        });
+
+        it('reaches a trial after two quiet days, while it still runs', async () => {
+            const user = await createTestUser({ email: uniqueEmail('trialq') });
+            await entitlements.startTrial(user.id);
+            entitlements.invalidate(user.id);
+            await Task.create({ name: 'Started', user_id: user.id });
+
+            expect(
+                await engagement.nudgeQuietAccounts({ now: inDays(1) })
+            ).not.toContain(user.id);
+            expect(
+                await engagement.nudgeQuietAccounts({ now: inDays(2.5) })
+            ).toContain(user.id);
+            expect(
+                await engagement.nudgeQuietAccounts({ now: inDays(3.5) })
+            ).not.toContain(user.id);
+            expect(await deliveries(user, 'comeBack')).toBe(1);
+        });
+
+        it('keeps seven quiet days for an account that is not on a trial', async () => {
+            const user = await createTestUser({ email: uniqueEmail('paid') });
+            await Task.create({ name: 'Started', user_id: user.id });
+
+            expect(
+                await engagement.nudgeQuietAccounts({ now: inDays(2.5) })
+            ).not.toContain(user.id);
+            expect(
+                await engagement.nudgeQuietAccounts({ now: inDays(6.5) })
+            ).not.toContain(user.id);
+            expect(
+                await engagement.nudgeQuietAccounts({ now: inDays(7.5) })
+            ).toContain(user.id);
+        });
+
+        it("leaves a trial alone within the trial reminders' days of its end", async () => {
+            const user = await createTestUser({ email: uniqueEmail('ending') });
+            await entitlements.startTrial(user.id);
+            entitlements.invalidate(user.id);
+            await Task.create({ name: 'Started', user_id: user.id });
+
+            // Four and a half days in, the 7-day trial has 2.5 days left.
+            expect(
+                await engagement.nudgeQuietAccounts({ now: inDays(4.5) })
+            ).not.toContain(user.id);
+
+            // A longer trial, quiet for a week but ending in two days.
+            await BillingAccount.update(
+                { trial_ends_at: inDays(10) },
+                { where: { user_id: user.id } }
+            );
+            expect(
+                await engagement.nudgeQuietAccounts({ now: inDays(8) })
+            ).not.toContain(user.id);
+        });
+
+        it('never shares a day with a trial reminder', async () => {
+            const user = await createTestUser({ email: uniqueEmail('daily') });
+            await entitlements.startTrial(user.id);
+            entitlements.invalidate(user.id);
+            // Two quiet days are up at the run that sends the 3-day reminder.
+            await Task.create({
+                name: 'Started',
+                user_id: user.id,
+                created_at: inDays(2.4),
+            });
+
+            // The daily job over the whole trial, a run every 24 hours.
+            const perRun = [];
+            for (let day = 0.5; day < 7; day++) {
+                emailService.sendEmail.mockClear();
+                await lifecycle.runAccountLifecycle({ now: inDays(day) });
+                perRun.push(sentTo(user).length);
+            }
+
+            // Only the 3-day and the last-day reminders.
+            expect(perRun).toEqual([0, 0, 0, 0, 1, 0, 1]);
+            expect(await deliveries(user, 'trialReminder')).toBe(2);
+            expect(await deliveries(user, 'comeBack')).toBe(0);
         });
 
         it('leaves alone accounts quiet for over a month', async () => {
