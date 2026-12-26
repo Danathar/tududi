@@ -59,6 +59,16 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- The sign-in page can load its sign-in options again when your session has
+  used up its request limit, instead of showing "Could not load the sign-in
+  options". Hidden browser tabs also stop checking for new inbox items and
+  notifications, so many open tabs use up less of that limit. Ported from
+  upstream chrisvel/tududi#2205.
+- A project started from a template now begins on the day you choose in every
+  timezone, where the Americas got it a day early. Its tasks also keep their
+  due times, start dates, time estimates, subtask order and subtask tags.
+  Templates saved before this change have already lost those details; save
+  the project as a template again to get them back.
 - Restoring a backup now keeps a project's restricted setting, notes pinned to
   the sidebar, whether a note's public page shows its color and background, the
   day a habit reminder was last sent, and the created and updated dates of
