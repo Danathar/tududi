@@ -31,7 +31,9 @@ jest.mock('../../../utils/billingService', () => ({
 
 const intervals = { month: true, year: true };
 
-const setup = (next: unknown) => {
+const teamPlan = { key: 'team_3', seats: 3, intervals };
+
+const setup = (next: unknown, teamPlans = [teamPlan]) => {
     (fetchBillingStatus as jest.Mock).mockResolvedValue({
         reason: 'trial',
         active: true,
@@ -42,7 +44,7 @@ const setup = (next: unknown) => {
         intervals,
         plans_available: [
             { key: 'pro', seats: 1, intervals },
-            { key: 'team_3', seats: 3, intervals },
+            ...teamPlans,
         ],
     });
     (fetchBillingCatalog as jest.Mock).mockResolvedValue({
@@ -77,6 +79,24 @@ describe('SubscriptionRequired', () => {
             target: { value: 'team_3' },
         });
         expect(screen.queryByTestId('subscription-pro-seats')).toBeNull();
+    });
+
+    it('explains why a member cannot be added on Pro', async () => {
+        window.history.pushState({}, '', '?feature=members');
+        mockT.mockClear();
+        try {
+            // No Team plan on sale, so only the locked feature says this.
+            setup(null, []);
+            expect(
+                await screen.findByText(/Pro is for one person/)
+            ).toHaveTextContent('A Team plan lets you add members');
+            expect(mockT).toHaveBeenCalledWith(
+                'billing.membersNeedTeam',
+                expect.any(String)
+            );
+        } finally {
+            window.history.pushState({}, '', '/');
+        }
     });
 
     it('announces a coming price rise', async () => {

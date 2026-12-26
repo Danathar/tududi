@@ -443,6 +443,7 @@ describe('Landing page', () => {
             const started = await request(app)
                 .get('/cloud')
                 .set('Host', 'tududi.com');
+            expect(started.status).toBe(200);
             expect(started.text).not.toContain('the price per person goes to');
         } finally {
             config.landing.pricing.next = next;

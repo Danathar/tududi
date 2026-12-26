@@ -215,6 +215,27 @@ describe('Admin user emails', () => {
             }
         });
 
+        it('mentions Team in the reminder only where a Team plan is sold', () => {
+            const { prices } = config.hosted.stripe;
+            const teamAvailable = () =>
+                lifecycle.trialReminderVars(3, new Date(Date.now() + 3 * DAY))
+                    .teamAvailable;
+            try {
+                config.hosted.stripe.prices = {
+                    proMonthly: 'price_month',
+                    team: {},
+                };
+                expect(teamAvailable()).toBe(false);
+
+                config.hosted.stripe.prices.team = {
+                    team_3: { year: 'price_team3_year' },
+                };
+                expect(teamAvailable()).toBe(true);
+            } finally {
+                config.hosted.stripe.prices = prices;
+            }
+        });
+
         it('offers the empty account email until they make something, then the come back one', async () => {
             const user = await createTestUser({ email: uniqueEmail('new') });
             await entitlements.startTrial(user.id);
