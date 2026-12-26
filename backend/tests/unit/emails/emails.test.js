@@ -44,6 +44,7 @@ const SAMPLES = {
         endsOn: new Date(Date.now() + 3 * DAY),
         readOnlyDays: 30,
         subscribeUrl: 'https://example.com/subscription/new',
+        teamAvailable: true,
         priceRise: {
             monthly: 7,
             annual: 70,
@@ -167,6 +168,17 @@ describe('emails', () => {
             'From January 1, 2027 the price per person goes to €7 a month or €70 a year.'
         );
         expect(render(null)).not.toContain('the price per person goes to');
+    });
+
+    it('mentions the Team plan in the trial reminder only where it is sold', () => {
+        const render = (teamAvailable) =>
+            renderEmail('trialReminder', {
+                language: 'en',
+                ...SAMPLES.trialReminder,
+                teamAvailable,
+            }).text;
+        expect(render(true)).toContain('A Team plan lets you add members');
+        expect(render(false)).not.toContain('A Team plan');
     });
 
     it('says what the trial includes only when there is one', () => {

@@ -5,9 +5,17 @@
 // is sold (the account turns read-only, then is deleted) and null where an
 // ended trial becomes a free account. `priceRise` is a decided price rise
 // that has not started yet ({ monthly, annual, from, currency }), or null.
+// `teamAvailable` is true where a Team plan can be bought.
 module.exports = (
     { t, formatDate, formatMoney },
-    { daysLeft, endsOn, readOnlyDays, subscribeUrl, priceRise }
+    {
+        daysLeft,
+        endsOn,
+        readOnlyDays,
+        subscribeUrl,
+        priceRise,
+        teamAvailable,
+    }
 ) => {
     const date = formatDate(endsOn);
     const tomorrow = daysLeft === 1;
@@ -32,7 +40,7 @@ module.exports = (
                         : t('trialReminder.afterFree'),
                 ].join(' '),
             },
-            { p: t('trialReminder.team') },
+            ...(teamAvailable ? [{ p: t('trialReminder.team') }] : []),
             ...(priceRise
                 ? [
                       {

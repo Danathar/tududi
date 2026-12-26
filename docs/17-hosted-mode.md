@@ -90,6 +90,8 @@ someone who signed up only to misuse them.
   (or `TUDUDI_PRICING_JSON`) names a later day, the marketing page, the
   subscription page and the reminder emails all quote the new price and that
   subscribing first keeps today's (`services/pricingService.js`).
+  `TUDUDI_PRICING_JSON` is merged over the built-in values, so a site that
+  sets its own prices and has no rise planned must include `"next":null`.
 - **Then read-only.** With `TUDUDI_REQUIRE_SUBSCRIPTION`, an ended, never-paid
   trial can still `GET` everything (and export) for
   `TUDUDI_TRIAL_READ_ONLY_DAYS`; writes answer `402 TRIAL_ENDED`.

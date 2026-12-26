@@ -188,6 +188,33 @@ describe('Admin user emails', () => {
             expect(await lifecycle.remindEndingTrials()).toEqual([]);
         });
 
+        it('puts a coming price rise, and only a coming one, in the reminder', () => {
+            const { next } = config.pricing;
+            const endsOn = new Date(Date.now() + 3 * DAY);
+            try {
+                config.pricing.next = {
+                    monthly: 9,
+                    annual: 90,
+                    from: '2999-01-01',
+                };
+                expect(
+                    lifecycle.trialReminderVars(3, endsOn).priceRise
+                ).toEqual({
+                    monthly: 9,
+                    annual: 90,
+                    from: new Date('2999-01-01T00:00:00Z'),
+                    currency: config.pricing.currency,
+                });
+
+                config.pricing.next = { ...next, from: '2000-01-01' };
+                expect(
+                    lifecycle.trialReminderVars(3, endsOn).priceRise
+                ).toBeNull();
+            } finally {
+                config.pricing.next = next;
+            }
+        });
+
         it('offers the empty account email until they make something, then the come back one', async () => {
             const user = await createTestUser({ email: uniqueEmail('new') });
             await entitlements.startTrial(user.id);
