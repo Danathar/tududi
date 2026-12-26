@@ -59,8 +59,8 @@ files, git options that read or write arbitrary files (`--output`,
 `--no-index`, `-O`, `--shallow-file`, `format-patch -o`) or run a program (`--ext-diff`, `fetch --upload-pack`), and
 git pagers, external diffs, config keys that run programs, and `-c` keys
 that switch off the `safe.*` setting in `.claude/settings.json`. It checks a
-script handed to a shell (`bash -c`, fish's `--command`, or a heredoc or
-`echo` text fed to it on stdin) as a command of its own. It also refuses git,
+script handed to a shell (`bash -c`, fish's `--command`, or a heredoc, `echo`
+or `printf` text fed to it on stdin) as a command of its own. It also refuses git,
 node, npm or a shell run through `xargs`, which appends arguments read at run
 time that none of those checks can see, and git,
 gh, node, npm or a shell anywhere behind `flock`, `watch`, `taskset`, `chrt`,

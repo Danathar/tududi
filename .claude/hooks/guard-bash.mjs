@@ -1489,8 +1489,9 @@ function leavingState(w, n, state) {
  * script (`systemd-run --pipe bash <<< '...'`, `echo '...' | prlimit sh`).
  */
 function carryInput(from, to) {
-    const { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets, numericOuts } = from;
-    return Object.assign(to, { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets, numericOuts, outs: from.outs ?? [] });
+    const { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody, inputTargets, numericOuts } = from;
+    const carried = { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody, inputTargets, numericOuts };
+    return Object.assign(to, carried, { outs: from.outs ?? [] });
 }
 
 /**
@@ -1888,13 +1889,123 @@ function blockAfterDirectoryChange(cmd, state) {
     );
 }
 
+// The most text one `printf` may print into a shell. Its format repeats for the
+// remaining arguments, so a short command can print more than Node can hold,
+// and a hook that dies lets the command run.
+const MAX_PRINTED = 65536;
+
+/**
+ * The index in `w`, whose first word is a wrapper, of the command it runs, or -1.
+ * wrapperTarget() reads a -v anywhere in `command ...` as the lookup form, so
+ * `command -p printf -v HOME 1` looked like a lookup. Only command's own
+ * leading options decide; its target is the first word after them.
+ */
+function wrappedIndex(cmd, w) {
+    const idx = cmd === 'sudo' ? sudoTarget(w) : wrapperTarget(w);
+    if (cmd !== 'command' || idx !== -1) return idx;
+    let k = 1;
+    while (k < w.length && /^-[a-zA-Z]+$/.test(w[k]) && !/[vV]/.test(w[k])) k++;
+    if (w[k] === '--') k++;
+    else if (/^-[a-zA-Z]+$/.test(w[k] ?? '')) return -1; // `command -v NAME` is a lookup
+    return k < w.length ? k : -1;
+}
+
+/**
+ * A segment without the assignments, reserved words and wrappers in front of
+ * its command: `{ FOO=1 command echo x` is read as `echo x`.
+ */
+function barePrinter(words) {
+    let w = words.slice();
+    for (;;) {
+        spend();
+        while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]) || w[0] === 'coproc')) w.shift();
+        const cmd = basename(w[0] ?? '');
+        if (!WRAPPERS.has(cmd)) return w;
+        if (cmd !== 'sudo') w = expandWrapperOptions(cmd, w);
+        const idx = wrappedIndex(cmd, w);
+        if (idx < 1) return [];
+        w = w.slice(idx);
+    }
+}
+
+// A `)`, any redirections of the subshell, then a pipe (not `||`). The target is
+// taken whole (lookahead and \1): if it could give digits back to the next \d*,
+// `)>11>11...` with no pipe would backtrack exponentially, past any spend().
+const PIPED_PAREN = /\)(?:\s*\d*(?:>&|&>|>>?|<)\s*(?=([^\s|;&()<>]+))\1)*\s*\|(?!\|)/;
+
+/**
+ * The segments whose output the shell segment `words` may read through a pipe.
+ * When one of them closes a group (`{ ...; }`, `if ...; fi`, `done`), every
+ * earlier segment in the line is one too: where the group began is not tracked,
+ * as in spreadGroupRedirects(). The reader records no pipe after a `)`, so a
+ * line that pipes one reads every segment.
+ */
+function pipeFeeders({ pipedFrom, subshellLine }) {
+    const feeders = new Set(subshellLine);
+    let groupEnd = 0;
+    let line;
+    for (let p = pipedFrom; p; p = p.pipedFrom) {
+        spend();
+        feeders.add(p);
+        if (p.line && p.at > groupEnd) ({ line, at: groupEnd } = p);
+    }
+    for (let k = 0; k < groupEnd; k++) feeders.add(line[k]);
+    return [...feeders];
+}
+
+/** Note on each segment what pipeFeeders() needs to know about its line. */
+function markPipedGroups(command, segments) {
+    const subshellPiped = PIPED_PAREN.test(command.replace(/\\\n/g, ''));
+    segments.forEach((words, at) => {
+        if (words.every((w) => GROUP_CLOSERS.has(w))) Object.assign(words, { line: segments, at });
+        if (subshellPiped) words.subshellLine = segments;
+    });
+}
+
+/**
+ * The text a literal `echo` or `printf` segment prints, for a shell it is piped
+ * into. `echo` keeps every word after its own leading -n/-e/-E, since a later
+ * one is an option of the printed command. `printf` is read twice: its
+ * arguments alone, and its format with each conversion replaced by the next
+ * argument, the format repeating while arguments remain, as the shell does it.
+ */
+function printedTexts(segment) {
+    const words = barePrinter(segment);
+    const name = basename(words[0] ?? '');
+    const rest = words.slice(1);
+    const lineBreaks = (text) => text.replace(/\\n/g, '\n');
+    if (name === 'echo') {
+        let escapes = false;
+        while (/^-[neE]+$/.test(rest[0] ?? '')) escapes = rest.shift().includes('e') || escapes;
+        const text = rest.join(' ');
+        return [escapes ? lineBreaks(text) : text];
+    }
+    if (name !== 'printf') return [];
+    const operands = rest.filter((a) => !a.startsWith('-')).slice(1);
+    if (rest[0] === '--') rest.shift();
+    const [format = '', ...args] = rest;
+    let used = 0;
+    let printed = '';
+    do {
+        spend();
+        printed += format.replace(/%(%|[-+ #0-9.*]*[a-zA-Z])/g, (_, c) => (c === '%' ? '%' : (args[used++] ?? '')));
+        if (printed.length > MAX_PRINTED) {
+            throw new OverBudget(
+                `Blocked: this printf pipes more than ${MAX_PRINTED} characters into a shell, too much to check. ` +
+                    'Put the commands in a script file, or run them as commands of their own.'
+            );
+        }
+    } while (used > 0 && used < args.length);
+    return [operands.join(' '), lineBreaks(printed)];
+}
+
 /**
  * The refusal for the code a shell invocation runs, or null: its command
  * strings, or, with no script operand or with -s, what is fed to it on stdin. `words` is
  * the segment as the tokenizer read it (see carryInput()).
  */
 function checkShellScripts(cmd, args, words, state) {
-    const { pipedFrom, hereString, heredocBody } = words;
+    const { hereString, heredocBody } = words;
     let scripts;
     const options = readShellOptions(args);
     // With -s the program comes from stdin, and the operands become $1...
@@ -1929,19 +2040,14 @@ function checkShellScripts(cmd, args, words, state) {
     // (`cat <<'EOF' | bash`, `echo 'git push ...' | sh`). The name in
     // `bash -o allexport` is an option's value, not a script.
     if (readsStdin || !args.some((a) => !a.startsWith('-')) || !options.operands.length) {
-        const feeders = [];
-        for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
-        const literal = (f) => {
-            const name = basename(f[0] ?? '');
-            if (name !== 'echo' && name !== 'printf') return undefined;
-            const rest = f.slice(1).filter((a) => !a.startsWith('-'));
-            if (name === 'printf') rest.shift(); // the format string
-            return rest.join(' ');
-        };
-        for (const text of [heredocBody, hereString, ...feeders.flatMap((f) => [f.heredocBody, f.hereString, literal(f)])]) {
-            if (text === undefined) continue;
-            const r = checkCommand(text, state);
-            if (r) return r;
+        // One feeder at a time, so their printed texts are not all held at once.
+        const fedBy = (f) => [f.heredocBody, f.hereString, ...printedTexts(f)];
+        for (const feeder of [null, ...pipeFeeders(words)]) {
+            for (const text of feeder ? fedBy(feeder) : [heredocBody, hereString]) {
+                if (text === undefined) continue;
+                const r = checkCommand(text, state);
+                if (r) return r;
+            }
         }
     }
     return null;
@@ -2096,18 +2202,7 @@ function checkSegment(words, state) {
         // wrapper (`nice taskset -c 0 git log`) below, and a command name made
         // only of wildcards in the wrapper's command position (`nice * diff`)
         // is refused above.
-        let idx = cmd === 'sudo' ? sudoTarget(w) : wrapperTarget(w);
-        // wrapperTarget() reads a -v anywhere in `command ...` as the lookup
-        // form, so `command -p printf -v HOME 1` looked like a lookup. Only
-        // command's own leading options decide; its target is the first word
-        // after them.
-        if (cmd === 'command' && idx === -1) {
-            let k = 1;
-            while (k < w.length && /^-[a-zA-Z]+$/.test(w[k]) && !/[vV]/.test(w[k])) k++;
-            if (w[k] === '--') k++;
-            else if (/^-[a-zA-Z]+$/.test(w[k] ?? '')) k = w.length; // `command -v NAME` is a lookup
-            if (k < w.length) idx = k;
-        }
+        const idx = wrappedIndex(cmd, w);
         for (const x of w.slice(1, idx === -1 ? w.length : idx)) if (isAssignment(x)) assign(x);
         if (idx === -1) return checkCodeEnv(Object.keys(inlineEnv));
         // Any xargs on the way to the real command counts, so an outer wrapper
@@ -2494,6 +2589,7 @@ export function checkCommand(command, state = {}) {
     }
     state.allexport = exporting; // a substitution runs in a shell of its own
     spreadGroupRedirects(segments);
+    markPipedGroups(command, segments);
     if (!state.rechecking) {
         for (const words of segments) {
             const r = checkFunctionCall(words, state);
