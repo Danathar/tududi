@@ -1,5 +1,17 @@
-const { requireAuth } = require('../../../middleware/auth');
-const { User } = require('../../../models');
+jest.mock('../../../modules/oidc/service', () => ({
+    ...jest.requireActual('../../../modules/oidc/service'),
+    validateAccessToken: jest.fn(),
+}));
+
+const {
+    requireAuth,
+    touchLastSeen,
+    LAST_SEEN_EVERY_MS,
+} = require('../../../middleware/auth');
+const oauthService = require('../../../modules/oauth/service');
+const oauthSettings = require('../../../modules/oauth/settings');
+const { validateAccessToken } = require('../../../modules/oidc/service');
+const { User, OIDCIdentity } = require('../../../models');
 const { createApiToken } = require('../../../modules/users/apiTokenService');
 
 describe('Auth Middleware', () => {
@@ -15,6 +27,110 @@ describe('Auth Middleware', () => {
             json: jest.fn(),
         };
         next = jest.fn();
+    });
+
+    describe('last seen', () => {
+        const seenAt = async (id) =>
+            (await User.findByPk(id, { attributes: ['last_seen_at'] }))
+                .last_seen_at;
+        const waitForSeen = async (id) => {
+            for (let i = 0; i < 50 && !(await seenAt(id)); i++) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            return seenAt(id);
+        };
+
+        it('records when a signed-in user was last seen', async () => {
+            const user = await User.create({
+                email: `seen_${Date.now()}@example.com`,
+                password: 'password123',
+            });
+            req.session = { userId: user.id };
+
+            await requireAuth(req, res, next);
+
+            expect(next).toHaveBeenCalled();
+            expect(await waitForSeen(user.id)).not.toBeNull();
+        });
+
+        it('writes it at most once per quarter of an hour', async () => {
+            const recent = new Date(Date.now() - LAST_SEEN_EVERY_MS / 2);
+            const user = await User.create({
+                email: `seen2_${Date.now()}@example.com`,
+                password: 'password123',
+                last_seen_at: recent,
+            });
+            req.session = { userId: user.id };
+
+            await requireAuth(req, res, next);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+
+            expect((await seenAt(user.id)).getTime()).toBe(recent.getTime());
+        });
+
+        it('logs a failed write without failing the caller', async () => {
+            const failure = new Error('write failed');
+            const update = jest
+                .spyOn(User, 'update')
+                .mockRejectedValue(failure);
+            const log = jest.spyOn(console, 'error').mockImplementation();
+
+            touchLastSeen({ id: 1, last_seen_at: null });
+            await new Promise((resolve) => setImmediate(resolve));
+
+            expect(log).toHaveBeenCalledWith(
+                'Failed to update user last_seen_at:',
+                failure
+            );
+            update.mockRestore();
+            log.mockRestore();
+        });
+
+        it('records a sign-in with an OAuth access token', async () => {
+            const user = await User.create({
+                email: `seen_oauth_${Date.now()}@example.com`,
+                password: 'password123',
+            });
+            const spies = [
+                jest.spyOn(oauthService, 'isAccessToken').mockReturnValue(true),
+                jest
+                    .spyOn(oauthService, 'authenticateAccessToken')
+                    .mockResolvedValue({ user, grant: {} }),
+                jest.spyOn(oauthSettings, 'isEnabled').mockReturnValue(true),
+                jest.spyOn(oauthSettings, 'isMcpPath').mockReturnValue(true),
+            ];
+            req.session = null;
+            req.headers = { authorization: 'Bearer oauth-token' };
+
+            await requireAuth(req, res, next);
+
+            expect(next).toHaveBeenCalled();
+            expect(await waitForSeen(user.id)).not.toBeNull();
+            spies.forEach((spy) => spy.mockRestore());
+        });
+
+        it('records a sign-in with an OIDC access token', async () => {
+            const user = await User.create({
+                email: `seen_oidc_${Date.now()}@example.com`,
+                password: 'password123',
+            });
+            const enabled = process.env.OIDC_ENABLED;
+            process.env.OIDC_ENABLED = 'true';
+            validateAccessToken.mockResolvedValue({ sub: 'subject' });
+            const find = jest
+                .spyOn(OIDCIdentity, 'findOne')
+                .mockResolvedValue({ User: user });
+            req.session = null;
+            req.headers = { authorization: 'Bearer oidc-token' };
+
+            await requireAuth(req, res, next);
+
+            expect(next).toHaveBeenCalled();
+            expect(await waitForSeen(user.id)).not.toBeNull();
+            find.mockRestore();
+            if (enabled === undefined) delete process.env.OIDC_ENABLED;
+            else process.env.OIDC_ENABLED = enabled;
+        });
     });
 
     it('should skip authentication for health check', async () => {

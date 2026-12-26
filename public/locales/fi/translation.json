@@ -2966,7 +2966,24 @@
     },
     "durationMinutes": "{{minutes}} min",
     "durationHours": "{{hours}} h",
-    "durationHoursMinutes": "{{hours}} h {{minutes}} min"
+    "durationHoursMinutes": "{{hours}} h {{minutes}} min",
+    "firstThings": {
+      "kicker": "Uusi alku",
+      "title": "Mitä sinulla on mielessä?",
+      "subtitle": "Kirjoita yksi asia riville ja paina Enter jokaisen jälkeen. Ne menevät tämän päivän suunnitelmaasi, ja voit järjestellä ne myöhemmin.",
+      "inputLabel": "Jotain mielessäsi",
+      "placeholderMore": "Jotain muuta?",
+      "hintSyntax": "Kokeile \"Soita hammaslääkärille huomenna #koti\" tai \"Laadi budjetti +Työ\".",
+      "promptWork": "Jotain töistä",
+      "promptHome": "Jotain kotona",
+      "promptPutOff": "Se asia, jota lykkäät koko ajan",
+      "notToday": "Ei tule tälle päivälle: se on toista päivää varten",
+      "remove": "Poista",
+      "submit": "Lisää tälle päivälle",
+      "adding": "Lisätään...",
+      "listFull": "Luetteloon mahtuu {{max}} asiaa. Se, mikä ei mahtunut, on yhä kentässä: poista rivi tehdäksesi tilaa tai tyhjennä kenttä.",
+      "error": "Lisääminen ei onnistunut. Yritä uudelleen."
+    }
   },
   "capture": {
     "add": "Lisää",

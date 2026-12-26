@@ -46,6 +46,13 @@ Notable changes to tududi. Versions match the git tags and the
 - `LLM_EXTRA_BODY` adds provider-specific fields, as a JSON object, to every AI
   assistant request. It cannot replace the model, prompt, token limits or
   response handling, and is not sent to a base URL a user set themselves.
+- Today asks "What's on your mind?" while your account has no tasks of its own.
+  Write one thing per line and each becomes a task on today's plan; a line
+  with another date stays off today. Accounts that have tasks see no change.
+  Ported from upstream chrisvel/tududi#2207.
+- tududi now records when each account last made a signed-in request, to
+  within 15 minutes, and signing up with an email address sets your timezone
+  from the browser instead of UTC. Ported from upstream chrisvel/tududi#2207.
 
 ### Changed
 
@@ -58,6 +65,10 @@ Notable changes to tududi. Versions match the git tags and the
 - After adding a single task from the capture box, an Open link next to Undo
   opens it in the task side panel. While the box is idle, its hint now points
   to the `/` menu for project, area, date and tags.
+- On tududi Cloud, a running trial now gets the come back email after 2 quiet
+  days instead of 7, while more than 3 days of the trial are left, so it never
+  goes out on the day of a trial reminder. Ported from upstream
+  chrisvel/tududi#2207.
 
 ### Fixed
 

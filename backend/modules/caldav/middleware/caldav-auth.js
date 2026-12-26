@@ -2,6 +2,7 @@ const bcrypt = require('bcrypt');
 const { User } = require('../../../models');
 const { findValidTokenByValue } = require('../../users/apiTokenService');
 const { caldavAuthLimiter } = require('../../../middleware/rateLimiter');
+const { touchLastSeen } = require('../../../middleware/auth');
 const { hasFeature } = require('../../../services/entitlementsService');
 const { isPasswordAuthEnabled } = require('../../../config/authConfig');
 const { isEnabled: isMfaEnabled } = require('../../mfa/service');
@@ -21,6 +22,7 @@ async function caldavAuth(req, res, next) {
             if (user) {
                 if (!(await planAllows(user, res))) return;
                 req.currentUser = user;
+                touchLastSeen(user);
                 return next();
             }
         }
@@ -33,6 +35,7 @@ async function caldavAuth(req, res, next) {
                 if (user) {
                     if (!(await planAllows(user, res))) return;
                     req.currentUser = user;
+                    touchLastSeen(user);
                     return next();
                 }
             }
@@ -122,6 +125,7 @@ async function caldavAuth(req, res, next) {
             });
         }
 
+        touchLastSeen(user);
         next();
     } catch (error) {
         console.error('CalDAV auth error:', error);

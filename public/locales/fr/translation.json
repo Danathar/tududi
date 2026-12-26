@@ -2969,7 +2969,24 @@
     },
     "durationMinutes": "{{minutes}} min",
     "durationHours": "{{hours}} h",
-    "durationHoursMinutes": "{{hours}} h {{minutes}}"
+    "durationHoursMinutes": "{{hours}} h {{minutes}}",
+    "firstThings": {
+      "kicker": "Un nouveau départ",
+      "title": "Qu'avez-vous en tête ?",
+      "subtitle": "Écrivez une chose par ligne et appuyez sur Entrée après chacune. Elles vont dans votre plan du jour, vous pourrez les trier plus tard.",
+      "inputLabel": "Quelque chose en tête",
+      "placeholderMore": "Autre chose ?",
+      "hintSyntax": "Essayez « Appeler le dentiste demain #maison » ou « Préparer le budget +Travail ».",
+      "promptWork": "Quelque chose du travail",
+      "promptHome": "Quelque chose à la maison",
+      "promptPutOff": "La chose que vous repoussez toujours",
+      "notToday": "Reste hors d'aujourd'hui : c'est pour un autre jour",
+      "remove": "Retirer",
+      "submit": "Ajouter à aujourd'hui",
+      "adding": "Ajout...",
+      "listFull": "La liste peut contenir {{max}} choses. Ce qui n'a pas pu entrer est toujours dans le champ : supprimez une ligne pour faire de la place ou videz le champ.",
+      "error": "Impossible de les ajouter. Réessayez."
+    }
   },
   "capture": {
     "add": "Ajouter",

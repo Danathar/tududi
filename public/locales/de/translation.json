@@ -2975,7 +2975,24 @@
     },
     "durationMinutes": "{{minutes}} Min.",
     "durationHours": "{{hours}} Std.",
-    "durationHoursMinutes": "{{hours}} Std. {{minutes}} Min."
+    "durationHoursMinutes": "{{hours}} Std. {{minutes}} Min.",
+    "firstThings": {
+      "kicker": "Ein frischer Start",
+      "title": "Was geht dir durch den Kopf?",
+      "subtitle": "Schreib eine Sache pro Zeile und drück nach jeder Enter. Sie kommen auf deinen Plan für heute, sortieren kannst du später.",
+      "inputLabel": "Etwas, das dir durch den Kopf geht",
+      "placeholderMore": "Sonst noch etwas?",
+      "hintSyntax": "Probier „Zahnarzt anrufen morgen #zuhause“ oder „Budget entwerfen +Arbeit“.",
+      "promptWork": "Etwas von der Arbeit",
+      "promptHome": "Etwas zu Hause",
+      "promptPutOff": "Das, was du immer wieder aufschiebst",
+      "notToday": "Bleibt heute weg: Das ist für einen anderen Tag",
+      "remove": "Entfernen",
+      "submit": "Zu heute hinzufügen",
+      "adding": "Wird hinzugefügt...",
+      "listFull": "Die Liste fasst {{max}} Dinge. Was nicht passte, steht noch im Feld: Entferne eine Zeile, um Platz zu schaffen, oder leere das Feld.",
+      "error": "Konnte nicht hinzugefügt werden. Versuch es noch einmal."
+    }
   },
   "capture": {
     "add": "Hinzufügen",

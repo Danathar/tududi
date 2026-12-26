@@ -107,7 +107,9 @@ someone who signed up only to misuse them.
 - **Empty and quiet accounts.** The same job emails an owner whose account
   started 2 to 14 days ago and still has nothing in it, once, and an owner
   who made things and then nothing for 7 to 30 days, again only after they
-  have been active since. Members, admins and read-only accounts are left
+  have been active since. On a running, never-paid trial 2 quiet days are
+  enough, but only while more than 3 days are left, so it never goes out on
+  the day of a trial reminder. Members, admins and read-only accounts are left
   out; the email log (`email_deliveries`) keeps either from going twice.
 
 ## Selling access rather than upgrades

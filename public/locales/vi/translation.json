@@ -2964,7 +2964,24 @@
     },
     "durationMinutes": "{{minutes}} phút",
     "durationHours": "{{hours}} giờ",
-    "durationHoursMinutes": "{{hours}} giờ {{minutes}} phút"
+    "durationHoursMinutes": "{{hours}} giờ {{minutes}} phút",
+    "firstThings": {
+      "kicker": "Một khởi đầu mới",
+      "title": "Bạn đang nghĩ gì?",
+      "subtitle": "Viết mỗi việc một dòng và nhấn Enter sau mỗi việc. Chúng sẽ vào kế hoạch hôm nay của bạn, sắp xếp lại sau cũng được.",
+      "inputLabel": "Điều bạn đang nghĩ",
+      "placeholderMore": "Còn gì nữa không?",
+      "hintSyntax": "Thử \"Gọi nha sĩ ngày mai #nhà\" hoặc \"Lập ngân sách +Công việc\".",
+      "promptWork": "Việc ở chỗ làm",
+      "promptHome": "Việc ở nhà",
+      "promptPutOff": "Việc bạn cứ trì hoãn mãi",
+      "notToday": "Không vào hôm nay: việc này cho ngày khác",
+      "remove": "Xóa",
+      "submit": "Thêm vào hôm nay",
+      "adding": "Đang thêm...",
+      "listFull": "Danh sách chứa được {{max}} việc. Những gì không vừa vẫn còn trong ô: xóa một dòng để có chỗ hoặc xóa trống ô.",
+      "error": "Không thêm được. Vui lòng thử lại."
+    }
   },
   "capture": {
     "add": "Thêm",
