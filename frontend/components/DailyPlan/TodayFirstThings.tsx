@@ -13,6 +13,7 @@ import { createTask } from '../../utils/tasksService';
 import { createProject } from '../../utils/projectsService';
 import { carryOverTasks, startDailyPlan } from '../../utils/dailyPlanService';
 import { useStore } from '../../store/useStore';
+import { intlLocale } from './planUtils';
 
 // What Today shows an account that has no tasks of its own yet, in place of
 // the planning card and its row of zeros: one box, one thing per line. Each
@@ -39,7 +40,7 @@ const chipClass =
 
 const formatDay = (iso: string, language: string): string => {
     const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
-    return new Intl.DateTimeFormat(language, {
+    return new Intl.DateTimeFormat(intlLocale(language), {
         weekday: 'short',
         day: 'numeric',
         month: 'short',

@@ -11,9 +11,12 @@ import {
     startDailyPlan,
 } from '../../../utils/dailyPlanService';
 
+let mockLanguage = 'en';
 jest.mock('react-i18next', () => {
     const t = (_key: string, fallback: string) => fallback;
-    return { useTranslation: () => ({ t, i18n: { language: 'en' } }) };
+    return {
+        useTranslation: () => ({ t, i18n: { language: mockLanguage } }),
+    };
 });
 
 jest.mock('../../../utils/inboxService', () => ({
@@ -93,6 +96,7 @@ describe('TodayFirstThings', () => {
         nextUid = 1;
         mockProjects = [];
         mockAreas = [];
+        mockLanguage = 'en';
         (analyzeInboxText as jest.Mock).mockImplementation(
             async (text: string) => {
                 if (text === 'Call the dentist tomorrow') {
@@ -169,6 +173,23 @@ describe('TodayFirstThings', () => {
             })
         );
         expect(carryOverTasks).toHaveBeenCalledWith(TODAY, ['t1']);
+    });
+
+    it.each([
+        ['jp', 'ja'],
+        ['ua', 'uk'],
+    ])('shows another day in the %s language', async (language, locale) => {
+        mockLanguage = language;
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+
+        type('Call the dentist tomorrow');
+
+        const day = new Intl.DateTimeFormat(locale, {
+            weekday: 'short',
+            day: 'numeric',
+            month: 'short',
+        }).format(new Date(2026, 11, 27));
+        expect(await screen.findByText(day)).toBeInTheDocument();
     });
 
     it('does not start the day when every line is for another day', async () => {
