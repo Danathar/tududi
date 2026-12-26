@@ -8,15 +8,17 @@ import {
     fetchBillingStatus,
 } from '../../../utils/billingService';
 
+const mockT = jest.fn((key: string, opts?: any) => {
+    if (typeof opts === 'string') return opts;
+    return (opts?.defaultValue || key).replace(
+        /\{\{(\w+)\}\}/g,
+        (_: string, name: string) => String(opts?.[name] ?? '')
+    );
+});
+
 jest.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, opts?: any) => {
-            if (typeof opts === 'string') return opts;
-            return (opts?.defaultValue || key).replace(
-                /\{\{(\w+)\}\}/g,
-                (_: string, name: string) => String(opts?.[name] ?? '')
-            );
-        },
+        t: (key: string, opts?: any) => mockT(key, opts),
     }),
 }));
 
@@ -67,6 +69,10 @@ describe('SubscriptionRequired', () => {
         expect(
             await screen.findByTestId('subscription-pro-seats')
         ).toHaveTextContent('Pro is for one person');
+        expect(mockT).toHaveBeenCalledWith(
+            'billing.membersNeedTeam',
+            expect.any(String)
+        );
         fireEvent.change(screen.getByTestId('subscription-plan'), {
             target: { value: 'team_3' },
         });
@@ -76,7 +82,18 @@ describe('SubscriptionRequired', () => {
     it('announces a coming price rise', async () => {
         setup({ monthly: 7, annual: 70, from: '2027-01-01T00:00:00.000Z' });
         const note = await screen.findByTestId('subscription-next-price');
-        expect(note).toHaveTextContent('2027');
+        expect(note).toHaveTextContent(
+            new Date('2027-01-01T00:00:00.000Z').toLocaleDateString(undefined, {
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+                timeZone: 'UTC',
+            })
+        );
+        expect(mockT).toHaveBeenCalledWith(
+            'subscription.nextPrice',
+            expect.any(Object)
+        );
         expect(note).toHaveTextContent('€7 a month or €70 a year');
     });
 

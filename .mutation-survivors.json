@@ -259,6 +259,13 @@
             "original": "git(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd)\n        .trim()",
             "replacement": "git(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd)",
             "reason": "Equivalent: the only whitespace the trim removes is the newline after the last parent, and the next step splits on single spaces, so the count of parents the check compares with 3 is the same either way."
+        },
+        {
+            "file": "frontend/components/Billing/SubscriptionRequired.tsx",
+            "mutator": "OptionalChaining",
+            "original": "status?.pricing?.next",
+            "replacement": "status?.pricing.next",
+            "reason": "Equivalent: pricing is a required field of the billing status and planPrice reads it for every loaded status, so the only missing case is a null status, where the whole chain short-circuits either way."
         }
     ]
 }
