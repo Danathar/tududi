@@ -388,6 +388,12 @@ const allowed = [
     'declare FOO=GIT_CONFIG_COUNT',
     'declare FOO=1',
     'declare +x FOO=1',
+    // Harmless text printed into a shell stays allowed (#885).
+    "printf 'git log -1\\n' | sh",
+    'echo -n git log -1 | sh',
+    "printf -- 'git log -1\\n' | sh",
+    "printf '%s\\n' 'git status' 'git log -1' | sh",
+    'echo git push --force origin main',
     // a harmless here-string stays allowed
     'cat <<< "hello"',
     'cat <<< "$(git log -1)"',
@@ -671,6 +677,15 @@ const blocked = [
     ['echo "$(cat <(<f); git push --force origin main)"', 'force push'],
     ['x=$(case x in x) cat;; esac<<<y)\ngit push origin main -f', 'force push'],
     ['echo "$(true <|case y in y) git push --force origin main;; esac)"', 'force push'],
+    // The whole printed text is what the shell runs (#885).
+    ["printf 'git push --force origin main\\n' | sh", 'force'],
+    ["printf 'gh pr create -R chrisvel/tududi\\n' | sh", 'chrisvel'],
+    ['echo git push --force origin main | sh', 'force'],
+    ["printf -- 'git push --force origin main\\n' | sh", 'force'],
+    ["printf 'git status\\ngit push --force origin main\\n' | sh", 'force'],
+    ["echo -e 'git status\\ngit push --force origin main' | sh", 'force'],
+    ["printf 'git push %s origin main\\n' --force | sh", 'force'],
+    ["printf '%s\\n' 'git status' 'git push --force origin main' | sh", 'force'],
 ];
 
 // Code execution / file writes through auto-approved commands (#65, #69).
@@ -1366,6 +1381,9 @@ const blockedLocal = [
     ['function f { HOME=/tmp; }; f; git log -p', 'HOME'],
     ['function f { local HOME=/tmp; git log -p; }; f', 'HOME'],
     ['function f { cd /tmp; }; f; git diff -- x .env', 'may move the shell out of this checkout'],
+    // Options of a printed command, and a printf format, reach the shell (#885).
+    ["printf 'git log --output=x\\n' | sh", 'writes a file'],
+    ['echo git log --output=x | bash', 'writes a file'],
 ];
 
 for (const command of allowed) {

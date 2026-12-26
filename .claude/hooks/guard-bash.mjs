@@ -1889,6 +1889,36 @@ function blockAfterDirectoryChange(cmd, state) {
 }
 
 /**
+ * The text a literal `echo` or `printf` segment prints, for a shell it is piped
+ * into. `echo` keeps every word after its own leading -n/-e/-E, since a later
+ * one is an option of the printed command. `printf` is read twice: its
+ * arguments alone, and its format with each conversion replaced by the next
+ * argument, the format repeating while arguments remain, as the shell does it.
+ */
+function printedTexts(words) {
+    const name = basename(words[0] ?? '');
+    const rest = words.slice(1);
+    const lineBreaks = (text) => text.replace(/\\n/g, '\n');
+    if (name === 'echo') {
+        let escapes = false;
+        while (/^-[neE]+$/.test(rest[0] ?? '')) escapes = rest.shift().includes('e') || escapes;
+        const text = rest.join(' ');
+        return [escapes ? lineBreaks(text) : text];
+    }
+    if (name !== 'printf') return [];
+    const operands = rest.filter((a) => !a.startsWith('-')).slice(1);
+    if (rest[0] === '--') rest.shift();
+    const [format = '', ...args] = rest;
+    let used = 0;
+    let printed = '';
+    do {
+        spend();
+        printed += format.replace(/%(%|[-+ #0-9.*]*[a-zA-Z])/g, (_, c) => (c === '%' ? '%' : (args[used++] ?? '')));
+    } while (used > 0 && used < args.length);
+    return [operands.join(' '), lineBreaks(printed)];
+}
+
+/**
  * The refusal for the code a shell invocation runs, or null: its command
  * strings, or, with no script operand or with -s, what is fed to it on stdin. `words` is
  * the segment as the tokenizer read it (see carryInput()).
@@ -1931,14 +1961,8 @@ function checkShellScripts(cmd, args, words, state) {
     if (readsStdin || !args.some((a) => !a.startsWith('-')) || !options.operands.length) {
         const feeders = [];
         for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
-        const literal = (f) => {
-            const name = basename(f[0] ?? '');
-            if (name !== 'echo' && name !== 'printf') return undefined;
-            const rest = f.slice(1).filter((a) => !a.startsWith('-'));
-            if (name === 'printf') rest.shift(); // the format string
-            return rest.join(' ');
-        };
-        for (const text of [heredocBody, hereString, ...feeders.flatMap((f) => [f.heredocBody, f.hereString, literal(f)])]) {
+        const fed = feeders.flatMap((f) => [f.heredocBody, f.hereString, ...printedTexts(f)]);
+        for (const text of [heredocBody, hereString, ...fed]) {
             if (text === undefined) continue;
             const r = checkCommand(text, state);
             if (r) return r;
