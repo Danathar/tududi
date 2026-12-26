@@ -8,14 +8,7 @@
 // `teamAvailable` is true where a Team plan can be bought.
 module.exports = (
     { t, formatDate, formatMoney },
-    {
-        daysLeft,
-        endsOn,
-        readOnlyDays,
-        subscribeUrl,
-        priceRise,
-        teamAvailable,
-    }
+    { daysLeft, endsOn, readOnlyDays, subscribeUrl, priceRise, teamAvailable }
 ) => {
     const date = formatDate(endsOn);
     const tomorrow = daysLeft === 1;
