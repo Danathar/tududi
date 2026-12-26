@@ -2981,6 +2981,7 @@
       "remove": "Poista",
       "submit": "Lisää tälle päivälle",
       "adding": "Lisätään...",
+      "listFull": "Luetteloon mahtuu {{max}} asiaa. Se, mikä ei mahtunut, on yhä kentässä: poista rivi tehdäksesi tilaa tai tyhjennä kenttä.",
       "error": "Lisääminen ei onnistunut. Yritä uudelleen."
     }
   },

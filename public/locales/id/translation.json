@@ -2979,6 +2979,7 @@
       "remove": "Hapus",
       "submit": "Tambahkan ke hari ini",
       "adding": "Menambahkan...",
+      "listFull": "Daftar ini memuat {{max}} hal. Yang tidak muat masih ada di kotak: hapus satu baris untuk memberi ruang, atau kosongkan kotak.",
       "error": "Tidak bisa menambahkan. Coba lagi."
     }
   },

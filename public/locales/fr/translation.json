@@ -2984,6 +2984,7 @@
       "remove": "Retirer",
       "submit": "Ajouter à aujourd'hui",
       "adding": "Ajout...",
+      "listFull": "La liste peut contenir {{max}} choses. Ce qui n'a pas pu entrer est toujours dans le champ : supprimez une ligne pour faire de la place ou videz le champ.",
       "error": "Impossible de les ajouter. Réessayez."
     }
   },

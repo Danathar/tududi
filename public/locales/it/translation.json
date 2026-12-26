@@ -2984,6 +2984,7 @@
       "remove": "Rimuovi",
       "submit": "Aggiungi a oggi",
       "adding": "Aggiunta in corso...",
+      "listFull": "L'elenco contiene {{max}} cose. Ciò che non ci stava è ancora nella casella: rimuovi una riga per fare spazio o svuota la casella.",
       "error": "Impossibile aggiungerle. Riprova."
     }
   },

@@ -2981,6 +2981,7 @@
       "remove": "Kaldır",
       "submit": "Bugüne ekle",
       "adding": "Ekleniyor...",
+      "listFull": "Liste {{max}} şey alır. Sığmayanlar hâlâ kutuda: yer açmak için bir satırı kaldır ya da kutuyu temizle.",
       "error": "Eklenemedi. Tekrar dene."
     }
   },

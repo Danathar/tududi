@@ -2984,6 +2984,7 @@
       "remove": "Remover",
       "submit": "Adicionar a hoje",
       "adding": "A adicionar...",
+      "listFull": "A lista comporta {{max}} coisas. O que não coube continua na caixa: remova uma linha para abrir espaço ou limpe a caixa.",
       "error": "Não foi possível adicionar. Tente novamente."
     }
   },

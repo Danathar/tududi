@@ -2979,6 +2979,7 @@
       "remove": "Xóa",
       "submit": "Thêm vào hôm nay",
       "adding": "Đang thêm...",
+      "listFull": "Danh sách chứa được {{max}} việc. Những gì không vừa vẫn còn trong ô: xóa một dòng để có chỗ hoặc xóa trống ô.",
       "error": "Không thêm được. Vui lòng thử lại."
     }
   },

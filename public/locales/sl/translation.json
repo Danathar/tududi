@@ -2989,6 +2989,7 @@
       "remove": "Odstrani",
       "submit": "Dodaj na danes",
       "adding": "Dodajanje...",
+      "listFull": "Na seznam gre {{max}} stvari. Kar ni šlo nanj, je še v polju: odstrani vrstico, da narediš prostor, ali izprazni polje.",
       "error": "Dodajanje ni uspelo. Poskusi znova."
     }
   },

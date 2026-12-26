@@ -3367,6 +3367,7 @@
       "remove": "Remove",
       "submit": "Add to today",
       "adding": "Adding...",
+      "listFull": "The list holds {{max}} things. What did not fit is still in the box: remove a line to make room, or clear the box.",
       "error": "Could not add these. Try again."
     }
   },

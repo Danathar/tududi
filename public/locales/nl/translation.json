@@ -2981,6 +2981,7 @@
       "remove": "Verwijderen",
       "submit": "Toevoegen aan vandaag",
       "adding": "Bezig met toevoegen...",
+      "listFull": "In de lijst passen {{max}} dingen. Wat niet paste, staat nog in het vak: verwijder een regel om plaats te maken of maak het vak leeg.",
       "error": "Toevoegen lukte niet. Probeer het opnieuw."
     }
   },

@@ -2995,6 +2995,7 @@
             "remove": "Odstrániť",
             "submit": "Pridať na dnes",
             "adding": "Pridáva sa...",
+            "listFull": "Do zoznamu sa zmestí {{max}} vecí. Čo sa nezmestilo, je stále v poli: odstráň riadok, aby sa uvoľnilo miesto, alebo pole vymaž.",
             "error": "Nepodarilo sa pridať. Skús to znova."
         }
     },

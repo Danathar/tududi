@@ -12,10 +12,10 @@ Until an account has been through it, every signed-in page redirects to `/welcom
 
 The welcome page's button opens Today. While the account owns no tasks (shared tasks do not count, and neither does Focus), Today shows **What's on your mind?** in place of the "You haven't planned today yet" card and its row of numbers:
 
-- One box, one thing per line: Enter adds the line, and a pasted list adds each of its lines. Whatever is still in the box when the button is pressed counts as a line too.
-- Tags (`#home`), a project (`+Work`) and dates (`tomorrow`) parse as they do in the Add box. A project that does not exist yet is created.
+- One box, one thing per line: Enter adds the line, and a pasted list adds each of its lines. The list holds 30 lines at a time: lines that do not fit stay in the box with a message, and nothing is added to today until they fit or are cleared. Whatever is still in the box when the button is pressed counts as a line too.
+- Tags (`#home`), a project (`+Work`), an area (`~Health`) and dates (`tomorrow`) parse as they do in the Add box. A project or area that does not exist yet is created.
 - **Add to today** makes a task of every line. Lines with no date or dated today go on today's plan and the day starts, so Today shows them straight away. Lines dated another day become tasks with that due date but stay off today's plan; if every line is for another day the plan is left alone.
-- A line already made into a task, or a project already created for one, is never made again when the button is pressed after an error.
+- A line already made into a task, or a project or area already created for one, is never made again when the button is pressed after an error.
 - A task added any other way (the Add box) also counts, and Today switches to the usual card.
 
 Accounts that own any task, done or not, see Today exactly as before. `GET /api/daily-plan` says which applies in `has_tasks`.

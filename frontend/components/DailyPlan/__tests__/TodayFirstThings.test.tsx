@@ -5,6 +5,7 @@ import TodayFirstThings from '../TodayFirstThings';
 import { analyzeInboxText } from '../../../utils/inboxService';
 import { createTask } from '../../../utils/tasksService';
 import { createProject } from '../../../utils/projectsService';
+import { createArea } from '../../../utils/areasService';
 import {
     carryOverTasks,
     startDailyPlan,
@@ -21,11 +22,23 @@ jest.mock('../../../utils/inboxService', () => ({
 }));
 
 let mockProjects: { uid: string; name: string }[] = [];
+let mockAreas: { uid: string; name: string }[] = [];
+const mockSetProjects = jest.fn((next: typeof mockProjects) => {
+    mockProjects = next;
+});
 jest.mock('../../../store/useStore', () => ({
     useStore: {
         getState: () => ({
-            areasStore: { areas: [] },
-            projectsStore: { projects: mockProjects },
+            areasStore: {
+                areas: mockAreas,
+                setAreas: (next: typeof mockAreas) => {
+                    mockAreas = next;
+                },
+            },
+            projectsStore: {
+                projects: mockProjects,
+                setProjects: mockSetProjects,
+            },
         }),
     },
 }));
@@ -36,6 +49,10 @@ jest.mock('../../../utils/tasksService', () => ({
 
 jest.mock('../../../utils/projectsService', () => ({
     createProject: jest.fn(),
+}));
+
+jest.mock('../../../utils/areasService', () => ({
+    createArea: jest.fn(),
 }));
 
 jest.mock('../../../utils/dailyPlanService', () => ({
@@ -75,6 +92,7 @@ describe('TodayFirstThings', () => {
         jest.clearAllMocks();
         nextUid = 1;
         mockProjects = [];
+        mockAreas = [];
         (analyzeInboxText as jest.Mock).mockImplementation(
             async (text: string) => {
                 if (text === 'Call the dentist tomorrow') {
@@ -88,6 +106,11 @@ describe('TodayFirstThings', () => {
                         parsed_tags: ['money'],
                     });
                 }
+                if (text.endsWith(' ~Health')) {
+                    return analysis(text.replace(' ~Health', ''), {
+                        parsed_area: { uid: null, name: 'Health' },
+                    });
+                }
                 return analysis(text);
             }
         );
@@ -95,7 +118,14 @@ describe('TodayFirstThings', () => {
             ...task,
             uid: `t${nextUid++}`,
         }));
-        (createProject as jest.Mock).mockResolvedValue({ uid: 'p1' });
+        (createProject as jest.Mock).mockResolvedValue({
+            uid: 'p1',
+            name: 'Work',
+        });
+        (createArea as jest.Mock).mockResolvedValue({
+            uid: 'a1',
+            name: 'Health',
+        });
         (carryOverTasks as jest.Mock).mockResolvedValue({});
         (startDailyPlan as jest.Mock).mockResolvedValue({});
     });
@@ -181,6 +211,99 @@ describe('TodayFirstThings', () => {
         expect(createProject).not.toHaveBeenCalled();
         expect(createTask).toHaveBeenCalledWith(
             expect.objectContaining({ project_uid: 'existing' })
+        );
+    });
+
+    it('adds a new project to the shared list, keeping the others', async () => {
+        mockProjects = [{ uid: 'other', name: 'Garden' }];
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Draft the budget +Work #money');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(mockSetProjects).toHaveBeenCalledTimes(1);
+        expect(mockProjects).toEqual([
+            { uid: 'other', name: 'Garden' },
+            { uid: 'p1', name: 'Work' },
+        ]);
+    });
+
+    it('creates a new area once and puts each task that names it there', async () => {
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Book a checkup ~Health');
+        type('Buy vitamins ~Health');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(createArea).toHaveBeenCalledTimes(1);
+        expect(createArea).toHaveBeenCalledWith({ name: 'Health' });
+        expect(createTask).toHaveBeenCalledWith(
+            expect.objectContaining({ name: 'Book a checkup', area_uid: 'a1' })
+        );
+        expect(createTask).toHaveBeenCalledWith(
+            expect.objectContaining({ name: 'Buy vitamins', area_uid: 'a1' })
+        );
+    });
+
+    it('never makes the same area twice when trying again after an error', async () => {
+        (createTask as jest.Mock).mockRejectedValueOnce(
+            new Error('Network down')
+        );
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Book a checkup ~Health');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Network down'
+        );
+
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(createArea).toHaveBeenCalledTimes(1);
+        expect(createTask).toHaveBeenLastCalledWith(
+            expect.objectContaining({ area_uid: 'a1' })
+        );
+    });
+
+    it('keeps pasted lines that do not fit in the box and says so', async () => {
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+        const pasted = Array.from({ length: 32 }, (_, i) => `Thing ${i + 1}`);
+
+        fireEvent.paste(screen.getByTestId('first-things-input'), {
+            clipboardData: { getData: () => pasted.join('\n') },
+        });
+
+        expect(await screen.findByText('Thing 30')).toBeInTheDocument();
+        expect(screen.getAllByRole('listitem')).toHaveLength(30);
+        expect(screen.getByTestId('first-things-input')).toHaveValue(
+            'Thing 31\nThing 32'
+        );
+        expect(screen.getByTestId('first-things-overflow')).toBeInTheDocument();
+
+        // Adding now would close the box with text still in it.
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+        expect(createTask).not.toHaveBeenCalled();
+        expect(screen.getByTestId('first-things-input')).toHaveValue(
+            'Thing 31\nThing 32'
+        );
+
+        // With room made, the rest goes in and everything is added.
+        const remove = screen.getAllByRole('button', { name: 'Remove' });
+        fireEvent.click(remove[0]);
+        fireEvent.click(remove[1]);
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(createTask).toHaveBeenCalledTimes(30);
+        expect(createTask).toHaveBeenLastCalledWith(
+            expect.objectContaining({ name: 'Thing 32' })
         );
     });
 

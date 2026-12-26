@@ -2986,6 +2986,7 @@
       "remove": "Fjern",
       "submit": "Legg til i dag",
       "adding": "Legger til...",
+      "listFull": "Listen har plass til {{max}} ting. Det som ikke fikk plass, står fortsatt i feltet: fjern en linje for å gi plass, eller tøm feltet.",
       "error": "Kunne ikke legge dem til. Prøv igjen."
     }
   },

@@ -2971,6 +2971,7 @@
       "remove": "Quitar",
       "submit": "Añadir a hoy",
       "adding": "Añadiendo...",
+      "listFull": "En la lista caben {{max}} cosas. Lo que no cupo sigue en el cuadro: quita una línea para hacer sitio o vacía el cuadro.",
       "error": "No se pudieron añadir. Inténtalo de nuevo."
     }
   },

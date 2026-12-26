@@ -6,6 +6,7 @@ import { Project } from '../../entities/Project';
 import {
     analyzeInboxText,
     applyAnalysisToTask,
+    ensureAnalysisArea,
     InboxAnalysis,
 } from '../../utils/inboxService';
 import { createTask } from '../../utils/tasksService';
@@ -54,12 +55,18 @@ const TodayFirstThings: React.FC<TodayFirstThingsProps> = ({
     const [draft, setDraft] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // Set when the list was full and some text had to stay in the box.
+    const [overflowed, setOverflowed] = useState(false);
     const nextId = useRef(1);
     // Lines already turned into tasks keep their uid here as well as in
     // state, so a retry after an error never makes the same task twice.
     const created = useRef(new Map<number, string>());
     // The same for projects: a retry reuses one an earlier try made.
     const projects = useRef(new Map<string, Project>());
+    // And for areas, which two lines can also name before either exists.
+    const areas = useRef(
+        new Map<string, NonNullable<InboxAnalysis['parsed_area']>>()
+    );
 
     const prompts = [
         t('dailyPlan.firstThings.promptWork', 'Something from work'),
@@ -81,50 +88,74 @@ const TodayFirstThings: React.FC<TodayFirstThingsProps> = ({
             )
             .catch(() => undefined);
 
-    // A paste of several lines adds each of them.
-    const addLines = (raw: string): Line[] => {
+    // Create the ~Area a line names when it does not exist yet, once.
+    const resolveArea = async (
+        analysis: InboxAnalysis | null
+    ): Promise<InboxAnalysis | null> => {
+        const ref = analysis?.parsed_area;
+        if (!analysis || !ref || ref.uid) return analysis;
+        const key = ref.name.toLowerCase();
+        const known = areas.current.get(key);
+        if (known) return { ...analysis, parsed_area: known };
+        const resolved = await ensureAnalysisArea(analysis);
+        if (resolved?.parsed_area) {
+            areas.current.set(key, resolved.parsed_area);
+        }
+        return resolved;
+    };
+
+    // A paste of several lines adds each of them. What does not fit in the
+    // list stays in the box, so nothing typed is lost.
+    const addLines = (raw: string): { added: Line[]; fits: boolean } => {
         const texts = raw
             .split(/\r?\n/)
             .map((text) => text.trim())
-            .filter(Boolean)
-            .slice(0, Math.max(0, MAX_LINES - lines.length));
-        const added = texts.map((text) => ({
+            .filter(Boolean);
+        const room = Math.max(0, MAX_LINES - lines.length);
+        const rest = texts.slice(room);
+        const fits = rest.length === 0;
+        setDraft(rest.join('\n'));
+        setOverflowed(!fits);
+        const added = texts.slice(0, room).map((text) => ({
             id: nextId.current++,
             text,
             analysis: null,
             createdUid: null,
         }));
-        if (added.length === 0) return [];
-        setLines((prev) => [...prev, ...added]);
-        added.forEach((line) => analyze(line.id, line.text));
-        return added;
+        if (added.length > 0) {
+            setLines((prev) => [...prev, ...added]);
+            added.forEach((line) => analyze(line.id, line.text));
+        }
+        return { added, fits };
     };
 
-    const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key === 'Enter') {
             event.preventDefault();
             addLines(draft);
-            setDraft('');
         }
     };
 
-    const handlePaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
         const text = event.clipboardData.getData('text');
         if (!/\r?\n/.test(text.trim())) return;
         event.preventDefault();
         addLines(`${draft}${text}`);
-        setDraft('');
     };
 
-    const removeLine = (id: number) =>
+    const removeLine = (id: number) => {
         setLines((prev) => prev.filter((line) => line.id !== id));
+        setOverflowed(false);
+    };
 
     const addToToday = async () => {
         if (busy) return;
         // Whatever is still in the box counts as a last line.
-        const pending = addLines(draft);
-        setDraft('');
-        const current = [...lines, ...pending];
+        const { added, fits } = addLines(draft);
+        // Finishing closes this box, so text that did not fit has to be
+        // dealt with first.
+        if (!fits) return;
+        const current = [...lines, ...added];
         if (current.length === 0) return;
 
         setBusy(true);
@@ -141,6 +172,7 @@ const TodayFirstThings: React.FC<TodayFirstThingsProps> = ({
                     );
                 }
                 if (!uid) {
+                    analysis = await resolveArea(analysis);
                     let task = {
                         name: analysis?.cleaned_content?.trim() || line.text,
                     } as Task;
@@ -165,6 +197,12 @@ const TodayFirstThings: React.FC<TodayFirstThingsProps> = ({
                                 name: projectName,
                                 status: 'planned',
                             });
+                            // The Add box and the sidebar read this list.
+                            const { projectsStore } = useStore.getState();
+                            projectsStore.setProjects([
+                                ...(projectsStore.projects ?? []),
+                                project,
+                            ]);
                         }
                         projects.current.set(key, project);
                         task.project_uid = project.uid;
@@ -227,8 +265,8 @@ const TodayFirstThings: React.FC<TodayFirstThingsProps> = ({
             </div>
 
             <div>
-                <input
-                    type="text"
+                <textarea
+                    rows={Math.min(4, draft.split('\n').length)}
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
                     onKeyDown={handleKeyDown}
@@ -248,8 +286,21 @@ const TodayFirstThings: React.FC<TodayFirstThingsProps> = ({
                         'Something on your mind'
                     )}
                     data-testid="first-things-input"
-                    className="w-full rounded-xl bg-gray-50 dark:bg-gray-800/60 px-4 py-3 text-base sm:text-lg text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:opacity-60"
+                    className="block w-full resize-none rounded-xl bg-gray-50 dark:bg-gray-800/60 px-4 py-3 text-base sm:text-lg text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:opacity-60"
                 />
+                {overflowed && draft.trim() && (
+                    <p
+                        className="mt-2 text-sm text-amber-800 dark:text-amber-300"
+                        role="status"
+                        data-testid="first-things-overflow"
+                    >
+                        {t(
+                            'dailyPlan.firstThings.listFull',
+                            'The list holds {{max}} things. What did not fit is still in the box: remove a line to make room, or clear the box.',
+                            { max: MAX_LINES }
+                        )}
+                    </p>
+                )}
                 <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
                     {t(
                         'dailyPlan.firstThings.hintSyntax',

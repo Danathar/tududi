@@ -2989,6 +2989,7 @@
       "remove": "Usuń",
       "submit": "Dodaj do dziś",
       "adding": "Dodawanie...",
+      "listFull": "Lista mieści {{max}} rzeczy. To, co się nie zmieściło, jest nadal w polu: usuń wiersz, aby zrobić miejsce, albo wyczyść pole.",
       "error": "Nie udało się dodać. Spróbuj ponownie."
     }
   },

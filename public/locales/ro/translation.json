@@ -2987,6 +2987,7 @@
       "remove": "Elimină",
       "submit": "Adaugă la azi",
       "adding": "Se adaugă...",
+      "listFull": "În listă încap {{max}} lucruri. Ce nu a încăput este încă în casetă: elimină un rând ca să faci loc sau golește caseta.",
       "error": "Nu s-au putut adăuga. Încearcă din nou."
     }
   },

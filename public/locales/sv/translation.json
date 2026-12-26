@@ -2981,6 +2981,7 @@
       "remove": "Ta bort",
       "submit": "Lägg till idag",
       "adding": "Lägger till...",
+      "listFull": "Listan rymmer {{max}} saker. Det som inte fick plats finns kvar i rutan: ta bort en rad för att göra plats eller töm rutan.",
       "error": "Det gick inte att lägga till. Försök igen."
     }
   },

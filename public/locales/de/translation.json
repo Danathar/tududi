@@ -2990,6 +2990,7 @@
       "remove": "Entfernen",
       "submit": "Zu heute hinzufügen",
       "adding": "Wird hinzugefügt...",
+      "listFull": "Die Liste fasst {{max}} Dinge. Was nicht passte, steht noch im Feld: Entferne eine Zeile, um Platz zu schaffen, oder leere das Feld.",
       "error": "Konnte nicht hinzugefügt werden. Versuch es noch einmal."
     }
   },
