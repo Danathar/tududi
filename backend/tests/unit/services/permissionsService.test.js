@@ -450,11 +450,8 @@ describe('permissionsService', () => {
                 'task',
                 otherUser.id
             );
-            const orKey = Object.getOwnPropertySymbols(where)[0];
-            const conditions = where[orKey];
-            // Should have a project_id IN condition
-            const projectCondition = conditions.find((c) => c.project_id);
-            expect(projectCondition).toBeDefined();
+            const tasks = await Task.findAll({ where });
+            expect(tasks.map((task) => task.name)).toEqual(['T1']);
         });
 
         it("should include tasks other users add to the caller's own projects", async () => {
@@ -562,18 +559,19 @@ describe('permissionsService', () => {
                 linked_user_id: otherUser.id,
                 name: 'Other Person',
             });
+            await Task.create({
+                name: 'Assigned',
+                user_id: owner.id,
+                assigned_to: person.uid,
+            });
+            await Task.create({ name: 'Not assigned', user_id: owner.id });
+
             const where = await ownershipOrPermissionWhere(
                 'task',
                 otherUser.id
             );
-            const orKey = Object.getOwnPropertySymbols(where)[0];
-            const conditions = where[orKey];
-            const assignedCondition = conditions.find((c) => c.assigned_to);
-            expect(assignedCondition).toBeDefined();
-            const inKey = Object.getOwnPropertySymbols(
-                assignedCondition.assigned_to
-            )[0];
-            expect(assignedCondition.assigned_to[inKey]).toContain(person.uid);
+            const tasks = await Task.findAll({ where });
+            expect(tasks.map((task) => task.name)).toEqual(['Assigned']);
         });
     });
 

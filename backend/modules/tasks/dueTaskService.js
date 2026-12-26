@@ -1,6 +1,7 @@
 const { Task, Notification, User } = require('../../models');
 const { Op } = require('sequelize');
 const { logError } = require('../../services/logService');
+const { notInTemplate } = require('../../services/templateTasks');
 const {
     shouldSendInAppNotification,
     shouldSendTelegramNotification,
@@ -20,6 +21,7 @@ async function checkDueTasks() {
                     [Op.not]: null,
                     [Op.lte]: tomorrow,
                 },
+                [Op.and]: [notInTemplate()],
                 status: {
                     [Op.notIn]: [
                         Task.STATUS.DONE,

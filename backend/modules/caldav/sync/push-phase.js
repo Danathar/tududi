@@ -2,7 +2,9 @@ const { safeRequest } = require('../services/safe-request');
 const { withRemoteAuth } = require('../services/remote-auth');
 const { AppError } = require('../../../shared/errors');
 const logger = require('../../../services/logService');
+const { Op } = require('sequelize');
 const { Task } = require('../../../models');
+const { notInTemplate } = require('../../../services/templateTasks');
 const SyncStateRepository = require('../repositories/sync-state-repository');
 const RemoteCalendarRepository = require('../repositories/remote-calendar-repository');
 const { serializeTaskToVTODO } = require('../icalendar/vtodo-serializer');
@@ -107,7 +109,7 @@ class PushPhase {
         const syncedTaskIds = syncStates.map((state) => state.task_id);
 
         const allTasks = await Task.findAll({
-            where: { user_id: userId },
+            where: { user_id: userId, [Op.and]: [notInTemplate()] },
         });
 
         const changedTasks = [];

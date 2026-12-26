@@ -9,6 +9,7 @@ const {
     Person,
 } = require('../models');
 const { isAdmin } = require('./rolesService');
+const { notInTemplate } = require('./templateTasks');
 const permissionSources = require('./permissionSources');
 
 const ACCESS = { NONE: 'none', RO: 'ro', RW: 'rw', ADMIN: 'admin' };
@@ -354,6 +355,16 @@ async function ownershipOrPermissionWhere(resourceType, userId, cache = null) {
                     area_id: { [Op.in]: areaIds },
                 });
             }
+
+            // Kept inside the one Op.or: callers add their own Op.and to
+            // the returned object, which would replace one set here.
+            const result = {
+                [Op.or]: [
+                    { [Op.and]: [{ [Op.or]: conditions }, notInTemplate()] },
+                ],
+            };
+            if (cache) cache.set(cacheKey, result);
+            return result;
         }
 
         const result = { [Op.or]: conditions };
