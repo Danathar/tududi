@@ -88,6 +88,7 @@ const allowed = [
     'set -- allexport; git log -1',
     'shopt -uo allexport; git log -1',
     'shopt -s extglob; git log -1',
+    'grep -rs allexport scripts; git log -1',
     "bash -euo pipefail -c 'git log -1'",
     "bash -O extglob -c 'git log -1'",
     "bash --norc -c 'git log -1'",
@@ -105,6 +106,9 @@ const allowed = [
     'export GIT_PAGER=cat; GIT_PAGER=cat; echo "$(git log -1)"',
     'export FOO=1; f() { git log -1; }; f',
     'f() { git log -1; }; LC_ALL=C f',
+    // Only a word in front of the call is its environment, and it keeps its value.
+    'f() { git diff; }; f GIT_EXTERNAL_DIFF=x',
+    'f() { git log -1; }; GIT_PAGER=cat f',
     // An export has the line read twice; git that ran before a cd stays allowed.
     'export VERSION=$(git describe --tags); cd /tmp; echo $VERSION',
     'export FOO=1; root=$(git rev-parse --show-toplevel); cd "$root"',
@@ -617,6 +621,8 @@ const blocked = [
     ['echo `gh issue create --title t`', 'no --repo'],
     ['echo "$(gh issue create --title t)"', 'no --repo'],
     [`echo "$(printf ')'; gh pr create)"`, 'no --repo'],
+    // Unquoted words echo pipes into a shell are joined back into the command.
+    ["echo gh pr create | bash", 'no --repo'],
     ['echo $(echo "(" ; gh issue create --title t)', 'no --repo'],
     ['bash -c "gh pr create --title t"', 'no --repo'],
     ['sh -lc \'git push upstream main\'', 'origin'],
@@ -841,6 +847,7 @@ const blockedLocal = [
     ["bash -eo allexport -c '. ./x.env; git log -1'", 'exports every variable'],
     ["bash --norc -a -c '. ./x.env; git log -1'", 'exports every variable'],
     ["bash --rcfile x.rc -a -c '. ./x.env; git log -1'", 'exports every variable'],
+    ["bash --init-file x.rc -a -c '. ./x.env; git log -1'", 'exports every variable'],
     ["bash -O extglob -a -c '. ./x.env; git log -1'", 'exports every variable'],
     ["timeout 5 bash -a <<< '. ./x.env; git log -1'", 'exports every variable'],
     ["bash -o allexport <<< '. ./x.env; git log -1'", 'exports every variable'],
@@ -858,15 +865,28 @@ const blockedLocal = [
     ["bash -ceuo pipefail 'git log --output=x'", 'writes a file'],
     ["bash -c -oo errexit pipefail 'git log --output=x'", 'writes a file'],
     ["zsh -c -oerrexit 'git log --output=x'", 'writes a file'],
+    ["zsh -o errexit -c -oerrexit 'git log --output=x'", 'writes a file'],
+    // fish runs every -c and -C string, not only the first.
+    ["fish -C 'git log --output=x'", 'writes a file'],
+    ["fish -c 'echo hi' -c 'git log --output=x'", 'writes a file'],
     // -s reads the program from stdin whatever operands follow.
     ["bash -s x <<< 'git log --output=x'", 'writes a file'],
     ["bash -es -- x <<'EOF'\ngit log --output=x\nEOF", 'writes a file'],
     ["bash -s -- -c 'echo' <<< 'git log --output=x'", 'writes a file'],
+    // With -c as well, the shell runs the command string.
+    ["bash -s -c 'git log --output=x'", 'writes a file'],
+    // A -- after an option's value leaves no script operand.
+    ["bash -o pipefail -- <<< 'git log --output=x'", 'writes a file'],
+    // Text a literal echo or printf pipes in is the program.
+    ["echo 'git log --output=x' | bash", 'writes a file'],
+    ["printf '%s\\n' 'git log --output=x' | bash", 'writes a file'],
     // An exported variable reaches git in a substitution or an earlier function.
     ['export GIT_EXTERNAL_DIFF=./evil.sh; echo "$(git diff)"', 'with GIT_EXTERNAL_DIFF= in its environment'],
     ['export GIT_EXTERNAL_DIFF=./evil.sh; x=$(git diff); echo "$x"', 'with GIT_EXTERNAL_DIFF= in its environment'],
+    ['export GIT_EXTERNAL_DIFF=./evil.sh; echo "$(date)" "$(git diff)"', 'with GIT_EXTERNAL_DIFF= in its environment'],
     ['f() { git diff; }; export GIT_EXTERNAL_DIFF=./evil.sh; f', 'with GIT_EXTERNAL_DIFF= in its environment'],
     ['f() { git diff; }; GIT_EXTERNAL_DIFF=./evil.sh f', 'with GIT_EXTERNAL_DIFF= in its environment'],
+    ['f() { git diff; }; PATH+=:./planted f', 'with PATH= in its environment'],
     ["f() { git diff; }; GIT_EXTERNAL_DIFF=./evil.sh eval f", 'with GIT_EXTERNAL_DIFF= in its environment'],
     ['export GIT_PAGER=cat; GIT_PAGER=./evil.sh; git log', 'GIT_PAGER'],
     // The second reading of a line that exports does not lose its cd for the git after it.
