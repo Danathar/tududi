@@ -714,11 +714,16 @@ const blocked = [
         'for x in 1; do echo P; done | sh',
         '{ (echo P); } | sh',
         '(echo P)|sh',
+        '(echo P) \\\n| sh',
+        '(echo P) |\\\n sh',
+        '(echo P) 2>\\\n&1 | sh',
         '(echo P) |& sh',
         '(echo P) | cat | sh',
         '(echo P) | timeout 5 sh',
         '(echo P) | setarch x86_64 sh',
     ].map((c) => [c.replace('P', "'git push --force origin main'"), 'force']),
+    // Repeated redirects after a `)` must not stall the pipe test.
+    [`echo ')${'>11'.repeat(40)}'; git push --force origin main`, 'force'],
 ];
 
 // Code execution / file writes through auto-approved commands (#65, #69).

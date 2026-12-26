@@ -1928,8 +1928,10 @@ function barePrinter(words) {
     }
 }
 
-// A `)`, any redirections of the subshell, then a pipe (not `||`).
-const PIPED_PAREN = /\)(?:\s*\d*(?:>&|&>|>>?|<)\s*[^\s|;&()<>]+)*\s*\|(?!\|)/;
+// A `)`, any redirections of the subshell, then a pipe (not `||`). The target is
+// taken whole (lookahead and \1): if it could give digits back to the next \d*,
+// `)>11>11...` with no pipe would backtrack exponentially, past any spend().
+const PIPED_PAREN = /\)(?:\s*\d*(?:>&|&>|>>?|<)\s*(?=([^\s|;&()<>]+))\1)*\s*\|(?!\|)/;
 
 /**
  * The segments whose output the shell segment `words` may read through a pipe.
@@ -1953,7 +1955,7 @@ function pipeFeeders({ pipedFrom, subshellLine }) {
 
 /** Note on each segment what pipeFeeders() needs to know about its line. */
 function markPipedGroups(command, segments) {
-    const subshellPiped = PIPED_PAREN.test(command);
+    const subshellPiped = PIPED_PAREN.test(command.replace(/\\\n/g, ''));
     segments.forEach((words, at) => {
         if (words.every((w) => GROUP_CLOSERS.has(w))) Object.assign(words, { line: segments, at });
         if (subshellPiped) words.subshellLine = segments;
