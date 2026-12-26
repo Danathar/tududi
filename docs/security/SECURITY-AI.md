@@ -59,8 +59,8 @@ files, git options that read or write arbitrary files (`--output`,
 `--no-index`, `-O`, `--shallow-file`, `format-patch -o`) or run a program (`--ext-diff`, `fetch --upload-pack`), and
 git pagers, external diffs, config keys that run programs, and `-c` keys
 that switch off the `safe.*` setting in `.claude/settings.json`. It checks a
-script handed to a shell (`bash -c`, fish's `--command`, or a heredoc or
-`echo` text fed to it on stdin) as a command of its own. It also refuses git,
+script handed to a shell (`bash -c`, fish's `--command`, or a heredoc, `echo`
+or `printf` text fed to it on stdin) as a command of its own. It also refuses git,
 node, npm or a shell run through `xargs`, which appends arguments read at run
 time that none of those checks can see, and git,
 gh, node, npm or a shell anywhere behind `flock`, `watch`, `taskset`, `chrt`,
@@ -97,6 +97,14 @@ those can turn a folder into a link out of it first. A line that mentions
 `CDPATH` anywhere (`export CDPATH=...`, an array, a `$(cd ...)` before the
 assignment) counts every `cd` to a name that does not start with `./` as
 leaving the checkout.
+
+Git, node and npm in a `$(...)`, backticks or `<(...)` are refused when a `cd`
+that leaves the checkout comes before them on the line
+(`cd /tmp; echo "$(git diff a b)"`), and so is a call, after that `cd`, of a
+`NAME() { ...; }` or `function NAME { ...; }` function that runs them. What runs
+before the `cd` is not affected (`x=$(git describe); cd /tmp`). A function whose
+body is not written in braces (`NAME() ( ... )`) is read only where it is
+defined.
 
 The guard refuses `HOME`, `PATH`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` name
 assigned without a `NAME=value` word, too: `read`, `printf -v`, `let`, `(( ))`,

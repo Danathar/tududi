@@ -88,7 +88,10 @@
 //     or into a literal relative path inside the checkout is fine (on a line that
 //     mentions CDPATH the path must start with `./`), except on a
 //     line that mentions ln, mv or cp, which can turn the folder into a link
-//     out of the checkout first; on such a line `git -C` is refused too.
+//     out of the checkout first; on such a line `git -C` is refused too. Git
+//     in a substitution after the cd (`cd /tmp; x=$(git diff a b)`) counts, and
+//     so does git in the body of a function called after it; one that runs
+//     before the cd does not.
 //   - git, node, npm or a shell run through xargs: xargs appends words read at
 //     run time (`printf '%s\n' --output=FILE | xargs git log`), so none of the
 //     argument checks here could see them.
@@ -163,11 +166,11 @@ import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
-    ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, CHDIR, commandNameReader, commandStrings, COMMAND_STRING_SEPARATORS,
+    arithmeticAsText, ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, CHDIR, commandNameReader, commandStrings, COMMAND_STRING_SEPARATORS,
     EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, fishScripts, GIT_EXEC_OPTION,
     EXTGLOB_OPEN, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, isAssignment,
     KEYWORDS, MAX_UNLISTED_INNER, NOOP_PROGRAMS, OverBudget, PROGRAM_ENV, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, SHELLS,
-    spend, startBudget, tokenize, unquoted, WRAPPERS, wrapperTarget,
+    spend, startBudget, tokenize, unquoted, walkExpanded, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
 
 // Kept importable from here, where they were defined before the split.
@@ -1486,8 +1489,9 @@ function leavingState(w, n, state) {
  * script (`systemd-run --pipe bash <<< '...'`, `echo '...' | prlimit sh`).
  */
 function carryInput(from, to) {
-    const { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets, numericOuts } = from;
-    return Object.assign(to, { pipedFrom, stdinFrom, hereString, heredocBody, inputTargets, numericOuts, outs: from.outs ?? [] });
+    const { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody, inputTargets, numericOuts } = from;
+    const carried = { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody, inputTargets, numericOuts };
+    return Object.assign(to, carried, { outs: from.outs ?? [] });
 }
 
 /**
@@ -1780,9 +1784,16 @@ function definedFunctions(command) {
     return names;
 }
 
-/** The command word of a segment, past assignments, shell keywords and `coproc`, or undefined. */
+/** The command word of a segment, past assignments, shell keywords (`time -p` too) and `coproc`, or undefined. */
 function commandWord(words) {
-    return words.find((w) => !isAssignment(w) && !KEYWORDS.has(w) && w !== 'coproc');
+    return words.find(
+        (w, i) =>
+            !isAssignment(w) &&
+            !KEYWORDS.has(w) &&
+            w !== 'coproc' &&
+            w !== 'time' &&
+            !((w === '-p' || w === '--') && words.slice(0, i).includes('time')),
+    );
 }
 
 // How deep evalTextSegments() reads an eval inside eval text.
@@ -1878,13 +1889,123 @@ function blockAfterDirectoryChange(cmd, state) {
     );
 }
 
+// The most text one `printf` may print into a shell. Its format repeats for the
+// remaining arguments, so a short command can print more than Node can hold,
+// and a hook that dies lets the command run.
+const MAX_PRINTED = 65536;
+
+/**
+ * The index in `w`, whose first word is a wrapper, of the command it runs, or -1.
+ * wrapperTarget() reads a -v anywhere in `command ...` as the lookup form, so
+ * `command -p printf -v HOME 1` looked like a lookup. Only command's own
+ * leading options decide; its target is the first word after them.
+ */
+function wrappedIndex(cmd, w) {
+    const idx = cmd === 'sudo' ? sudoTarget(w) : wrapperTarget(w);
+    if (cmd !== 'command' || idx !== -1) return idx;
+    let k = 1;
+    while (k < w.length && /^-[a-zA-Z]+$/.test(w[k]) && !/[vV]/.test(w[k])) k++;
+    if (w[k] === '--') k++;
+    else if (/^-[a-zA-Z]+$/.test(w[k] ?? '')) return -1; // `command -v NAME` is a lookup
+    return k < w.length ? k : -1;
+}
+
+/**
+ * A segment without the assignments, reserved words and wrappers in front of
+ * its command: `{ FOO=1 command echo x` is read as `echo x`.
+ */
+function barePrinter(words) {
+    let w = words.slice();
+    for (;;) {
+        spend();
+        while (w.length && (isAssignment(w[0]) || KEYWORDS.has(w[0]) || w[0] === 'coproc')) w.shift();
+        const cmd = basename(w[0] ?? '');
+        if (!WRAPPERS.has(cmd)) return w;
+        if (cmd !== 'sudo') w = expandWrapperOptions(cmd, w);
+        const idx = wrappedIndex(cmd, w);
+        if (idx < 1) return [];
+        w = w.slice(idx);
+    }
+}
+
+// A `)`, any redirections of the subshell, then a pipe (not `||`). The target is
+// taken whole (lookahead and \1): if it could give digits back to the next \d*,
+// `)>11>11...` with no pipe would backtrack exponentially, past any spend().
+const PIPED_PAREN = /\)(?:\s*\d*(?:>&|&>|>>?|<)\s*(?=([^\s|;&()<>]+))\1)*\s*\|(?!\|)/;
+
+/**
+ * The segments whose output the shell segment `words` may read through a pipe.
+ * When one of them closes a group (`{ ...; }`, `if ...; fi`, `done`), every
+ * earlier segment in the line is one too: where the group began is not tracked,
+ * as in spreadGroupRedirects(). The reader records no pipe after a `)`, so a
+ * line that pipes one reads every segment.
+ */
+function pipeFeeders({ pipedFrom, subshellLine }) {
+    const feeders = new Set(subshellLine);
+    let groupEnd = 0;
+    let line;
+    for (let p = pipedFrom; p; p = p.pipedFrom) {
+        spend();
+        feeders.add(p);
+        if (p.line && p.at > groupEnd) ({ line, at: groupEnd } = p);
+    }
+    for (let k = 0; k < groupEnd; k++) feeders.add(line[k]);
+    return [...feeders];
+}
+
+/** Note on each segment what pipeFeeders() needs to know about its line. */
+function markPipedGroups(command, segments) {
+    const subshellPiped = PIPED_PAREN.test(command.replace(/\\\n/g, ''));
+    segments.forEach((words, at) => {
+        if (words.every((w) => GROUP_CLOSERS.has(w))) Object.assign(words, { line: segments, at });
+        if (subshellPiped) words.subshellLine = segments;
+    });
+}
+
+/**
+ * The text a literal `echo` or `printf` segment prints, for a shell it is piped
+ * into. `echo` keeps every word after its own leading -n/-e/-E, since a later
+ * one is an option of the printed command. `printf` is read twice: its
+ * arguments alone, and its format with each conversion replaced by the next
+ * argument, the format repeating while arguments remain, as the shell does it.
+ */
+function printedTexts(segment) {
+    const words = barePrinter(segment);
+    const name = basename(words[0] ?? '');
+    const rest = words.slice(1);
+    const lineBreaks = (text) => text.replace(/\\n/g, '\n');
+    if (name === 'echo') {
+        let escapes = false;
+        while (/^-[neE]+$/.test(rest[0] ?? '')) escapes = rest.shift().includes('e') || escapes;
+        const text = rest.join(' ');
+        return [escapes ? lineBreaks(text) : text];
+    }
+    if (name !== 'printf') return [];
+    const operands = rest.filter((a) => !a.startsWith('-')).slice(1);
+    if (rest[0] === '--') rest.shift();
+    const [format = '', ...args] = rest;
+    let used = 0;
+    let printed = '';
+    do {
+        spend();
+        printed += format.replace(/%(%|[-+ #0-9.*]*[a-zA-Z])/g, (_, c) => (c === '%' ? '%' : (args[used++] ?? '')));
+        if (printed.length > MAX_PRINTED) {
+            throw new OverBudget(
+                `Blocked: this printf pipes more than ${MAX_PRINTED} characters into a shell, too much to check. ` +
+                    'Put the commands in a script file, or run them as commands of their own.'
+            );
+        }
+    } while (used > 0 && used < args.length);
+    return [operands.join(' '), lineBreaks(printed)];
+}
+
 /**
  * The refusal for the code a shell invocation runs, or null: its command
  * strings, or, with no script operand or with -s, what is fed to it on stdin. `words` is
  * the segment as the tokenizer read it (see carryInput()).
  */
 function checkShellScripts(cmd, args, words, state) {
-    const { pipedFrom, hereString, heredocBody } = words;
+    const { hereString, heredocBody } = words;
     let scripts;
     const options = readShellOptions(args);
     // With -s the program comes from stdin, and the operands become $1...
@@ -1919,19 +2040,14 @@ function checkShellScripts(cmd, args, words, state) {
     // (`cat <<'EOF' | bash`, `echo 'git push ...' | sh`). The name in
     // `bash -o allexport` is an option's value, not a script.
     if (readsStdin || !args.some((a) => !a.startsWith('-')) || !options.operands.length) {
-        const feeders = [];
-        for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
-        const literal = (f) => {
-            const name = basename(f[0] ?? '');
-            if (name !== 'echo' && name !== 'printf') return undefined;
-            const rest = f.slice(1).filter((a) => !a.startsWith('-'));
-            if (name === 'printf') rest.shift(); // the format string
-            return rest.join(' ');
-        };
-        for (const text of [heredocBody, hereString, ...feeders.flatMap((f) => [f.heredocBody, f.hereString, literal(f)])]) {
-            if (text === undefined) continue;
-            const r = checkCommand(text, state);
-            if (r) return r;
+        // One feeder at a time, so their printed texts are not all held at once.
+        const fedBy = (f) => [f.heredocBody, f.hereString, ...printedTexts(f)];
+        for (const feeder of [null, ...pipeFeeders(words)]) {
+            for (const text of feeder ? fedBy(feeder) : [heredocBody, hereString]) {
+                if (text === undefined) continue;
+                const r = checkCommand(text, state);
+                if (r) return r;
+            }
         }
     }
     return null;
@@ -2086,18 +2202,7 @@ function checkSegment(words, state) {
         // wrapper (`nice taskset -c 0 git log`) below, and a command name made
         // only of wildcards in the wrapper's command position (`nice * diff`)
         // is refused above.
-        let idx = cmd === 'sudo' ? sudoTarget(w) : wrapperTarget(w);
-        // wrapperTarget() reads a -v anywhere in `command ...` as the lookup
-        // form, so `command -p printf -v HOME 1` looked like a lookup. Only
-        // command's own leading options decide; its target is the first word
-        // after them.
-        if (cmd === 'command' && idx === -1) {
-            let k = 1;
-            while (k < w.length && /^-[a-zA-Z]+$/.test(w[k]) && !/[vV]/.test(w[k])) k++;
-            if (w[k] === '--') k++;
-            else if (/^-[a-zA-Z]+$/.test(w[k] ?? '')) k = w.length; // `command -v NAME` is a lookup
-            if (k < w.length) idx = k;
-        }
+        const idx = wrappedIndex(cmd, w);
         for (const x of w.slice(1, idx === -1 ? w.length : idx)) if (isAssignment(x)) assign(x);
         if (idx === -1) return checkCodeEnv(Object.keys(inlineEnv));
         // Any xargs on the way to the real command counts, so an outer wrapper
@@ -2304,6 +2409,124 @@ function checkSegment(words, state) {
     return checkUnlistedProgram(carryInput(words, w), inlineEnv, state);
 }
 
+/**
+ * The segments of `command` in order, each with the substitutions written in
+ * it: a list of { words, subs }. `substitutions` is what extractSubstitutions()
+ * found, in the order this same walk meets them. A substitution stands in the
+ * last segment of the text before it; one in a here-document body belongs to
+ * the segment the here-document feeds, and one in a comment runs nothing. When
+ * the tokenizer reads a line more than once the place found can only be later
+ * than the real one, which can only refuse more.
+ */
+function placeSubstitutions(command, segments, substitutions) {
+    const line = segments.map((words) => ({ words, subs: [] }));
+    let next = 0;
+    walkExpanded(command, (text, i, inDouble) => {
+        const c = text[i];
+        const paren = (c === '$' || (!inDouble && (c === '<' || c === '>'))) && text[i + 1] === '(';
+        if (!paren && c !== '`') return undefined;
+        spend();
+        const sub = substitutions[next++];
+        const at =
+            text.length === command.length
+                ? Math.min(tokenize(`${text.slice(0, i)}x`).length, segments.length) - 1
+                : segments.findLastIndex((words) => words.heredocBody?.includes(text));
+        line[at]?.subs.push(sub);
+        return i + (paren ? 2 : 1) + sub.length + 1;
+    });
+    return line;
+}
+
+// Words after which a `{` or `}` is still read as a reserved word.
+const BEFORE_BRACE = new Set([...KEYWORDS, 'fi', 'done', 'esac', 'time', '-p', '--', 'coproc']);
+
+/**
+ * How many more brace groups are open after the segment `words` than before it.
+ * Only a `{` or `}` where bash reads a command counts, so an argument
+ * (`echo '{'`) does not, and `fi }`, `done }`, `esac }` and `]] }` close.
+ */
+function braceDepth(words) {
+    let depth = 0;
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (w === '{') depth++;
+        else if (w === '}') depth--;
+        else if (w === '[[' && words.includes(']]', i)) i = words.indexOf(']]', i);
+        else if (w === 'function') i++;
+        else if (words[i + 1] === '{' && words[i - 1] === 'coproc') continue;
+        else if (!BEFORE_BRACE.has(w)) break;
+    }
+    return depth;
+}
+
+/**
+ * The bodies of the `{ ...; }` functions named in `names` that `line` (see
+ * placeSubstitutions()) defines, as a Map from name to the body's part of the
+ * line. Each segment of a definition is marked `defines`: it runs when the
+ * function is called, not where it is written. `f() {` reads as the segment
+ * `f` and then one that opens with `{`; `function f {` is one segment. When no
+ * end is found the body is the rest of the line, and none of it is marked: it
+ * is followed both where it is written and at each call.
+ */
+function functionBodies(line, names) {
+    const bodies = new Map();
+    for (let at = 0; at < line.length; at++) {
+        const { words } = line[at];
+        const keyword = words[0] === 'function';
+        const name = keyword ? words[1] : commandWord(words);
+        if (!names.has(name) || bodies.has(name)) continue;
+        const start = keyword && words[2] === '{' ? at : at + 1;
+        if (start > at && (words.at(-1) !== name || line[start]?.words[0] !== '{')) continue;
+        let end = start;
+        let depth = 0;
+        do {
+            depth += braceDepth(line[end++].words);
+        } while (depth > 0 && end < line.length);
+        bodies.set(name, line.slice(start, end));
+        if (depth > 0) continue;
+        for (const part of line.slice(at, end)) part.defines = true;
+        at = end - 1;
+    }
+    return bodies;
+}
+
+/**
+ * The refusal for git, node or npm that a substitution or a function call on
+ * `line` runs after a `cd` that may leave the checkout, or null. checkCommand()
+ * reads every substitution before the segments and a function body where it is
+ * written, so neither saw a `cd` that stands between. Here the line is followed
+ * in the order it runs: `shell.leftCheckout` starts as the line did and is set
+ * by the segment that moves the shell, a call's body included. Outside a body
+ * the segments themselves were checked already, so only their `cd` counts.
+ */
+function checkAfterDirectoryChange(line, shell, inBody = false) {
+    for (const { words, subs } of line) {
+        spend();
+        if (shell.leftCheckout !== undefined) {
+            for (const sub of subs) {
+                const r = checkCommand(sub, Object.create(shell));
+                if (r) return r;
+            }
+        }
+        if (inBody || shell.leftCheckout === undefined) {
+            const r = checkSegment(words, shell);
+            if (r && inBody) return r;
+        }
+        const name = commandWord(words[0] === 'function' ? words.slice(3) : words);
+        const body = shell.functionBodies?.get(name);
+        const running = shell.runningFunctions ?? [];
+        if (!body || running.includes(name)) continue;
+        const call = Object.assign(Object.create(shell), {
+            leftCheckout: shell.leftCheckout,
+            runningFunctions: [...running, name],
+        });
+        const r = checkAfterDirectoryChange(body, call, true);
+        if (r) return r;
+        shell.leftCheckout = call.leftCheckout;
+    }
+    return null;
+}
+
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
     // A redirection on the eval that runs this text applies to every command in
@@ -2337,7 +2560,8 @@ export function checkCommand(command, state = {}) {
     // The functions the line defines (also inside eval text, which runs in this
     // shell) and every segment a call of one may run, kept on the state so an
     // eval's text and a substitution see the ones around them.
-    state.functions = new Set([...(state.functions ?? []), ...definedFunctions(command)]);
+    const defined = definedFunctions(command);
+    state.functions = new Set([...(state.functions ?? []), ...defined]);
     state.knownSegments = [...(state.knownSegments ?? []), ...segments, ...evalTextSegments(segments)];
     // Kept on the state so a substitution sees it: `ln -s /tmp t; x="$(cd t && git log -1)"`.
     state.linking = Boolean(state.linking) || mentionsLinker(command);
@@ -2346,12 +2570,26 @@ export function checkCommand(command, state = {}) {
     const exportedBefore = exported();
     const leftBefore = state.leftCheckout;
     const substitutions = extractSubstitutions(command);
+    // The line in running order is read as one text, the arithmetic reading
+    // (see arithmeticAsText()): tokenize() and walkExpanded() read a line with a
+    // `(( y = 1 << 2 ))` twice, which would put what runs before a `cd` after it.
+    const placed = () => {
+        const text = arithmeticAsText(command);
+        if (text === command) return placeSubstitutions(command, segments, substitutions);
+        return placeSubstitutions(text, tokenize(text), extractSubstitutions(text));
+    };
+    let line;
+    if (defined.size) {
+        line = placed();
+        state.functionBodies = new Map([...(state.functionBodies ?? []), ...functionBodies(line, defined)]);
+    }
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
     state.allexport = exporting; // a substitution runs in a shell of its own
     spreadGroupRedirects(segments);
+    markPipedGroups(command, segments);
     if (!state.rechecking) {
         for (const words of segments) {
             const r = checkFunctionCall(words, state);
@@ -2360,6 +2598,19 @@ export function checkCommand(command, state = {}) {
     }
     for (const words of segments) {
         const r = checkSegment(words, state);
+        if (r) return r;
+    }
+    // Substitutions and function bodies were read without the `cd` before them.
+    // On a line that started outside the checkout only a call is left to read:
+    // its substitutions were checked as outside already.
+    if (state.leftCheckout !== undefined && (state.functionBodies?.size || (leftBefore === undefined && substitutions.length))) {
+        line ??= placed();
+        const runs = line
+            .filter((part) => !part.defines)
+            .map(({ words, subs }) => ({ words, subs: leftBefore === undefined ? subs : [] }));
+        // `rechecking`: calls with a redirection or a variable in front were read above.
+        const shell = Object.assign(Object.create(state), { leftCheckout: leftBefore, rechecking: true });
+        const r = checkAfterDirectoryChange(runs, shell);
         if (r) return r;
     }
     if ((!state.allexport || exporting) && exported() === exportedBefore) return null;
