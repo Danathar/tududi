@@ -5,6 +5,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ## Unreleased
 
+## 2.1.9
+
 ### Added
 
 - The Cloud plans page and the trial reminder email announce a decided price
@@ -76,6 +78,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Project owners see the tasks and notes other people add to their projects in
+  every list, search, export, CalDAV and MCP, not only on the project page.
+  Today, Upcoming, metrics and plan suggestions still show only your own work.
+  Ported from upstream chrisvel/tududi#2199.
 - The Cloud plans page and the trial reminder email say what the trial and Pro
   include: the trial already has the AI assistant and one member, and Pro is
   for one person.
