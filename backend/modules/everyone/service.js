@@ -4,6 +4,7 @@ const { Op } = require('sequelize');
 const { Task, Project } = require('../../models');
 const permissionsService = require('../../services/permissionsService');
 const permissionSources = require('../../services/permissionSources');
+const { notInTemplate } = require('../../services/templateTasks');
 const { getVisibleMemberIds } = require('../../services/workspaceMembers');
 const peopleRepository = require('../people/repository');
 const { getTaskIncludeConfig } = require('../tasks/queries/query-builders');
@@ -194,6 +195,7 @@ async function getEveryoneTimeline(user, timezone, { from, days } = {}) {
         where: {
             [Op.and]: [
                 { user_id: user.id },
+                notInTemplate(),
                 { status: { [Op.notIn]: HIDDEN_STATUSES } },
                 { parent_task_id: null },
                 { recurring_parent_id: null },

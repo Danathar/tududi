@@ -3,6 +3,7 @@ const { Op } = require('sequelize');
 const moment = require('moment-timezone');
 const { getSafeTimezone } = require('../../utils/timezone-utils');
 const TelegramPoller = require('../telegram/telegramPoller');
+const { notInTemplate } = require('../../services/templateTasks');
 
 // escape markdown special characters
 const escapeMarkdown = (text) => {
@@ -157,6 +158,7 @@ const fetchDueTodayTasks = async (userId, today, tomorrow) =>
     await Task.findAll({
         where: {
             user_id: userId,
+            [Op.and]: [notInTemplate()],
             due_date: {
                 [Op.gte]: today,
                 [Op.lt]: tomorrow,
@@ -172,6 +174,7 @@ const fetchInProgressTasks = async (userId) =>
     await Task.findAll({
         where: {
             user_id: userId,
+            [Op.and]: [notInTemplate()],
             status: 1, // in_progress
         },
         include: [{ model: Project, attributes: ['name'] }],
@@ -183,6 +186,7 @@ const fetchCompletedTodayTasks = async (userId, today, tomorrow) =>
     await Task.findAll({
         where: {
             user_id: userId,
+            [Op.and]: [notInTemplate()],
             status: 2, // done
             parent_task_id: null,
             completed_at: {
@@ -203,6 +207,7 @@ const fetchSuggestedTasks = async (userId, excludedIds) => {
     return await Task.findAll({
         where: {
             user_id: userId,
+            [Op.and]: [notInTemplate()],
             status: { [Op.ne]: 2 }, // not done
             id: { [Op.notIn]: excludedIds },
             [Op.or]: [

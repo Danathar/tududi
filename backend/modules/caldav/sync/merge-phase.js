@@ -1,6 +1,6 @@
 const { AppError } = require('../../../shared/errors');
 const logger = require('../../../services/logService');
-const { Task } = require('../../../models');
+const { Task, Project } = require('../../../models');
 const SyncStateRepository = require('../repositories/sync-state-repository');
 const CalendarRepository = require('../repositories/calendar-repository');
 const ConflictResolver = require('./conflict-resolver');
@@ -92,6 +92,24 @@ class MergePhase {
             return;
         }
 
+        // A template's tasks are not synced, so removing an old remote copy of
+        // one says nothing about the task: forget the copy on this calendar
+        // and keep the task.
+        if (await this._isTemplateTask(existingTask)) {
+            if (!dryRun) {
+                const state =
+                    hrefState ||
+                    (await SyncStateRepository.findByTaskAndCalendar(
+                        existingTask.id,
+                        calendar.id
+                    ));
+                if (state) {
+                    await SyncStateRepository.destroy(state);
+                }
+            }
+            return;
+        }
+
         const taskUid = existingTask.uid;
 
         const syncState =
@@ -161,6 +179,14 @@ class MergePhase {
 
         results.deleted.push({ uid: taskUid, taskId: existingTask.id });
         logger.logInfo(`Task ${taskUid} deleted`);
+    }
+
+    async _isTemplateTask(task) {
+        if (!task.project_id) return false;
+        const templates = await Project.count({
+            where: { id: task.project_id, is_template: true },
+        });
+        return templates > 0;
     }
 
     async _handleCreateOrUpdate(change, calendar, dryRun, results) {
