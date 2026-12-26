@@ -599,20 +599,6 @@ describe('TodayPage', () => {
             screen.queryByTestId('sortable-agenda-task-timed')
         ).not.toBeInTheDocument();
     });
-});
-
-describe('DurationChips', () => {
-    it('marks the selected length and reports clicks', () => {
-        const onChange = jest.fn();
-        render(<DurationChips value={30} onChange={onChange} />);
-
-        expect(screen.getByRole('radio', { name: '30m' })).toHaveAttribute(
-            'aria-checked',
-            'true'
-        );
-        fireEvent.click(screen.getByRole('radio', { name: '2h' }));
-        expect(onChange).toHaveBeenCalledWith(120);
-    });
 
     it.each([
         ['a task is added', 'task', false, 2],
@@ -642,4 +628,18 @@ describe('DurationChips', () => {
             );
         }
     );
+});
+
+describe('DurationChips', () => {
+    it('marks the selected length and reports clicks', () => {
+        const onChange = jest.fn();
+        render(<DurationChips value={30} onChange={onChange} />);
+
+        expect(screen.getByRole('radio', { name: '30m' })).toHaveAttribute(
+            'aria-checked',
+            'true'
+        );
+        fireEvent.click(screen.getByRole('radio', { name: '2h' }));
+        expect(onChange).toHaveBeenCalledWith(120);
+    });
 });
