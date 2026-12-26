@@ -105,6 +105,20 @@ assigned without a `NAME=value` word, too: `read`, `printf -v`, `let`, `(( ))`,
 (`exec {HOME}>/dev/null`), element 0 (`PATH[0]=x`), a nameref
 (`declare -n r=HOME`) and `command -p printf -v`.
 
+The guard refuses git when a variable it would refuse on git itself is written
+in front of a shell, `eval`, `env -S` or another program whose command string
+runs git (`GIT_EXTERNAL_DIFF=x bash -c 'git diff'`), and node or npm when that
+variable is `PATH`. Other variables pass (`LC_ALL=C bash -c 'git log -1'`). It
+also refuses git once the shell exports every variable it assigns: after
+`set -a`, `set -o allexport` or `shopt -so allexport`, and inside a shell
+started with `-a` or `-o allexport`. A later `set +a` does not lift that, since
+a name already exported stays exported, and a subshell that turned it on counts
+for the rest of the line. When the line turns it on anywhere, git in a
+`$(...)`, a function body, a loop or a `trap` on that line is refused too, even
+when it is written earlier. Run git as a Bash call of its own instead. node and
+npm still run after it (`set -a; . ./x.env; set +a; npm test`), and
+`set -euo pipefail` is not affected.
+
 The guard refuses a redirection on git, node or npm that writes a file
 (`git log -1 >notes.txt`, `>>`, `1<>`): the shell opens the file before the
 command starts, so a pre-approved command could write chosen text into any
