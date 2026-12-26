@@ -166,7 +166,7 @@ import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
-    ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, CHDIR, commandNameReader, commandStrings, COMMAND_STRING_SEPARATORS,
+    arithmeticAsText, ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, CHDIR, commandNameReader, commandStrings, COMMAND_STRING_SEPARATORS,
     EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, fishScripts, GIT_EXEC_OPTION,
     EXTGLOB_OPEN, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, isAssignment,
     KEYWORDS, MAX_UNLISTED_INNER, NOOP_PROGRAMS, OverBudget, PROGRAM_ENV, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, SHELLS,
@@ -1783,9 +1783,16 @@ function definedFunctions(command) {
     return names;
 }
 
-/** The command word of a segment, past assignments, shell keywords and `coproc`, or undefined. */
+/** The command word of a segment, past assignments, shell keywords (`time -p` too) and `coproc`, or undefined. */
 function commandWord(words) {
-    return words.find((w) => !isAssignment(w) && !KEYWORDS.has(w) && w !== 'coproc');
+    return words.find(
+        (w, i) =>
+            !isAssignment(w) &&
+            !KEYWORDS.has(w) &&
+            w !== 'coproc' &&
+            w !== 'time' &&
+            !((w === '-p' || w === '--') && words.slice(0, i).includes('time')),
+    );
 }
 
 // How deep evalTextSegments() reads an eval inside eval text.
@@ -2335,12 +2342,36 @@ function placeSubstitutions(command, segments, substitutions) {
     return line;
 }
 
+// Words after which a `{` or `}` is still read as a reserved word.
+const BEFORE_BRACE = new Set([...KEYWORDS, 'fi', 'done', 'esac', 'time', '-p', '--', 'coproc']);
+
+/**
+ * How many more brace groups are open after the segment `words` than before it.
+ * Only a `{` or `}` where bash reads a command counts, so an argument
+ * (`echo '{'`) does not, and `fi }`, `done }`, `esac }` and `]] }` close.
+ */
+function braceDepth(words) {
+    let depth = 0;
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (w === '{') depth++;
+        else if (w === '}') depth--;
+        else if (w === '[[' && words.includes(']]', i)) i = words.indexOf(']]', i);
+        else if (w === 'function') i++;
+        else if (words[i + 1] === '{' && words[i - 1] === 'coproc') continue;
+        else if (!BEFORE_BRACE.has(w)) break;
+    }
+    return depth;
+}
+
 /**
  * The bodies of the `{ ...; }` functions named in `names` that `line` (see
  * placeSubstitutions()) defines, as a Map from name to the body's part of the
  * line. Each segment of a definition is marked `defines`: it runs when the
  * function is called, not where it is written. `f() {` reads as the segment
- * `f` and then one that opens with `{`; `function f {` is one segment.
+ * `f` and then one that opens with `{`; `function f {` is one segment. When no
+ * end is found the body is the rest of the line, and none of it is marked: it
+ * is followed both where it is written and at each call.
  */
 function functionBodies(line, names) {
     const bodies = new Map();
@@ -2354,11 +2385,10 @@ function functionBodies(line, names) {
         let end = start;
         let depth = 0;
         do {
-            const inner = line[end++].words;
-            const other = inner.findIndex((w) => w !== '}');
-            depth += inner.filter((w) => w === '{').length - (other === -1 ? inner.length : other);
+            depth += braceDepth(line[end++].words);
         } while (depth > 0 && end < line.length);
         bodies.set(name, line.slice(start, end));
+        if (depth > 0) continue;
         for (const part of line.slice(at, end)) part.defines = true;
         at = end - 1;
     }
@@ -2445,9 +2475,17 @@ export function checkCommand(command, state = {}) {
     const exportedBefore = exported();
     const leftBefore = state.leftCheckout;
     const substitutions = extractSubstitutions(command);
+    // The line in running order is read as one text, the arithmetic reading
+    // (see arithmeticAsText()): tokenize() and walkExpanded() read a line with a
+    // `(( y = 1 << 2 ))` twice, which would put what runs before a `cd` after it.
+    const placed = () => {
+        const text = arithmeticAsText(command);
+        if (text === command) return placeSubstitutions(command, segments, substitutions);
+        return placeSubstitutions(text, tokenize(text), extractSubstitutions(text));
+    };
     let line;
     if (defined.size) {
-        line = placeSubstitutions(command, segments, substitutions);
+        line = placed();
         state.functionBodies = new Map([...(state.functionBodies ?? []), ...functionBodies(line, defined)]);
     }
     for (const sub of substitutions) {
@@ -2470,7 +2508,7 @@ export function checkCommand(command, state = {}) {
     // On a line that started outside the checkout only a call is left to read:
     // its substitutions were checked as outside already.
     if (state.leftCheckout !== undefined && (state.functionBodies?.size || (leftBefore === undefined && substitutions.length))) {
-        line ??= placeSubstitutions(command, segments, substitutions);
+        line ??= placed();
         const runs = line
             .filter((part) => !part.defines)
             .map(({ words, subs }) => ({ words, subs: leftBefore === undefined ? subs : [] }));
