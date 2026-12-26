@@ -66,6 +66,10 @@ Notable changes to tududi. Versions match the git tags and the
   moving from 1.x to 2.0.
 - A task's activity history no longer says the end date of a repeating task
   changed when you only edited other repeat settings, such as the interval.
+- Saving a project as a template no longer adds a second copy of its tasks to
+  All Tasks, Upcoming, search, the daily plan, task counts, summaries and
+  CalDAV, and no longer sends reminders for them. Copies already pushed to a
+  remote calendar stay there until you delete them.
 - A recurring task with an end date now includes that day. Before, the series
   stopped one occurrence early, or two for users west of UTC. Completing,
   skipping, the Upcoming preview, the next dates list and CalDAV sync all

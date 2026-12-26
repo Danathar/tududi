@@ -8,6 +8,7 @@ const {
     getDayBoundsInUTC,
 } = require('../../utils/timezone-utils');
 const { logError } = require('../../services/logService');
+const { notInTemplate } = require('../../services/templateTasks');
 const dispatcher = require('./dispatcher');
 const { taskPayload } = require('./taskEvents');
 
@@ -24,6 +25,7 @@ async function findTasks(userId, where) {
             user_id: userId,
             habit_mode: { [Op.not]: true },
             status: { [Op.notIn]: OPEN_STATUSES_EXCLUDED },
+            [Op.and]: [notInTemplate()],
             ...where,
         },
         order: [

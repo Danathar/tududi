@@ -3,6 +3,7 @@
 const { Op } = require('sequelize');
 const { Task, User, Notification } = require('../../models');
 const { logError } = require('../../services/logService');
+const { notInTemplate } = require('../../services/templateTasks');
 const {
     shouldSendInAppNotification,
     shouldSendTelegramNotification,
@@ -15,6 +16,7 @@ async function checkTaskReminders(now = new Date()) {
         where: {
             reminder_at: { [Op.not]: null, [Op.lte]: now },
             reminder_sent_at: null,
+            [Op.and]: [notInTemplate()],
             status: {
                 [Op.notIn]: [
                     Task.STATUS.DONE,

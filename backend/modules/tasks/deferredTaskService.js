@@ -1,6 +1,7 @@
 const { Task, Notification, User } = require('../../models');
 const { Op } = require('sequelize');
 const { logError } = require('../../services/logService');
+const { notInTemplate } = require('../../services/templateTasks');
 const {
     shouldSendInAppNotification,
     shouldSendTelegramNotification,
@@ -32,6 +33,7 @@ async function checkDeferredTasks() {
                     [Op.gte]: oneDayAgo,
                     [Op.lte]: fiveMinutesFromNow,
                 },
+                [Op.and]: [notInTemplate()],
                 // Done, archived and cancelled tasks never become active.
                 status: {
                     [Op.notIn]: [

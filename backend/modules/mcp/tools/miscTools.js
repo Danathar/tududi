@@ -3,6 +3,7 @@
 const { Task, Project, Note } = require('../../../models');
 const { Op } = require('sequelize');
 const { ciLike } = require('../../../utils/db-dialect');
+const { notInTemplate } = require('../../../services/templateTasks');
 
 /**
  * Register miscellaneous MCP tools
@@ -44,6 +45,7 @@ function registerMiscTools(server, context, tools) {
                 const tasks = await Task.findAll({
                     where: {
                         user_id: context.userId,
+                        [Op.and]: [notInTemplate()],
                         [Op.or]: [
                             { name: ciLike(`%${query}%`) },
                             { note: ciLike(`%${query}%`) },
@@ -67,6 +69,7 @@ function registerMiscTools(server, context, tools) {
                 const projects = await Project.findAll({
                     where: {
                         user_id: context.userId,
+                        is_template: false,
                         [Op.or]: [
                             { name: ciLike(`%${query}%`) },
                             { description: ciLike(`%${query}%`) },

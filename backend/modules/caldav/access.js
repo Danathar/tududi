@@ -1,3 +1,4 @@
+const { Op } = require('sequelize');
 const { Project } = require('../../models');
 const permissionsService = require('../../services/permissionsService');
 
@@ -28,10 +29,15 @@ async function canWriteTask(task, userId) {
 
 async function visibleProjects(userId) {
     return Project.findAll({
-        where: await permissionsService.ownershipOrPermissionWhere(
-            'project',
-            userId
-        ),
+        where: {
+            [Op.and]: [
+                { is_template: false },
+                await permissionsService.ownershipOrPermissionWhere(
+                    'project',
+                    userId
+                ),
+            ],
+        },
         attributes: ['id', 'uid', 'name', 'user_id'],
         order: [['name', 'ASC']],
     });

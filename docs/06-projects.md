@@ -528,7 +528,7 @@ A project kept in a shared area (or linked to a shared goal) is shared with ever
 
 ## Project Templates
 
-A template is a project row with `is_template = true`. Templates live on the **Templates** page, not in the Projects list.
+A template is a project row with `is_template = true`. Templates live on the **Templates** page, not in the Projects list. The tasks inside a template are plans, not work: they stay out of task lists, search, counts, the daily plan, summaries, notifications and CalDAV, and you see them only by opening the template. New task queries leave them out with `notInTemplate()` (`backend/services/templateTasks.js`).
 
 - **Save as template**: from a project (`POST /api/project/:uid/save-as-template`). Tasks are copied with their status reset, and tags are copied.
 - **Create from template**: clone a template into a new project (`POST /api/template/:uid/clone`). The default name is "<template> (Copy)" and task statuses are reset unless the caller passes `resetStatus: false`.
