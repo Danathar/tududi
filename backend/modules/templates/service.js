@@ -6,7 +6,8 @@ const https = require('https');
 const http = require('http');
 const { URL } = require('url');
 const { Op } = require('sequelize');
-const { Task, sequelize } = require('../../models');
+const moment = require('moment-timezone');
+const { Task, User, sequelize } = require('../../models');
 const templatesRepository = require('./repository');
 const projectsRepository = require('../projects/repository');
 const { validateUid, validateName } = require('./utils/validation');
@@ -17,6 +18,10 @@ const { validateAreaAccess } = require('../tasks/utils/validation');
 const { validateTagName } = require('../tags/tagsService');
 const { logError } = require('../../services/logService');
 const { getConfig } = require('../../config/config');
+const {
+    getSafeTimezone,
+    utcToUserDateString,
+} = require('../../utils/timezone-utils');
 
 async function updateTemplateTags(project, tagsData, userId) {
     if (!tagsData) return;
@@ -49,11 +54,22 @@ async function updateTemplateTags(project, tagsData, userId) {
     await project.setTags([...existingTags, ...createdTags]);
 }
 
-function applyDateOffset(dateValue, offsetMs) {
-    if (!dateValue || !offsetMs) return dateValue;
-    const d = new Date(dateValue);
-    if (isNaN(d.getTime())) return dateValue;
-    return new Date(d.getTime() + offsetMs).toISOString();
+// Moves a stored instant by whole days in the user's timezone, so a whole-day
+// date stays at the end (or start) of its day and a timed one keeps its time.
+function shiftDays(dateValue, days, timezone) {
+    if (!dateValue || !days) return dateValue || null;
+    const shifted = moment.tz(new Date(dateValue), timezone);
+    return shifted.isValid() ? shifted.add(days, 'days').toDate() : dateValue;
+}
+
+// Whole days from the earliest due date to the chosen start date.
+function daysToStartDate(startDate, tasks, timezone) {
+    if (!startDate) return 0;
+    const earliest = findEarliestDueDate(tasks);
+    const start = moment.utc(startDate);
+    if (!earliest || !start.isValid()) return 0;
+    const earliestDay = moment.utc(utcToUserDateString(earliest, timezone));
+    return start.startOf('day').diff(earliestDay, 'days');
 }
 
 function findEarliestDueDate(tasks) {
@@ -77,6 +93,19 @@ function findEarliestDueDate(tasks) {
         }
     }
     return earliest;
+}
+
+async function copyTaskTags(task, tags, userId, transaction) {
+    if (!tags || tags.length === 0) return;
+    const names = [...new Set(tags.map((tag) => tag.name))];
+    const existing = await templatesRepository.findTagsByNames(userId, names);
+    const existingNames = existing.map((tag) => tag.name);
+    const created = await Promise.all(
+        names
+            .filter((name) => !existingNames.includes(name))
+            .map((name) => templatesRepository.createTag(name, userId))
+    );
+    await task.setTags([...existing, ...created], { transaction });
 }
 
 function httpGet(urlStr, headers = {}) {
@@ -312,127 +341,55 @@ class TemplatesService {
             (t) => !t.parent_task_id
         );
 
-        let offsetMs = 0;
-        if (options.startDate && parentTasks.length > 0) {
-            const allTasks = sourceJson.Tasks || [];
-            const earliest = findEarliestDueDate(allTasks);
-            if (earliest) {
-                offsetMs =
-                    new Date(options.startDate).getTime() - earliest.getTime();
-            }
-        }
+        const user = await User.findByPk(userId, { attributes: ['timezone'] });
+        const timezone = getSafeTimezone(user?.timezone);
+        const days = daysToStartDate(options.startDate, parentTasks, timezone);
 
         const idMap = {};
 
         await sequelize.transaction(async (transaction) => {
-            for (const task of parentTasks) {
-                const newTaskUid = generateUid();
-                const newTask = await Task.create(
+            // The one list of what a copied task keeps.
+            const copyTask = async (task, parentTaskId = null) => {
+                const copy = await Task.create(
                     {
-                        uid: newTaskUid,
+                        uid: generateUid(),
                         name: task.name,
                         note: task.note || null,
                         priority: task.priority ?? null,
                         status: options.resetStatus ? 0 : task.status,
-                        due_date: applyDateOffset(task.due_date, offsetMs),
+                        due_date: shiftDays(task.due_date, days, timezone),
+                        due_has_time: task.due_has_time ?? false,
+                        start_date: shiftDays(task.start_date, days, timezone),
+                        start_has_time: task.start_has_time ?? false,
+                        estimated_minutes: task.estimated_minutes ?? null,
+                        order: task.order ?? null,
                         project_id: targetProject.id,
+                        parent_task_id: parentTaskId,
                         user_id: userId,
                         recurrence_type: 'none',
                     },
                     { transaction }
                 );
+                await copyTaskTags(copy, task.Tags, userId, transaction);
+                return copy;
+            };
 
+            for (const task of parentTasks) {
+                const newTask = await copyTask(task);
                 idMap[task.id] = newTask.id;
 
-                if (task.Tags && task.Tags.length > 0) {
-                    const tagNames = task.Tags.map((tg) => tg.name);
-                    const existingTags =
-                        await templatesRepository.findTagsByNames(
-                            userId,
-                            tagNames
-                        );
-                    const existingNames = existingTags.map((tg) => tg.name);
-                    const newTagNames = tagNames.filter(
-                        (n) => !existingNames.includes(n)
-                    );
-                    const createdTags = await Promise.all(
-                        newTagNames.map((n) =>
-                            templatesRepository.createTag(n, userId)
-                        )
-                    );
-                    await newTask.setTags([...existingTags, ...createdTags], {
-                        transaction,
-                    });
-                }
-
-                const nestedSubtasks = task.Subtasks || task.subtasks || [];
-                if (nestedSubtasks.length > 0) {
-                    for (const sub of nestedSubtasks) {
-                        await Task.create(
-                            {
-                                uid: generateUid(),
-                                name: sub.name,
-                                note: sub.note || null,
-                                priority: sub.priority ?? null,
-                                status: options.resetStatus ? 0 : sub.status,
-                                due_date: applyDateOffset(
-                                    sub.due_date,
-                                    offsetMs
-                                ),
-                                project_id: targetProject.id,
-                                parent_task_id: newTask.id,
-                                user_id: userId,
-                                recurrence_type: 'none',
-                            },
-                            { transaction }
-                        );
-                    }
+                for (const sub of task.Subtasks || task.subtasks || []) {
+                    await copyTask(sub, newTask.id);
                 }
             }
 
-            const subtasks = (sourceJson.Tasks || []).filter(
-                (t) => t.parent_task_id
-            );
-            for (const sub of subtasks) {
+            const looseSubtasks = [
+                ...(sourceJson.Tasks || []).filter((t) => t.parent_task_id),
+                ...(sourceJson.Subtasks || []),
+            ];
+            for (const sub of looseSubtasks) {
                 const newParentId = idMap[sub.parent_task_id];
-                if (!newParentId) continue;
-                await Task.create(
-                    {
-                        uid: generateUid(),
-                        name: sub.name,
-                        note: sub.note || null,
-                        priority: sub.priority ?? null,
-                        status: options.resetStatus ? 0 : sub.status,
-                        due_date: applyDateOffset(sub.due_date, offsetMs),
-                        project_id: targetProject.id,
-                        parent_task_id: newParentId,
-                        user_id: userId,
-                        recurrence_type: 'none',
-                    },
-                    { transaction }
-                );
-            }
-
-            if (sourceJson.Subtasks) {
-                for (const sub of sourceJson.Subtasks) {
-                    const newParentId = idMap[sub.parent_task_id];
-                    if (!newParentId) continue;
-                    await Task.create(
-                        {
-                            uid: generateUid(),
-                            name: sub.name,
-                            note: sub.note || null,
-                            priority: sub.priority ?? null,
-                            status: options.resetStatus ? 0 : sub.status,
-                            due_date: applyDateOffset(sub.due_date, offsetMs),
-                            project_id: targetProject.id,
-                            parent_task_id: newParentId,
-                            user_id: userId,
-                            recurrence_type: 'none',
-                        },
-                        { transaction }
-                    );
-                }
+                if (newParentId) await copyTask(sub, newParentId);
             }
         });
     }
