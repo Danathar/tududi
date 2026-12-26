@@ -384,6 +384,90 @@ describe('TodayFirstThings', () => {
         );
     });
 
+    it('changes the prompt as lines are added', () => {
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+        const input = screen.getByTestId('first-things-input');
+
+        for (const prompt of [
+            'Something from work',
+            'Something at home',
+            'The thing you keep putting off',
+        ]) {
+            expect(input).toHaveAttribute('placeholder', prompt);
+            type('Buy milk');
+        }
+        expect(input).toHaveAttribute('placeholder', 'Anything else?');
+    });
+
+    it('adds a line on Enter only, without typing a newline', () => {
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+        const input = screen.getByTestId('first-things-input');
+        fireEvent.change(input, { target: { value: 'Buy milk' } });
+
+        fireEvent.keyDown(input, { key: 'a' });
+        expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
+
+        // fireEvent returns false when the default action was prevented.
+        expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(false);
+        expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    });
+
+    it('leaves a pasted single line in the box', () => {
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+
+        const allowed = fireEvent.paste(
+            screen.getByTestId('first-things-input'),
+            { clipboardData: { getData: () => 'Buy milk\n' } }
+        );
+
+        expect(allowed).toBe(true);
+        expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
+    });
+
+    it('shows the project and tags of a line', async () => {
+        render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
+
+        type('Draft the budget +Work #money');
+
+        expect(await screen.findByText('Work')).toBeInTheDocument();
+        expect(screen.getByText('#money')).toBeInTheDocument();
+    });
+
+    it('shows no date on a line dated today with a time', async () => {
+        (analyzeInboxText as jest.Mock).mockResolvedValue(
+            analysis('Stand-up', { parsed_due_date: `${TODAY}T09:00:00` })
+        );
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Stand-up today at 9');
+        await screen.findByText('Stand-up');
+
+        expect(
+            screen.queryByTitle('Stays off today: it is for another day')
+        ).not.toBeInTheDocument();
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+        expect(carryOverTasks).toHaveBeenCalledWith(TODAY, ['t1']);
+    });
+
+    it('explains a failure with no message and clears it on the next try', async () => {
+        (createTask as jest.Mock).mockRejectedValueOnce('offline');
+        const onDone = jest.fn();
+        render(<TodayFirstThings date={TODAY} onDone={onDone} />);
+
+        type('Buy milk');
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Could not add these. Try again.'
+        );
+
+        fireEvent.click(screen.getByTestId('first-things-submit'));
+
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        await waitFor(() => expect(onDone).toHaveBeenCalled());
+    });
+
     it('cannot be sent empty', () => {
         render(<TodayFirstThings date={TODAY} onDone={jest.fn()} />);
 

@@ -1,5 +1,11 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+    render,
+    screen,
+    fireEvent,
+    waitFor,
+    act,
+} from '@testing-library/react';
 import '@testing-library/jest-dom';
 import TodayPage from '../TodayPage';
 import DurationChips from '../DurationChips';
@@ -12,6 +18,7 @@ import {
     fetchCalendarEvents,
     fetchCalendarFeeds,
 } from '../../../utils/calendarFeedsService';
+import { emitCaptureSaved } from '../../../utils/captureUi';
 
 // A stable t, like i18next's: the page reloads when t changes.
 jest.mock('react-i18next', () => {
@@ -606,4 +613,33 @@ describe('DurationChips', () => {
         fireEvent.click(screen.getByRole('radio', { name: '2h' }));
         expect(onChange).toHaveBeenCalledWith(120);
     });
+
+    it.each([
+        ['a task is added', 'task', false, 2],
+        ['an inbox item is added', 'inbox', false, 1],
+        ['an added task is undone', 'task', true, 1],
+    ])(
+        'loads the day again from the first-things box only when %s',
+        async (_case, target, undone, loads) => {
+            (fetchDailyPlan as jest.Mock).mockResolvedValue({
+                date: '2026-09-24',
+                has_tasks: false,
+                plan: null,
+            });
+            render(<TodayPage />);
+            await screen.findByTestId('today-first-things');
+
+            act(() => {
+                emitCaptureSaved({
+                    scope: null,
+                    items: [{ target } as any],
+                    undone,
+                });
+            });
+
+            await waitFor(() =>
+                expect(fetchDailyPlan).toHaveBeenCalledTimes(loads)
+            );
+        }
+    );
 });
