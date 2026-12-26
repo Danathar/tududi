@@ -394,6 +394,11 @@ const allowed = [
     "printf -- 'git log -1\\n' | sh",
     "printf '%s\\n' 'git status' 'git log -1' | sh",
     'echo git push --force origin main',
+    'command echo git log -1 | sh',
+    '{ echo git status; echo git log -1; } | sh',
+    '(echo git log -1) | sh',
+    "echo 'git push --force origin main'; (true) || echo ok | sh",
+    "echo 'git push --force origin main'; (true); echo ok | sh",
     // a harmless here-string stays allowed
     'cat <<< "hello"',
     'cat <<< "$(git log -1)"',
@@ -686,6 +691,34 @@ const blocked = [
     ["echo -e 'git status\\ngit push --force origin main' | sh", 'force'],
     ["printf 'git push %s origin main\\n' --force | sh", 'force'],
     ["printf '%s\\n' 'git status' 'git push --force origin main' | sh", 'force'],
+    // A printer behind a prefix, or inside a group, still feeds the shell.
+    ...[
+        'command echo P | sh',
+        'command -p echo P | sh',
+        'builtin echo P | sh',
+        'FOO=1 echo P | sh',
+        'time echo P | sh',
+        'time -p echo P | sh',
+        'env printf P | sh',
+        'timeout 5 printf P | sh',
+        'nice -n 5 /usr/bin/echo P | sh',
+        '! echo P | sh',
+        '{ echo P; } | sh',
+        '{ echo P; true; } | cat | sh',
+        '{ echo P; } 2>/dev/null | sh',
+        '(echo P) | sh',
+        '(echo P; true) | sh',
+        '( echo P ) 2>&1 | sh',
+        '(\necho P\n) | sh',
+        'if true; then echo P; fi | sh',
+        'for x in 1; do echo P; done | sh',
+        '{ (echo P); } | sh',
+        '(echo P)|sh',
+        '(echo P) |& sh',
+        '(echo P) | cat | sh',
+        '(echo P) | timeout 5 sh',
+        '(echo P) | setarch x86_64 sh',
+    ].map((c) => [c.replace('P', "'git push --force origin main'"), 'force']),
 ];
 
 // Code execution / file writes through auto-approved commands (#65, #69).
@@ -1384,6 +1417,8 @@ const blockedLocal = [
     // Options of a printed command, and a printf format, reach the shell (#885).
     ["printf 'git log --output=x\\n' | sh", 'writes a file'],
     ['echo git log --output=x | bash', 'writes a file'],
+    // Too much printed text is refused before the hook runs out of memory.
+    [`printf '${'x'.repeat(10000)}%s' ${'a '.repeat(10000)}| sh; git push --force origin main`, 'too much to check'],
 ];
 
 for (const command of allowed) {
