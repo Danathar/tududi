@@ -88,7 +88,10 @@
 //     or into a literal relative path inside the checkout is fine (on a line that
 //     mentions CDPATH the path must start with `./`), except on a
 //     line that mentions ln, mv or cp, which can turn the folder into a link
-//     out of the checkout first; on such a line `git -C` is refused too.
+//     out of the checkout first; on such a line `git -C` is refused too. Git
+//     in a substitution after the cd (`cd /tmp; x=$(git diff a b)`) counts, and
+//     so does git in the body of a function called after it; one that runs
+//     before the cd does not.
 //   - git, node, npm or a shell run through xargs: xargs appends words read at
 //     run time (`printf '%s\n' --output=FILE | xargs git log`), so none of the
 //     argument checks here could see them.
@@ -167,7 +170,7 @@ import {
     EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, fishScripts, GIT_EXEC_OPTION,
     EXTGLOB_OPEN, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, isAssignment,
     KEYWORDS, MAX_UNLISTED_INNER, NOOP_PROGRAMS, OverBudget, PROGRAM_ENV, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, SHELLS,
-    spend, startBudget, tokenize, unquoted, WRAPPERS, wrapperTarget,
+    spend, startBudget, tokenize, unquoted, walkExpanded, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
 
 // Kept importable from here, where they were defined before the split.
@@ -2304,6 +2307,101 @@ function checkSegment(words, state) {
     return checkUnlistedProgram(carryInput(words, w), inlineEnv, state);
 }
 
+/**
+ * The segments of `command` in order, each with the substitutions written in
+ * it: a list of { words, subs }. `substitutions` is what extractSubstitutions()
+ * found, in the order this same walk meets them. A substitution stands in the
+ * last segment of the text before it; one in a here-document body belongs to
+ * the segment the here-document feeds, and one in a comment runs nothing. When
+ * the tokenizer reads a line more than once the place found can only be later
+ * than the real one, which can only refuse more.
+ */
+function placeSubstitutions(command, segments, substitutions) {
+    const line = segments.map((words) => ({ words, subs: [] }));
+    let next = 0;
+    walkExpanded(command, (text, i, inDouble) => {
+        const c = text[i];
+        const paren = (c === '$' || (!inDouble && (c === '<' || c === '>'))) && text[i + 1] === '(';
+        if (!paren && c !== '`') return undefined;
+        spend();
+        const sub = substitutions[next++];
+        const at =
+            text.length === command.length
+                ? Math.min(tokenize(`${text.slice(0, i)}x`).length, segments.length) - 1
+                : segments.findLastIndex((words) => words.heredocBody?.includes(text));
+        line[at]?.subs.push(sub);
+        return i + (paren ? 2 : 1) + sub.length + 1;
+    });
+    return line;
+}
+
+/**
+ * The bodies of the `{ ...; }` functions named in `names` that `line` (see
+ * placeSubstitutions()) defines, as a Map from name to the body's part of the
+ * line. Each segment of a definition is marked `defines`: it runs when the
+ * function is called, not where it is written. `f() {` reads as the segment
+ * `f` and then one that opens with `{`; `function f {` is one segment.
+ */
+function functionBodies(line, names) {
+    const bodies = new Map();
+    for (let at = 0; at < line.length; at++) {
+        const { words } = line[at];
+        const keyword = words[0] === 'function';
+        const name = keyword ? words[1] : commandWord(words);
+        if (!names.has(name) || bodies.has(name)) continue;
+        const start = keyword && words[2] === '{' ? at : at + 1;
+        if (start > at && (words.at(-1) !== name || line[start]?.words[0] !== '{')) continue;
+        let end = start;
+        let depth = 0;
+        do {
+            const inner = line[end++].words;
+            const other = inner.findIndex((w) => w !== '}');
+            depth += inner.filter((w) => w === '{').length - (other === -1 ? inner.length : other);
+        } while (depth > 0 && end < line.length);
+        bodies.set(name, line.slice(start, end));
+        for (const part of line.slice(at, end)) part.defines = true;
+        at = end - 1;
+    }
+    return bodies;
+}
+
+/**
+ * The refusal for git, node or npm that a substitution or a function call on
+ * `line` runs after a `cd` that may leave the checkout, or null. checkCommand()
+ * reads every substitution before the segments and a function body where it is
+ * written, so neither saw a `cd` that stands between. Here the line is followed
+ * in the order it runs: `shell.leftCheckout` starts as the line did and is set
+ * by the segment that moves the shell, a call's body included. Outside a body
+ * the segments themselves were checked already, so only their `cd` counts.
+ */
+function checkAfterDirectoryChange(line, shell, inBody = false) {
+    for (const { words, subs } of line) {
+        spend();
+        if (shell.leftCheckout !== undefined) {
+            for (const sub of subs) {
+                const r = checkCommand(sub, Object.create(shell));
+                if (r) return r;
+            }
+        }
+        if (inBody || shell.leftCheckout === undefined) {
+            const r = checkSegment(words, shell);
+            if (r && inBody) return r;
+        }
+        const name = commandWord(words[0] === 'function' ? words.slice(3) : words);
+        const body = shell.functionBodies?.get(name);
+        const running = shell.runningFunctions ?? [];
+        if (!body || running.includes(name)) continue;
+        const call = Object.assign(Object.create(shell), {
+            leftCheckout: shell.leftCheckout,
+            runningFunctions: [...running, name],
+        });
+        const r = checkAfterDirectoryChange(body, call, true);
+        if (r) return r;
+        shell.leftCheckout = call.leftCheckout;
+    }
+    return null;
+}
+
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
     // A redirection on the eval that runs this text applies to every command in
@@ -2337,7 +2435,8 @@ export function checkCommand(command, state = {}) {
     // The functions the line defines (also inside eval text, which runs in this
     // shell) and every segment a call of one may run, kept on the state so an
     // eval's text and a substitution see the ones around them.
-    state.functions = new Set([...(state.functions ?? []), ...definedFunctions(command)]);
+    const defined = definedFunctions(command);
+    state.functions = new Set([...(state.functions ?? []), ...defined]);
     state.knownSegments = [...(state.knownSegments ?? []), ...segments, ...evalTextSegments(segments)];
     // Kept on the state so a substitution sees it: `ln -s /tmp t; x="$(cd t && git log -1)"`.
     state.linking = Boolean(state.linking) || mentionsLinker(command);
@@ -2346,6 +2445,11 @@ export function checkCommand(command, state = {}) {
     const exportedBefore = exported();
     const leftBefore = state.leftCheckout;
     const substitutions = extractSubstitutions(command);
+    let line;
+    if (defined.size) {
+        line = placeSubstitutions(command, segments, substitutions);
+        state.functionBodies = new Map([...(state.functionBodies ?? []), ...functionBodies(line, defined)]);
+    }
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
         if (r) return r;
@@ -2360,6 +2464,19 @@ export function checkCommand(command, state = {}) {
     }
     for (const words of segments) {
         const r = checkSegment(words, state);
+        if (r) return r;
+    }
+    // Substitutions and function bodies were read without the `cd` before them.
+    // On a line that started outside the checkout only a call is left to read:
+    // its substitutions were checked as outside already.
+    if (state.leftCheckout !== undefined && (state.functionBodies?.size || (leftBefore === undefined && substitutions.length))) {
+        line ??= placeSubstitutions(command, segments, substitutions);
+        const runs = line
+            .filter((part) => !part.defines)
+            .map(({ words, subs }) => ({ words, subs: leftBefore === undefined ? subs : [] }));
+        // `rechecking`: calls with a redirection or a variable in front were read above.
+        const shell = Object.assign(Object.create(state), { leftCheckout: leftBefore, rechecking: true });
+        const r = checkAfterDirectoryChange(runs, shell);
         if (r) return r;
     }
     if ((!state.allexport || exporting) && exported() === exportedBefore) return null;

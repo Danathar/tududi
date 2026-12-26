@@ -98,6 +98,14 @@ those can turn a folder into a link out of it first. A line that mentions
 assignment) counts every `cd` to a name that does not start with `./` as
 leaving the checkout.
 
+Git, node and npm in a `$(...)`, backticks or `<(...)` are refused when a `cd`
+that leaves the checkout comes before them on the line
+(`cd /tmp; echo "$(git diff a b)"`), and so is a call, after that `cd`, of a
+`NAME() { ...; }` or `function NAME { ...; }` function that runs them. What runs
+before the `cd` is not affected (`x=$(git describe); cd /tmp`). A function whose
+body is not written in braces (`NAME() ( ... )`) is read only where it is
+defined.
+
 The guard refuses `HOME`, `PATH`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` name
 assigned without a `NAME=value` word, too: `read`, `printf -v`, `let`, `(( ))`,
 `wait -p`, `$[ ]` arithmetic, a substring offset or length, a value given to a
