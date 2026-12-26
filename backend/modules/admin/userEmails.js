@@ -171,6 +171,29 @@ const EMAILS = [
         },
     },
     {
+        key: 'nextMorning',
+        email: 'nextMorning',
+        hostedOnly: true,
+        applies: async ({ user }) => {
+            const reason = await engagement.whyNot(user);
+            if (reason) return reason;
+            if (
+                (await engagement.lastSent('nextMorning', [user.id])).has(
+                    user.id
+                )
+            ) {
+                return 'Already sent; it goes out once';
+            }
+            const empty = await engagement.lastSent('emptyAccount', [user.id]);
+            return empty.has(user.id)
+                ? 'The empty account email already went out'
+                : null;
+        },
+        vars: ({ user }) => engagement.nextMorningVars(user),
+        send: async ({ user }, adminId) =>
+            engagement.sendNextMorning(user, { triggeredBy: adminId }),
+    },
+    {
         key: 'emptyAccount',
         email: 'emptyAccount',
         hostedOnly: true,
@@ -180,7 +203,11 @@ const EMAILS = [
             const active = await engagement.lastActivity([user.id]);
             if (active.has(user.id)) return 'They have already made something';
             const sent = await engagement.lastSent('emptyAccount', [user.id]);
-            return sent.has(user.id) ? 'Already sent; it goes out once' : null;
+            if (sent.has(user.id)) return 'Already sent; it goes out once';
+            const morning = await engagement.lastSent('nextMorning', [user.id]);
+            return morning.has(user.id)
+                ? 'The next-morning email already went out'
+                : null;
         },
         vars: ({ user }) => engagement.emptyAccountVars(user),
         send: async ({ user }, adminId) =>
@@ -198,9 +225,13 @@ const EMAILS = [
             if (!last) {
                 return 'They have not made anything yet (see the empty account email)';
             }
-            const sent = await engagement.lastSent('comeBack', [user.id]);
+            // The next-morning email is that quiet spell's nudge too.
+            const sent = await engagement.lastSent(
+                ['comeBack', 'nextMorning'],
+                [user.id]
+            );
             return sent.has(user.id) && sent.get(user.id) >= last
-                ? 'Already sent; it goes out again once they have been active'
+                ? 'A come back or next-morning email already went out; it goes out again once they have been active'
                 : null;
         },
         vars: ({ user }) => engagement.comeBackVars(user),

@@ -53,6 +53,10 @@ Notable changes to tududi. Versions match the git tags and the
 - tududi now records when each account last made a signed-in request, to
   within 15 minutes, and signing up with an email address sets your timezone
   from the browser instead of UTC. Ported from upstream chrisvel/tududi#2207.
+- On tududi Cloud, someone who signs up and does not come back gets one short
+  email the next morning, in their timezone. It goes out once, and whoever got
+  it does not get the empty account email, or a come back email for the same
+  quiet spell. Ported from upstream chrisvel/tududi#2207.
 
 ### Changed
 
