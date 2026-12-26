@@ -2344,6 +2344,7 @@ export function checkCommand(command, state = {}) {
     const exporting = state.allexport;
     const exported = () => String(Object.entries(state.exportedEnv ?? {}));
     const exportedBefore = exported();
+    const leftBefore = state.leftCheckout;
     const substitutions = extractSubstitutions(command);
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
@@ -2366,16 +2367,23 @@ export function checkCommand(command, state = {}) {
     // read before that, and a function body, a loop body or a trap action written
     // earlier can still run after it, so those are read once more. Where each
     // stands is not tracked: with a loop, function or trap on the line, every
-    // segment is read again, one that ran before the export included.
+    // segment is read again, one that ran before the export included. The reading
+    // starts in the directory the line started in, or git that ran before a `cd`
+    // would be refused as though it ran after it.
+    const leftAfter = state.leftCheckout;
+    state.leftCheckout = leftBefore;
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
-    if (!state.functions.size && !segments.some((words) => words.includes('do') || words.includes('trap'))) return null;
-    for (const words of segments) {
-        const r = checkSegment(words, state);
-        if (r) return r;
+    if (state.functions.size || segments.some((words) => words.includes('do') || words.includes('trap'))) {
+        for (const words of segments) {
+            const r = checkSegment(words, state);
+            if (r) return r;
+        }
     }
+    // Text that follows an eval still sees the eval's `cd`.
+    state.leftCheckout = leftAfter;
     return null;
 }
 

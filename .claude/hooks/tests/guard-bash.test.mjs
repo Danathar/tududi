@@ -105,6 +105,10 @@ const allowed = [
     'export GIT_PAGER=cat; GIT_PAGER=cat; echo "$(git log -1)"',
     'export FOO=1; f() { git log -1; }; f',
     'f() { git log -1; }; LC_ALL=C f',
+    // An export has the line read twice; git that ran before a cd stays allowed.
+    'export VERSION=$(git describe --tags); cd /tmp; echo $VERSION',
+    'export FOO=1; root=$(git rev-parse --show-toplevel); cd "$root"',
+    'export CI=1; git status; for i in 1 2; do echo $i; done; cd /tmp',
     'set -a; . ./x.env; set +a; npm test',
     'set -a; . ./x.env; set +a; node scripts/check-policies.mjs',
     // Reading HOME, or setting a name git takes no config from, reaches nothing (#640).
@@ -793,6 +797,10 @@ const blockedLocal = [
     ['f() { git diff; }; GIT_EXTERNAL_DIFF=./evil.sh f', 'with GIT_EXTERNAL_DIFF= in its environment'],
     ["f() { git diff; }; GIT_EXTERNAL_DIFF=./evil.sh eval f", 'with GIT_EXTERNAL_DIFF= in its environment'],
     ['export GIT_PAGER=cat; GIT_PAGER=./evil.sh; git log', 'GIT_PAGER'],
+    // The second reading of a line that exports does not lose its cd for the git after it.
+    ['export FOO=1; cd /tmp; git status', 'may move the shell out of this checkout'],
+    ['export CI=1; for i in 1 2; do echo $i; done; cd /tmp; git status', 'may move the shell out of this checkout'],
+    ["eval 'export FOO=1; cd /tmp'; git status", 'may move the shell out of this checkout'],
     ['git -c core.pager=./evil.sh log', 'core.pager'],
     ['git -c core.fsmonitor=./evil.sh status', 'core.fsmonitor'],
     ['git -c diff.external=./evil.sh diff', 'diff.external'],
