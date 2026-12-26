@@ -1,9 +1,17 @@
 const request = require('supertest');
 const moment = require('moment-timezone');
 const app = require('../../app');
-const { Notification, Project, Task, User } = require('../../models');
+const {
+    CalDAVCalendar,
+    Notification,
+    Project,
+    Task,
+    User,
+} = require('../../models');
 const { createTestUser } = require('../helpers/testUtils');
 const PushPhase = require('../../modules/caldav/sync/push-phase');
+const MergePhase = require('../../modules/caldav/sync/merge-phase');
+const SyncStateRepository = require('../../modules/caldav/repositories/sync-state-repository');
 const { visibleProjects } = require('../../modules/caldav/access');
 const { registerMiscTools } = require('../../modules/mcp/tools/miscTools');
 const { checkDueTasks } = require('../../modules/tasks/dueTaskService');
@@ -156,6 +164,39 @@ describe('tasks inside a project template', () => {
         expect(await Notification.count({ where: { user_id: user.id } })).toBe(
             0
         );
+    });
+
+    it('are kept when an old remote copy of one is deleted', async () => {
+        const template = await saveTemplate();
+        const task = await Task.findOne({
+            where: { project_id: template.id, name: 'Launch today' },
+        });
+        const calendar = await CalDAVCalendar.create({
+            user_id: user.id,
+            name: 'Remote',
+        });
+        const href = `/calendars/remote/${task.uid}.ics`;
+        await SyncStateRepository.createOrUpdate(task.id, calendar.id, {
+            etag: 'etag-1',
+            remote_href: href,
+            sync_status: 'synced',
+            last_modified: new Date(),
+            last_synced_at: new Date(Date.now() + 1000),
+        });
+
+        const results = await new MergePhase().execute(calendar, [
+            { action: 'delete', href },
+        ]);
+
+        expect(results.errors).toEqual([]);
+        expect(results.deleted).toEqual([]);
+        expect(await Task.findByPk(task.id)).not.toBeNull();
+        expect(
+            await SyncStateRepository.findByTaskAndCalendar(
+                task.id,
+                calendar.id
+            )
+        ).toBeNull();
     });
 
     it('are still shown when the template itself is opened', async () => {
