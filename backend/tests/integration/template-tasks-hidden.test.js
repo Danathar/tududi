@@ -17,6 +17,9 @@ const {
     generateSummaryForUser,
 } = require('../../modules/tasks/taskSummaryService');
 const { buildSummary } = require('../../modules/webhooks/summary');
+const {
+    fetchSomedayFallbackTasks,
+} = require('../../modules/tasks/queries/metrics-queries');
 
 // A template's tasks are plans, not work: saving one must not change anything
 // the user sees in their own lists, counts, exports or notices.
@@ -113,6 +116,28 @@ describe('tasks inside a project template', () => {
         await saveTemplate();
 
         expect(await suggested()).toEqual(before);
+    });
+
+    it('leave someday suggestions limited to the given scope', async () => {
+        const inside = await Task.create({
+            name: 'Inside scope',
+            user_id: user.id,
+            project_id: project.id,
+        });
+        const outside = await Task.create({
+            name: 'Outside scope',
+            user_id: user.id,
+        });
+
+        const found = await fetchSomedayFallbackTasks(
+            user.id,
+            [],
+            [inside.id, outside.id],
+            null,
+            { project_id: project.id }
+        );
+
+        expect(found.map((task) => task.id)).toEqual([inside.id]);
     });
 
     it('do not send due, deferred or reminder notices', async () => {
