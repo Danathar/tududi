@@ -530,8 +530,8 @@ A project kept in a shared area (or linked to a shared goal) is shared with ever
 
 A template is a project row with `is_template = true`. Templates live on the **Templates** page, not in the Projects list.
 
-- **Save as template**: from a project (`POST /api/project/:uid/save-as-template`). Tasks are copied with their status reset, and tags are copied.
-- **Create from template**: clone a template into a new project (`POST /api/template/:uid/clone`). The default name is "<template> (Copy)" and task statuses are reset unless the caller passes `resetStatus: false`.
+- **Save as template**: from a project (`POST /api/project/:uid/save-as-template`). Tasks and subtasks are copied with their status reset, and keep their tags, due and start dates and times, time estimates and order. Repeats, reminders, assignees and goals are not copied.
+- **Create from template**: clone a template into a new project (`POST /api/template/:uid/clone`). The default name is "<template> (Copy)" and task statuses are reset unless the caller passes `resetStatus: false`. With a `startDate`, the earliest due date moves to that day and every other date moves by the same number of days in your timezone, keeping its time of day.
 - **Manage**: `GET /api/templates`, `POST /api/template`, `GET`/`PATCH`/`DELETE /api/template/:uid`.
 - **Marketplace**: when `MARKETPLACE_URL` (and optionally `MARKETPLACE_API_KEY`) is set, the Templates page also lists shared templates from that marketplace, which can be previewed and installed (`GET /api/marketplace/templates`, `POST /api/marketplace/templates/:uid/install`). Without it the marketplace list is empty.
 
