@@ -102,7 +102,7 @@ Telegram is off by default. Set `TELEGRAM_ENABLED=true` on the server to turn it
 Send messages to your tududi bot:
 - Each message creates an inbox item
 - Source is marked as `telegram`
-- Appears in your inbox within ~15 seconds
+- Appears in your inbox within ~15 seconds while the tab is visible, or as soon as you return to a hidden tab
 - You get a toast notification when new items arrive
 
 ---
@@ -509,7 +509,8 @@ While editing, you see action buttons:
 ### Background Polling
 
 **How it works:**
-- Every **15 seconds**, checks for new items
+- Every **15 seconds** while the tab is visible, checks for new items
+- Polling pauses while the tab is hidden, and checks once as soon as you return to it
 - Fetches updated inbox from server
 - Preserves current scroll position
 - Maintains loaded count (doesn't reset to 20)
@@ -720,7 +721,7 @@ While editing, you see action buttons:
 **Scenario:** You're away from computer, send task to Telegram bot
 
 1. Send message to Telegram bot: `Buy birthday gift for mom #personal #shopping`
-2. Within 15 seconds, item appears in web inbox
+2. Within 15 seconds, item appears in web inbox (if the tab is hidden, it appears when you return to it)
 3. Toast notification: "New item from Telegram: Buy birthday gift for mom"
 4. Later, at computer, open `/inbox`
 5. See the item with tags parsed: #personal, #shopping
@@ -834,7 +835,7 @@ While editing, you see action buttons:
 
 **Check:**
 1. Is Telegram bot properly configured? (Settings > Telegram)
-2. Wait up to 15 seconds for polling cycle
+2. With the Inbox tab visible, wait up to 15 seconds for polling cycle (hidden tabs don't poll)
 3. Check inbox for toast notification
 4. Try manual refresh with `r` key
 5. Verify bot token is correct in settings
