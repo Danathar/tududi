@@ -793,13 +793,16 @@ function withPrefixEnv(env, state, check) {
 const SHELL_FILE_OPTIONS = new Set(['--rcfile', '--init-file']);
 
 /**
- * The leading options of `set` or of a shell, as { allexport, operands }.
- * allexport: whether they turn it on, by `-a`, also in a cluster (`-ea`), or by
- * `-o allexport`. operands: the words after the options and their values, so
+ * The leading options of `set` or of a shell, as { allexport, command, stdin,
+ * operands }. allexport: whether they turn it on, by `-a`, also in a cluster
+ * (`-ea`), or by `-o allexport`. command, stdin: whether a shell got -c or -s.
+ * operands: the words after the options and their values, so
  * `set -- -a` and a script's own arguments turn nothing on.
  */
 function readShellOptions(args) {
     let allexport = false;
+    let command = false;
+    let stdin = false;
     let k = 0;
     for (; k < args.length && /^[-+]./.test(args[k]); k++) {
         const a = args[k];
@@ -813,13 +816,16 @@ function readShellOptions(args) {
         }
         const on = a.startsWith('-');
         if (on && a.includes('a')) allexport = true;
-        // -o and bash's -O take an option name from the next word (`-euo pipefail`).
-        if (/o/i.test(a) && !/^[-+]/.test(args[k + 1] ?? '')) {
+        if (on && a.includes('c')) command = true;
+        if (on && a.includes('s')) stdin = true;
+        // Each -o and bash's -O takes an option name from the next word
+        // (`-euo pipefail`, `-oo errexit pipefail`).
+        for (let n = a.match(/o/gi)?.length ?? 0; n > 0 && !/^[-+]/.test(args[k + 1] ?? '-'); n--) {
             k++;
             if (on && args[k] === 'allexport') allexport = true;
         }
     }
-    return { allexport, operands: args.slice(k) };
+    return { allexport, command, stdin, operands: args.slice(k) };
 }
 
 // Value-taking short options of the diff/log family; a cluster's value starts at them.
@@ -1810,21 +1816,30 @@ function evalTextSegments(segments, depth = 0) {
  * descriptor form (`2>&1`) and /dev/null name no file and pass as they do on
  * the plain command. The checks made this way do not look for calls again.
  */
-function checkFunctionCallRedirect(call, state) {
+function checkFunctionCall(call, state) {
     const name = commandWord(call);
     if (name === undefined || !state.functions?.has(name)) return null;
-    if (call.stdinFrom === undefined && !(call.outs ?? []).length && !(call.inputTargets ?? []).length && !(call.numericOuts ?? []).length) return null;
+    // `GIT_EXTERNAL_DIFF=x f` runs every command in f with that variable.
+    const env = {};
+    for (const word of call.slice(0, call.indexOf(name))) {
+        const eq = word.indexOf('=');
+        if (isAssignment(word)) env[word.slice(0, eq).replace(/\+$/, '')] = word.slice(eq + 1);
+    }
+    const redirected =
+        call.stdinFrom !== undefined || [call.outs, call.inputTargets, call.numericOuts].some((list) => list?.length);
+    if (!redirected && !Object.keys({ ...state.prefixEnv, ...env }).length) return null;
     for (const body of state.knownSegments ?? []) {
         spend();
         const copy = carryInput(body, body.slice());
         attachRedirects(copy, call);
-        const r = checkSegment(copy, Object.assign(Object.create(state), { rechecking: true }));
+        const inner = Object.assign(Object.create(state), { rechecking: true });
+        const r = withPrefixEnv(env, inner, () => checkSegment(copy, inner));
         if (r) {
             return {
                 ...r,
                 reason:
-                    `\`${name}\` is a shell function called with a redirection, and bash applies it to every command ` +
-                    `the function runs, so each is checked as though the redirection were written on it. ${r.reason}`,
+                    `\`${name}\` is a shell function called with a redirection or a variable in front, and bash applies ` +
+                    `it to every command the function runs, so each is checked as though it were written on it. ${r.reason}`,
             };
         }
     }
@@ -1865,21 +1880,31 @@ function blockAfterDirectoryChange(cmd, state) {
 
 /**
  * The refusal for the code a shell invocation runs, or null: its command
- * strings, or, with no script operand, what is fed to it on stdin. `words` is
+ * strings, or, with no script operand or with -s, what is fed to it on stdin. `words` is
  * the segment as the tokenizer read it (see carryInput()).
  */
 function checkShellScripts(cmd, args, words, state) {
     const { pipedFrom, hereString, heredocBody } = words;
     let scripts;
+    const options = readShellOptions(args);
+    // With -s the program comes from stdin, and the operands become $1...
+    const readsStdin = cmd !== 'fish' && options.stdin && !options.command;
     if (cmd === 'fish') {
         // fish takes code from -c/--command and -C/--init-command (each may repeat,
         // with the value attached or in the next word); every one of them runs.
         scripts = fishScripts(args);
     } else {
-        const c = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
-        // The script is the first non-option word after -c (`sh -c -- 'cmd'`, `sh -c -x 'cmd'`).
-        const script = c === -1 ? undefined : args.slice(c + 1).find((a) => !a.startsWith('-'));
-        scripts = script === undefined ? [] : [script];
+        const c = readsStdin ? -1 : args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
+        // The script is the first operand after the options and their values
+        // (`sh -c -x 'cmd'`, `bash -ceuo pipefail 'cmd'`). The first non-option
+        // word after -c is read too: zsh takes an option name attached
+        // (`-c -oerrexit 'cmd'`), where the next word is the script.
+        scripts =
+            c === -1
+                ? []
+                : [...new Set([options.operands.find((a) => a !== '-'), args.slice(c + 1).find((a) => !a.startsWith('-'))])].filter(
+                      (a) => a !== undefined
+                  );
     }
     if (scripts.length) {
         for (const script of scripts) {
@@ -1888,12 +1913,12 @@ function checkShellScripts(cmd, args, words, state) {
         }
         return null;
     }
-    // No script operand: the shell reads its program from stdin. A heredoc
+    // No script operand, or -s: the shell reads its program from stdin. A heredoc
     // or here-string fed to it is a script it runs, and so is the text piped
     // in from a heredoc, a here-string or a literal echo/printf
     // (`cat <<'EOF' | bash`, `echo 'git push ...' | sh`). The name in
     // `bash -o allexport` is an option's value, not a script.
-    if (!args.some((a) => !a.startsWith('-')) || !readShellOptions(args).operands.length) {
+    if (readsStdin || !args.some((a) => !a.startsWith('-')) || !options.operands.length) {
         const feeders = [];
         for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
         const literal = (f) => {
@@ -1941,6 +1966,13 @@ function checkSegment(words, state) {
             // PATH is always exported, so `PATH=planted:$PATH; git log` reaches the git after it.
             if ('PATH' in inlineEnv) return blockPathAssignment(`PATH=${inlineEnv.PATH}`);
             if ('CDPATH' in inlineEnv) state.cdpath = true;
+            // A new value for a name already exported reaches git too. A harmless
+            // one never replaces the value on record: it may not run.
+            for (const [key, value] of Object.entries(inlineEnv)) {
+                if (state.exportedEnv && Object.hasOwn(state.exportedEnv, key) && !NOOP_PROGRAMS.has(value)) {
+                    state.exportedEnv[key] = value;
+                }
+            }
             return null;
         }
         // A name made only of `*` and `?` (`*`, `./???`) runs whichever file
@@ -2310,6 +2342,8 @@ export function checkCommand(command, state = {}) {
     // Kept on the state so a substitution sees it: `ln -s /tmp t; x="$(cd t && git log -1)"`.
     state.linking = Boolean(state.linking) || mentionsLinker(command);
     const exporting = state.allexport;
+    const exported = () => String(Object.entries(state.exportedEnv ?? {}));
+    const exportedBefore = exported();
     const substitutions = extractSubstitutions(command);
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
@@ -2319,7 +2353,7 @@ export function checkCommand(command, state = {}) {
     spreadGroupRedirects(segments);
     if (!state.rechecking) {
         for (const words of segments) {
-            const r = checkFunctionCallRedirect(words, state);
+            const r = checkFunctionCall(words, state);
             if (r) return r;
         }
     }
@@ -2327,10 +2361,12 @@ export function checkCommand(command, state = {}) {
         const r = checkSegment(words, state);
         if (r) return r;
     }
-    if (!state.allexport || exporting) return null;
-    // This line turned allexport on. A substitution was read before that, and a
-    // function body, a loop body or a trap action written earlier can still run
-    // after it, so those are read once more with it on.
+    if ((!state.allexport || exporting) && exported() === exportedBefore) return null;
+    // This line turned allexport on or exported a variable. A substitution was
+    // read before that, and a function body, a loop body or a trap action written
+    // earlier can still run after it, so those are read once more. Where each
+    // stands is not tracked: with a loop, function or trap on the line, every
+    // segment is read again, one that ran before the export included.
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
         if (r) return r;

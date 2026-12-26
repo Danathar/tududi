@@ -115,7 +115,13 @@ started with `-a` or `-o allexport`. A later `set +a` does not lift that, since
 a name already exported stays exported, and a subshell that turned it on counts
 for the rest of the line. When the line turns it on anywhere, git in a
 `$(...)`, a function body, a loop or a `trap` on that line is refused too, even
-when it is written earlier. Run git as a Bash call of its own instead. node and
+when it is written earlier. The same holds for a variable exported on the line
+(`export GIT_EXTERNAL_DIFF=x; echo "$(git diff)"`), and a variable in front of
+a function call counts for every command inside. Which commands a body holds is
+not tracked: when the line has a loop, a function or a `trap`, git anywhere on
+it is refused, also git that ran before the export and outside the body
+(`git status; set -a; . ./x.env; set +a; for i in 1 2; do npm test; done`).
+Run git as a Bash call of its own instead. node and
 npm still run after it (`set -a; . ./x.env; set +a; npm test`), and
 `set -euo pipefail` is not affected.
 
