@@ -13,11 +13,19 @@ Notable changes to tududi. Versions match the git tags and the
   area, goal or parent task you cannot edit yourself. This holds on the web,
   over MCP, through CalDAV and in spreadsheet imports, where the rest of the
   row is still applied. Sharing a goal now covers only the goal owner's items,
-  a subtask moved to another project leaves its parent, and opening a task
-  leaves out subtasks you cannot open. On the first start, a migration takes
-  subtasks that sit in a different project than their parent out from under
-  it, and removes access that shared goals gave over other people's items.
-  Ported from upstream chrisvel/tududi#2214.
+  a subtask moved to another project leaves its parent, and tasks, lists,
+  project pages, search and the Everyone views leave out subtasks you cannot
+  open. On the first start, a migration takes subtasks that sit in a different
+  project than their parent out from under it, and removes access that shared
+  goals gave over other people's items, unless another share still gives it.
+  It saves what it changes, so it can be undone: see "Undoing the 2.1.10
+  sharing clean-up" in `docs/database.md`. Ported from upstream
+  chrisvel/tududi#2214.
+- Moving a parent task no longer carries someone else's subtask to a place its
+  owner cannot edit. The subtask leaves the parent and stays in its project.
+  One its owner had already moved to another project is not pulled back. A
+  subtask without a project of its own is open through the project or area of a
+  task above it only if the subtask's owner can open that place too.
 
 ## 2.1.9
 

@@ -554,9 +554,10 @@ async function taskShareSources(tx, position) {
 // the old goal, the old parent tasks, and the project, area or goal it only
 // reached through the old parent. Shares it still sits under are kept.
 // `before` is the task's { project_id, goal_id, parent_task_id } before the
-// move. Project moves are handled by revokeProjectSharesForItem.
-async function revokeTaskSharesForMove(taskId, before) {
-    await sequelize.transaction(async (tx) => {
+// move. Project moves are handled by revokeProjectSharesForItem. Pass the
+// transaction when the move is not committed yet.
+async function revokeTaskSharesForMove(taskId, before, { transaction } = {}) {
+    await sequelize.transaction({ transaction }, async (tx) => {
         const task = await Task.findByPk(taskId, {
             attributes: [
                 'id',

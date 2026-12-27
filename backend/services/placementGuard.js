@@ -28,36 +28,47 @@ const MODEL_NAMES = {
 async function ownerCanReach(ownerId, type, id, transaction) {
     const Model = models()[MODEL_NAMES[type]];
     const row = await Model.findByPk(id, {
-        attributes: ['uid', 'user_id'],
-        transaction,
+        attributes:
+            type === 'task'
+                ? ['uid', 'user_id', 'project_id']
+                : ['uid', 'user_id'],
         raw: true,
+        transaction,
     });
     if (!row || row.user_id === ownerId) return true;
+    // A task is open to whoever can open its project. Asked here as well,
+    // since getAccess does not see a parent task the transaction created.
+    if (
+        row.project_id &&
+        (await ownerCanReach(ownerId, 'project', row.project_id, transaction))
+    ) {
+        return true;
+    }
     const permissionsService = require('./permissionsService');
     const access = await permissionsService.getAccess(ownerId, type, row.uid);
     return access === 'rw' || access === 'admin';
 }
 
 // `changes` holds resolved ids (project_id, area_id, goal_id,
-// parent_task_id); a field left out, cleared, or kept as it is passes. Pass
-// the open transaction when the target may have been created inside it.
-async function assertOwnerCanFile(
-    item,
-    callerId,
-    changes,
-    { transaction } = {}
-) {
-    if (!item || item.user_id === callerId) return;
+// parent_task_id); a field left out, cleared, or kept as it is passes. Pass the
+// transaction when it may have created the container.
+async function ownerCanFile(item, callerId, changes, { transaction } = {}) {
+    if (!item || item.user_id === callerId) return true;
     for (const [field, type] of Object.entries(FIELDS)) {
         const next = changes[field];
         if (next === undefined || next === null || next == item[field]) {
             continue;
         }
         if (!(await ownerCanReach(item.user_id, type, next, transaction))) {
-            throw new ForbiddenError(
-                'Only the owner can move this item there.'
-            );
+            return false;
         }
+    }
+    return true;
+}
+
+async function assertOwnerCanFile(item, callerId, changes, options) {
+    if (!(await ownerCanFile(item, callerId, changes, options))) {
+        throw new ForbiddenError('Only the owner can move this item there.');
     }
 }
 
@@ -83,4 +94,8 @@ async function leaveParentOnProjectMove(task, changes, { transaction } = {}) {
     }
 }
 
-module.exports = { assertOwnerCanFile, leaveParentOnProjectMove };
+module.exports = {
+    ownerCanFile,
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+};

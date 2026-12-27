@@ -39,7 +39,7 @@ const { notifyAssignee } = require('../../tasks/operations/assignment');
 const {
     placementOf,
     moveSubtasksWithParent,
-    keepReadableSubtasks,
+    hideUnreadableSubtasks,
 } = require('../../tasks/operations/subtasks');
 const {
     handleParentChildOnStatusChange,
@@ -396,7 +396,7 @@ function registerTaskTools(server, context, tools) {
                 throw new Error(`Task not found: ${params.id}`);
             }
 
-            await keepReadableSubtasks(context.userId, task);
+            await hideUnreadableSubtasks(context.userId, [task]);
 
             const serialized = await serializeTask(
                 task,
@@ -1054,9 +1054,12 @@ function registerTaskTools(server, context, tools) {
             const placementBefore = placementOf(task);
             await sequelize.transaction(async (transaction) => {
                 await task.update(updates, { transaction });
-                await moveSubtasksWithParent(task, placementBefore, {
-                    transaction,
-                });
+                await moveSubtasksWithParent(
+                    task,
+                    placementBefore,
+                    context.userId,
+                    { transaction }
+                );
 
                 tagInstances = await resolveTagsForTransaction(
                     params.tags,

@@ -475,7 +475,7 @@ async function writePlan(user, job, plan) {
                 skipWebhooks: task.user_id === userId,
             });
             // Its subtasks move with it, as through PATCH /api/task/:uid.
-            await moveSubtasksWithParent(task, placementBefore, {
+            await moveSubtasksWithParent(task, placementBefore, userId, {
                 transaction,
             });
             row.taskId = task.id;
@@ -780,7 +780,7 @@ async function undoWrites(user, job) {
         await task.update(entry.before, {
             skipWebhooks: task.user_id === userId,
         });
-        await moveSubtasksWithParent(task, placementBefore);
+        await moveSubtasksWithParent(task, placementBefore, userId);
         if (fromProjectId && task.project_id !== fromProjectId) {
             await revokeProjectSharesForItem('task', task.id, fromProjectId);
         }

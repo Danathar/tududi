@@ -103,7 +103,10 @@ const { getTaskMetrics } = require('./queries/metrics-computation');
 const scopeService = require('../../services/scopeService');
 const dailyPlanService = require('../daily-plan/service');
 
-const { getSubtasks, keepReadableSubtasks } = require('./operations/subtasks');
+const {
+    getSubtasks,
+    hideUnreadableSubtasks,
+} = require('./operations/subtasks');
 
 const {
     requireTaskReadAccess,
@@ -349,6 +352,9 @@ router.get('/tasks', async (req, res) => {
         if (hasPagination && !sqlPagination) {
             paginatedTasks = tasks.slice(offset, offset + limit);
         }
+
+        // Grouped tasks are these same objects, so this covers both.
+        await hideUnreadableSubtasks(userId, paginatedTasks);
 
         const groupedTasks = await buildGroupedTasks(
             paginatedTasks,
@@ -697,7 +703,7 @@ router.get('/task/:uid', requireTaskReadAccess, async (req, res) => {
             return res.status(404).json({ error: 'Task not found.' });
         }
 
-        await keepReadableSubtasks(req.currentUser.id, task);
+        await hideUnreadableSubtasks(req.currentUser.id, [task]);
 
         const serializedTask = await serializeTask(
             task,
@@ -981,7 +987,7 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
 
         const placementBefore = placementOf(task);
         await task.update(taskAttributes);
-        await moveSubtasksWithParent(task, placementBefore);
+        await moveSubtasksWithParent(task, placementBefore, req.currentUser.id);
 
         console.log('[routes.js] After task.update - task values:', {
             id: task.id,
@@ -1077,7 +1083,9 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             req.currentUser.id
         );
 
-        await keepReadableSubtasks(req.currentUser.id, taskWithAssociations);
+        await hideUnreadableSubtasks(req.currentUser.id, [
+            taskWithAssociations,
+        ]);
 
         const serializedTask = await serializeTask(
             taskWithAssociations,
@@ -1244,6 +1252,9 @@ router.post(
                 task.id,
                 { include: TASK_INCLUDES_WITH_SUBTASKS }
             );
+            await hideUnreadableSubtasks(req.currentUser.id, [
+                taskWithAssociations,
+            ]);
 
             const serializedTask = await serializeTask(
                 taskWithAssociations,

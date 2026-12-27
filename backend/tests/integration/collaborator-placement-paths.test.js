@@ -3,6 +3,11 @@ const app = require('../../app');
 const { Goal, Permission, Project, Task } = require('../../models');
 const { getAccess } = require('../../services/permissionsService');
 const { createApiToken } = require('../../modules/users/apiTokenService');
+const peopleService = require('../../modules/people/service');
+const {
+    getEveryoneTimeline,
+    getGroupBoard,
+} = require('../../modules/everyone/service');
 const {
     createTestUser,
     acceptAllInvitations,
@@ -216,6 +221,42 @@ describe('Where a collaborator may file the owner’s tasks, by path', () => {
             expect(seen.text).not.toContain(child.uid);
             const own = await callMcp(owner, 'get_task', { id: task.uid });
             expect(own.text).toContain(child.uid);
+        });
+
+        it('is left out of the Everyone timeline and a group board for someone who cannot open it', async () => {
+            const self = await peopleService.createSelfPerson(collab);
+            const own = await Task.create({
+                user_id: collab.id,
+                name: 'Own',
+                status: 0,
+                project_id: theirs.id,
+                assigned_to: self.uid,
+                due_date: new Date(),
+            });
+            const step = await Task.create({
+                user_id: collab.id,
+                name: 'Step',
+                status: 0,
+                project_id: theirs.id,
+                parent_task_id: own.id,
+            });
+            // State an earlier version left behind.
+            await Task.update(
+                { project_id: priv.id, parent_task_id: own.id },
+                { where: { id: child.id }, hooks: false }
+            );
+            const subtaskUids = (tasks) => {
+                const shown = tasks.find((t) => t.uid === own.uid);
+                return shown.subtasks.map((s) => s.uid);
+            };
+
+            const timeline = await getEveryoneTimeline(collab, 'UTC');
+            const inLanes = timeline.lanes.flatMap((lane) => lane.tasks);
+            expect(subtaskUids(inLanes)).toEqual([step.uid]);
+
+            const board = await getGroupBoard(collab.id, [collab.id], 'UTC');
+            const dueToday = board.columns.flatMap((column) => column.today);
+            expect(subtaskUids(dueToday)).toEqual([step.uid]);
         });
     });
 
