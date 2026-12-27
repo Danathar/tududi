@@ -855,6 +855,54 @@ describe('Where a collaborator may file the owner’s items', () => {
             }
         );
 
+        const moveToPrivateProject = async () => {
+            const hidden = await Project.create({
+                name: 'Hidden',
+                user_id: owner.id,
+            });
+            await Task.update(
+                { project_id: hidden.id },
+                { where: { id: task.id }, hooks: false }
+            );
+            return hidden;
+        };
+
+        const expectStillIn = async (project) => {
+            await task.reload();
+            expect(task.project_id).toBe(project.id);
+            expect(task.parent_task_id).toBe(parent.id);
+            expect(
+                (await collabAgent.get(`/api/task/${task.uid}`)).status
+            ).toBe(403);
+        };
+
+        it('stays in its owner’s private project when the parent’s goal changes', async () => {
+            const hidden = await moveToPrivateProject();
+            const own = await Goal.create({
+                title: 'Mine',
+                user_id: collab.id,
+            });
+
+            await patchAsCollab(parent, { goal_id: own.id });
+
+            await expectStillIn(hidden);
+        });
+
+        it('stays in its owner’s private project when the parent’s area is cleared', async () => {
+            const hidden = await moveToPrivateProject();
+            const area = await Area.create({ name: 'A', user_id: owner.id });
+            await Task.update(
+                { area_id: area.id },
+                { where: { id: parent.id }, hooks: false }
+            );
+
+            await patchAsCollab(parent, { area_id: null });
+
+            await parent.reload();
+            expect(parent.area_id).toBeNull();
+            await expectStillIn(hidden);
+        });
+
         it('moves along to a project its owner can edit', async () => {
             const other = await Project.create({
                 name: 'S2',

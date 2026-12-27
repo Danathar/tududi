@@ -141,7 +141,9 @@ async function placementOwnerCanReach(subtask, callerId, placement, options) {
 // its owner could not reach there leaves the parent instead and stays in its
 // project, or moving a parent would carry it out of its owner's hands. When the
 // project stayed the same (only the goal or area changed) it stays under its
-// parent and takes just what its owner can reach.
+// parent and takes just what its owner can reach. Someone else's subtask that
+// was already in a project other than the parent's is not written at all: the
+// parent's project would pull it back out of where its owner put it.
 async function moveSubtasksWithParent(
     task,
     placementBefore,
@@ -157,9 +159,20 @@ async function moveSubtasksWithParent(
     const projectChanged = placement.project_id != placementBefore.project_id;
     const handled = [];
     for (const subtask of subtasks) {
-        if (await ownerCanFile(subtask, callerId, placement, { transaction })) {
+        const reachable = await ownerCanFile(subtask, callerId, placement, {
+            transaction,
+        });
+        const movedAway =
+            subtask.user_id !== callerId &&
+            subtask.project_id &&
+            subtask.project_id !== placementBefore.project_id;
+        // When the parent moves where its owner cannot reach, it still leaves
+        // the parent below, in the project it is in.
+        if (movedAway && (!projectChanged || reachable)) {
+            handled.push(subtask.id);
             continue;
         }
+        if (reachable) continue;
         handled.push(subtask.id);
         if (!projectChanged) {
             const allowed = await placementOwnerCanReach(
