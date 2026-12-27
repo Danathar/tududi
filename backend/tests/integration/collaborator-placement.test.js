@@ -1,6 +1,10 @@
 const request = require('supertest');
 const app = require('../../app');
 const { Area, Permission, Project, Task, sequelize } = require('../../models');
+const { createApiToken } = require('../../modules/users/apiTokenService');
+const {
+    syncProjectSharesFromContainer,
+} = require('../../services/containerShareSync');
 const migration = require('../../migrations/20261227100000-drop-foreign-goal-share-rows');
 const {
     createTestUser,
@@ -29,6 +33,72 @@ const revoke = (agent, type, uid, userId) =>
         resource_uid: uid,
         target_user_id: userId,
     });
+
+const callMcpTool = async (user, name, args) => {
+    const { rawToken } = await createApiToken({
+        userId: user.id,
+        name: 'Placement token',
+        expiresAt: null,
+    });
+    const res = await request(app)
+        .post('/api/mcp')
+        .set('Authorization', `Bearer ${rawToken}`)
+        .set('Content-Type', 'application/json')
+        .set('Accept', 'application/json, text/event-stream')
+        .send({
+            jsonrpc: '2.0',
+            method: 'tools/call',
+            params: { name, arguments: args },
+            id: 1,
+        });
+    expect(res.status).toBe(200);
+    return res;
+};
+
+// Needs CALDAV_PROJECTS_AS_CALENDARS.
+const putIntoProject = (user, project, task) =>
+    request(app)
+        .put(
+            `/caldav/${encodeURIComponent(user.email)}/projects/${encodeURIComponent(project.uid)}/${task.uid}.ics`
+        )
+        .set(
+            'Authorization',
+            'Basic ' +
+                Buffer.from(`${user.email}:password123`).toString('base64')
+        )
+        .set('Content-Type', 'text/calendar')
+        .send(
+            [
+                'BEGIN:VCALENDAR',
+                'VERSION:2.0',
+                'PRODID:-//Test//EN',
+                'BEGIN:VTODO',
+                `UID:${task.uid}`,
+                `SUMMARY:${task.name}`,
+                'STATUS:NEEDS-ACTION',
+                'END:VTODO',
+                'END:VCALENDAR',
+            ].join('\r\n')
+        );
+
+const importCsv = async (agent, csv) => {
+    const upload = await agent
+        .post('/api/imports')
+        .attach('file', Buffer.from(csv, 'utf8'), 'move.csv');
+    expect(upload.status).toBe(201);
+    const [sheet] = upload.body.sheets;
+    const commit = await agent
+        .post(`/api/imports/${upload.body.uid}/commit`)
+        .send({
+            sheet: 0,
+            header_row: sheet.header_row,
+            mapping: sheet.suggested_mapping,
+            target: { mode: 'column' },
+            hierarchy: 'auto',
+            date_order: 'auto',
+        });
+    expect(commit.status).toBe(200);
+};
 
 describe('Where a collaborator may file the owner’s items', () => {
     let owner, collab, outsider, ownerAgent, collabAgent, outsiderAgent;
@@ -133,6 +203,20 @@ describe('Where a collaborator may file the owner’s items', () => {
                 .send({ project_id: theirs.id });
             expect(res.status).toBe(403);
             expect((await Task.findByPk(task.id)).project_id).toBe(shared.id);
+        });
+
+        it('lets the collaborator move it to another project of the owner', async () => {
+            const other = (
+                await ownerAgent.post('/api/project').send({ name: 'S2' })
+            ).body;
+            await share(ownerAgent, 'project', other.uid, collab.email);
+            await acceptAllInvitations(collabAgent);
+
+            const res = await collabAgent
+                .patch(`/api/task/${task.uid}`)
+                .send({ project_id: other.id });
+            expect(res.status).toBe(200);
+            expect((await Task.findByPk(task.id)).project_id).toBe(other.id);
         });
 
         it('lets the collaborator edit the task in place', async () => {
@@ -571,31 +655,54 @@ describe('Where a collaborator may file the owner’s items', () => {
         });
 
         it('refuses a CalDAV PUT of the owner’s task into the collaborator’s project', async () => {
-            const auth =
-                'Basic ' +
-                Buffer.from(`${collab.email}:password123`).toString('base64');
-            const res = await request(app)
-                .put(
-                    `/caldav/${encodeURIComponent(collab.email)}/projects/${encodeURIComponent(theirs.uid)}/${task.uid}.ics`
-                )
-                .set('Authorization', auth)
-                .set('Content-Type', 'text/calendar')
-                .send(
-                    [
-                        'BEGIN:VCALENDAR',
-                        'VERSION:2.0',
-                        'PRODID:-//Test//EN',
-                        'BEGIN:VTODO',
-                        `UID:${task.uid}`,
-                        'SUMMARY:T',
-                        'STATUS:NEEDS-ACTION',
-                        'END:VTODO',
-                        'END:VCALENDAR',
-                    ].join('\r\n')
-                );
+            const res = await putIntoProject(collab, theirs, task);
             expect(res.status).toBe(403);
             await task.reload();
             expect(task.project_id).toBe(shared.id);
+        });
+
+        it('a CalDAV PUT that takes a subtask from its parent drops what the parent’s share gave', async () => {
+            const parent = await Task.create({
+                name: 'Parent',
+                user_id: owner.id,
+            });
+            const child = await Task.create({
+                name: 'Child',
+                user_id: owner.id,
+                parent_task_id: parent.id,
+            });
+            await share(ownerAgent, 'task', parent.uid, collab.email);
+            await acceptAllInvitations(collabAgent);
+            const target = await Project.create({
+                name: 'Private',
+                user_id: owner.id,
+            });
+            const childRows = () =>
+                Permission.count({
+                    where: { user_id: collab.id, resource_uid: child.uid },
+                });
+            expect(await childRows()).toBe(1);
+
+            const res = await putIntoProject(owner, target, child);
+            expect(res.status).toBe(204);
+
+            await child.reload();
+            expect(child.project_id).toBe(target.id);
+            expect(child.parent_task_id).toBeNull();
+            expect(await childRows()).toBe(0);
+        });
+
+        it('an import may file the owner’s task under a parent it creates in the shared project', async () => {
+            await importCsv(
+                collabAgent,
+                `UID,Name,Project,Parent\n,New parent,${shared.uid},\n${task.uid},T,${shared.uid},New parent`
+            );
+            const parent = await Task.findOne({
+                where: { name: 'New parent', user_id: collab.id },
+            });
+            expect(parent.project_id).toBe(shared.id);
+            await task.reload();
+            expect(task.parent_task_id).toBe(parent.id);
         });
 
         it.each([
@@ -604,28 +711,220 @@ describe('Where a collaborator may file the owner’s items', () => {
         ])(
             'an import keeps the owner’s task out of %s of the collaborator',
             async (_, target) => {
-                const csv = `UID,Name,Project\n${task.uid},Renamed,${target()}`;
-                const upload = await collabAgent
-                    .post('/api/imports')
-                    .attach('file', Buffer.from(csv, 'utf8'), 'move.csv');
-                expect(upload.status).toBe(201);
-                const [sheet] = upload.body.sheets;
-                const commit = await collabAgent
-                    .post(`/api/imports/${upload.body.uid}/commit`)
-                    .send({
-                        sheet: 0,
-                        header_row: sheet.header_row,
-                        mapping: sheet.suggested_mapping,
-                        target: { mode: 'column' },
-                        hierarchy: 'auto',
-                        date_order: 'auto',
-                    });
-                expect(commit.status).toBe(200);
+                await importCsv(
+                    collabAgent,
+                    `UID,Name,Project\n${task.uid},Renamed,${target()}`
+                );
                 await task.reload();
                 expect(task.name).toBe('Renamed');
                 expect(task.project_id).toBe(shared.id);
             }
         );
+    });
+
+    // Fork only: moving a parent of your own must not carry off what someone
+    // else filed under it.
+    describe('the owner’s subtask under a parent of the collaborator', () => {
+        let shared, theirs, parent, task, step;
+
+        beforeEach(async () => {
+            process.env.CALDAV_PROJECTS_AS_CALENDARS = 'true';
+            shared = await Project.create({ name: 'S', user_id: owner.id });
+            theirs = await Project.create({ name: 'Mine', user_id: collab.id });
+            await share(ownerAgent, 'project', shared.uid, collab.email);
+            await acceptAllInvitations(collabAgent);
+            parent = await Task.create({
+                name: 'P',
+                user_id: collab.id,
+                project_id: shared.id,
+            });
+            step = await Task.create({
+                name: 'Step',
+                user_id: collab.id,
+                project_id: shared.id,
+                parent_task_id: parent.id,
+            });
+            task = await Task.create({
+                name: 'T',
+                user_id: owner.id,
+                project_id: shared.id,
+            });
+            const res = await collabAgent
+                .patch(`/api/task/${task.uid}`)
+                .send({ parent_task_id: parent.id });
+            expect(res.status).toBe(200);
+        });
+
+        afterEach(() => {
+            delete process.env.CALDAV_PROJECTS_AS_CALENDARS;
+        });
+
+        const moves = [
+            [
+                'PATCH',
+                async (target) => {
+                    const res = await collabAgent
+                        .patch(`/api/task/${parent.uid}`)
+                        .send({ project_id: target.id });
+                    expect(res.status).toBe(200);
+                },
+            ],
+            [
+                'MCP',
+                async (target) => {
+                    const res = await callMcpTool(collab, 'update_task', {
+                        id: parent.uid,
+                        project_uid: target.uid,
+                    });
+                    expect(res.text).not.toContain('"isError":true');
+                },
+            ],
+            [
+                'CalDAV',
+                async (target) => {
+                    const res = await putIntoProject(collab, target, parent);
+                    expect(res.status).toBe(204);
+                },
+            ],
+            [
+                'an import',
+                (target) =>
+                    importCsv(
+                        collabAgent,
+                        `UID,Name,Project\n${parent.uid},P,${target.uid}`
+                    ),
+            ],
+        ];
+
+        it.each(moves)(
+            'stays with its owner when %s moves the parent to a private project',
+            async (_, move) => {
+                await share(collabAgent, 'task', parent.uid, outsider.email);
+                await acceptAllInvitations(outsiderAgent);
+                expect(
+                    (await outsiderAgent.get(`/api/task/${task.uid}`)).status
+                ).toBe(200);
+
+                await move(theirs);
+
+                await parent.reload();
+                await task.reload();
+                await step.reload();
+                expect(parent.project_id).toBe(theirs.id);
+                expect(task.project_id).toBe(shared.id);
+                expect(task.parent_task_id).toBeNull();
+                expect(step.project_id).toBe(theirs.id);
+                expect(step.parent_task_id).toBe(parent.id);
+                // The parent's own share no longer covers it.
+                expect(
+                    (await outsiderAgent.get(`/api/task/${task.uid}`)).status
+                ).toBe(403);
+
+                await revoke(ownerAgent, 'project', shared.uid, collab.id);
+                expect(
+                    (await collabAgent.get(`/api/task/${task.uid}`)).status
+                ).toBe(403);
+            }
+        );
+
+        it('moves along to a project its owner can edit', async () => {
+            const other = await Project.create({
+                name: 'S2',
+                user_id: owner.id,
+            });
+            await share(ownerAgent, 'project', other.uid, collab.email);
+            await acceptAllInvitations(collabAgent);
+
+            await moves[0][1](other);
+
+            await task.reload();
+            expect(task.project_id).toBe(other.id);
+            expect(task.parent_task_id).toBe(parent.id);
+        });
+
+        it('keeps the parent’s old project when it had none of its own', async () => {
+            await Task.update(
+                { project_id: null },
+                { where: { id: task.id }, hooks: false }
+            );
+
+            await moves[0][1](theirs);
+
+            await task.reload();
+            expect(task.project_id).toBe(shared.id);
+            expect(task.parent_task_id).toBeNull();
+        });
+
+        it('is left out of what PATCH and MCP return when it sits where the collaborator cannot see', async () => {
+            const hidden = await Project.create({
+                name: 'Hidden',
+                user_id: owner.id,
+            });
+            await Task.update(
+                { project_id: hidden.id },
+                { where: { id: task.id }, hooks: false }
+            );
+
+            const res = await collabAgent
+                .patch(`/api/task/${parent.uid}`)
+                .send({ name: 'Renamed' });
+            expect(res.status).toBe(200);
+            expect(res.body.subtasks.map((s) => s.uid)).toEqual([step.uid]);
+
+            const read = await callMcpTool(collab, 'get_task', {
+                id: parent.uid,
+            });
+            expect(read.text).toContain(step.uid);
+            expect(read.text).not.toContain(task.uid);
+        });
+
+        it('MCP refuses to put a parent under its own subtask', async () => {
+            const res = await callMcpTool(collab, 'update_task', {
+                id: parent.uid,
+                parent_task_id: step.id,
+            });
+            expect(res.text).toContain('"isError":true');
+            await parent.reload();
+            expect(parent.parent_task_id).toBeNull();
+        });
+    });
+
+    describe('a project in a shared area', () => {
+        it.each([
+            ['of its owner', false],
+            ['its owner can edit', true],
+        ])('takes over the sharing of an area %s', async (_, foreign) => {
+            const [areaOwner, areaAgent] = foreign
+                ? [collab, collabAgent]
+                : [owner, ownerAgent];
+            const area = await Area.create({
+                name: 'A',
+                user_id: areaOwner.id,
+            });
+            if (foreign) {
+                await share(areaAgent, 'area', area.uid, owner.email);
+                await acceptAllInvitations(ownerAgent);
+            }
+            await share(areaAgent, 'area', area.uid, outsider.email, 'ro');
+            await acceptAllInvitations(outsiderAgent);
+            const project = await Project.create({
+                name: 'S',
+                user_id: owner.id,
+                area_id: area.id,
+            });
+
+            await syncProjectSharesFromContainer(project.id);
+
+            expect(
+                await Permission.count({
+                    where: {
+                        user_id: outsider.id,
+                        resource_type: 'project',
+                        resource_uid: project.uid,
+                    },
+                })
+            ).toBe(1);
+        });
     });
 
     describe('subtasks moved to another project', () => {

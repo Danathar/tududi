@@ -336,6 +336,27 @@
             "original": "key + 1",
             "replacement": "key - 1",
             "reason": "Equivalent: reloadKey is only watched for changing, so counting down reloads the day the same way."
+        },
+        {
+            "file": "backend/modules/caldav/webdav/task-handlers.js",
+            "mutator": "ConditionalExpression",
+            "original": "task.parent_task_id !== oldPosition.parent_task_id",
+            "replacement": "true",
+            "reason": "Equivalent: with the parent unchanged, a PUT can only have changed the project, whose shares revokeProjectSharesForItem has just taken back, so revokeTaskSharesForMove finds nothing left to remove."
+        },
+        {
+            "file": "backend/services/containerShareSync.js",
+            "mutator": "ArrayDeclaration",
+            "original": "['user_id']",
+            "replacement": "[]",
+            "reason": "Equivalent in ownerEditableContainers: without user_id the owner shortcut is skipped, and getAccess, asked next, gives the owner of an area or goal rw as well."
+        },
+        {
+            "file": "backend/services/containerShareSync.js",
+            "mutator": "BlockStatement",
+            "original": "{\n            editable.push(container);\n            continue;\n        }",
+            "replacement": "{}",
+            "reason": "Equivalent: without the owner shortcut the container goes on to getAccess, which gives its owner rw, so it is added all the same."
         }
     ]
 }

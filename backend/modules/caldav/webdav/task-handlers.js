@@ -240,7 +240,7 @@ async function handlePutTask(req, res) {
             if (existingTask.example_of) taskData.example_of = null;
             await existingTask.update(taskData);
             task = existingTask;
-            await moveSubtasksWithParent(task, placementBefore);
+            await moveSubtasksWithParent(task, placementBefore, userId);
             // Subtasks follow the parent's status, same as PATCH: the
             // caller's own subtasks only, since write access to a parent does
             // not carry to subtasks someone else owns.
@@ -263,10 +263,7 @@ async function handlePutTask(req, res) {
                 await revokeProjectSharesForItem('task', task.id, oldProjectId);
             }
             // Same for a subtask the move took out from under its parent.
-            if (
-                taskData.parent_task_id !== undefined &&
-                taskData.parent_task_id !== oldPosition.parent_task_id
-            ) {
+            if (task.parent_task_id !== oldPosition.parent_task_id) {
                 await revokeTaskSharesForMove(task.id, oldPosition);
             }
             // Task history for the fields a VTODO carries.

@@ -986,7 +986,7 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
 
         const placementBefore = placementOf(task);
         await task.update(taskAttributes);
-        await moveSubtasksWithParent(task, placementBefore);
+        await moveSubtasksWithParent(task, placementBefore, req.currentUser.id);
 
         console.log('[routes.js] After task.update - task values:', {
             id: task.id,
@@ -1080,6 +1080,14 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             taskWithAssociations,
             oldValues.assigned_to,
             req.currentUser.id
+        );
+
+        taskWithAssociations.setDataValue(
+            'Subtasks',
+            await readableSubtasks(
+                req.currentUser.id,
+                taskWithAssociations.Subtasks
+            )
         );
 
         const serializedTask = await serializeTask(

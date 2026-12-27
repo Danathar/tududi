@@ -396,12 +396,10 @@ function registerTaskTools(server, context, tools) {
                 throw new Error(`Task not found: ${params.id}`);
             }
 
-            if (task.Subtasks) {
-                task.setDataValue(
-                    'Subtasks',
-                    await readableSubtasks(context.userId, task.Subtasks)
-                );
-            }
+            task.setDataValue(
+                'Subtasks',
+                await readableSubtasks(context.userId, task.Subtasks)
+            );
 
             const serialized = await serializeTask(
                 task,
@@ -909,14 +907,11 @@ function registerTaskTools(server, context, tools) {
                 );
             }
             if (params.parent_task_id !== undefined) {
-                const parentId = await validateParentTaskAccess(
+                updates.parent_task_id = await validateParentTaskAccess(
                     params.parent_task_id,
-                    context.userId
+                    context.userId,
+                    task.id
                 );
-                if (parentId !== null && Number(parentId) === task.id) {
-                    throw new Error('A task cannot be its own parent');
-                }
-                updates.parent_task_id = parentId;
             }
             if (params.goal_id !== undefined) {
                 updates.goal_id = await validateGoalAccess(
@@ -1058,9 +1053,12 @@ function registerTaskTools(server, context, tools) {
             const placementBefore = placementOf(task);
             await sequelize.transaction(async (transaction) => {
                 await task.update(updates, { transaction });
-                await moveSubtasksWithParent(task, placementBefore, {
-                    transaction,
-                });
+                await moveSubtasksWithParent(
+                    task,
+                    placementBefore,
+                    context.userId,
+                    { transaction }
+                );
 
                 tagInstances = await resolveTagsForTransaction(
                     params.tags,

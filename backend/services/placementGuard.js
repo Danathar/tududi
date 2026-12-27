@@ -52,23 +52,23 @@ async function ownerCanReach(ownerId, type, id, transaction) {
 // `changes` holds resolved ids (project_id, area_id, goal_id,
 // parent_task_id); a field left out, cleared, or kept as it is passes. Pass the
 // transaction when it may have created the container.
-async function assertOwnerCanFile(
-    item,
-    callerId,
-    changes,
-    { transaction } = {}
-) {
-    if (!item || item.user_id === callerId) return;
+async function ownerCanFile(item, callerId, changes, { transaction } = {}) {
+    if (!item || item.user_id === callerId) return true;
     for (const [field, type] of Object.entries(FIELDS)) {
         const next = changes[field];
         if (next === undefined || next === null || next == item[field]) {
             continue;
         }
         if (!(await ownerCanReach(item.user_id, type, next, transaction))) {
-            throw new ForbiddenError(
-                'Only the owner can move this item there.'
-            );
+            return false;
         }
+    }
+    return true;
+}
+
+async function assertOwnerCanFile(item, callerId, changes, options) {
+    if (!(await ownerCanFile(item, callerId, changes, options))) {
+        throw new ForbiddenError('Only the owner can move this item there.');
     }
 }
 
@@ -93,4 +93,8 @@ async function leaveParentOnProjectMove(task, changes) {
     }
 }
 
-module.exports = { assertOwnerCanFile, leaveParentOnProjectMove };
+module.exports = {
+    ownerCanFile,
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+};

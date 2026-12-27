@@ -129,7 +129,14 @@ async function resourceExists(resourceType, resourceUid) {
     return !!row;
 }
 
-async function getAccess(userId, resourceType, resourceUid) {
+// `visited` holds the user and task pairs one call has already looked at, so
+// parent tasks that form a loop end the walk instead of repeating it.
+async function getAccess(
+    userId,
+    resourceType,
+    resourceUid,
+    visited = new Set()
+) {
     // A loose task's access through its area, kept so a direct share can
     // still raise it below.
     let looseAccess = ACCESS.NONE;
@@ -156,6 +163,9 @@ async function getAccess(userId, resourceType, resourceUid) {
             if (area && area.user_id === userId) return ACCESS.RW;
         }
     } else if (resourceType === 'task') {
+        const visit = `${userId}:${resourceUid}`;
+        if (visited.has(visit)) return ACCESS.NONE;
+        visited.add(visit);
         const t = await Task.findOne({
             where: { uid: resourceUid },
             attributes: [
@@ -203,7 +213,7 @@ async function getAccess(userId, resourceType, resourceUid) {
             // moved under a task of their own gives them nothing.
             if (
                 current.user_id === userId &&
-                (await getAccess(t.user_id, 'task', current.uid)) !==
+                (await getAccess(t.user_id, 'task', current.uid, visited)) !==
                     ACCESS.NONE
             ) {
                 return ACCESS.RW;

@@ -1,6 +1,10 @@
 const { Task, Tag, Project } = require('../../../models');
 const taskRepository = require('../repository');
 const permissionsService = require('../../../services/permissionsService');
+const { ownerCanFile } = require('../../../services/placementGuard');
+const {
+    revokeTaskSharesForMove,
+} = require('../../../services/containerShareSync');
 const { logError } = require('../../../services/logService');
 const { serializeTask } = require('../core/serializers');
 const { parsePriority, parseStatus } = require('../core/parsers');
@@ -106,13 +110,41 @@ function samePlacement(a, b) {
 }
 
 // Call after a task was saved, with its placement from before the save:
-// when the task moved, its subtasks move with it.
-async function moveSubtasksWithParent(task, placementBefore, options = {}) {
+// when the task moved, its subtasks move with it. Someone else's subtask that
+// its owner could not reach there leaves the parent instead and stays in its
+// project, or moving a parent would carry it out of its owner's hands.
+async function moveSubtasksWithParent(
+    task,
+    placementBefore,
+    callerId,
+    { transaction } = {}
+) {
     const placement = placementOf(task);
     if (samePlacement(placement, placementBefore)) return;
+    const subtasks = await taskRepository.findAll(
+        { parent_task_id: task.id },
+        { transaction }
+    );
+    for (const subtask of subtasks) {
+        if (await ownerCanFile(subtask, callerId, placement, { transaction })) {
+            continue;
+        }
+        // Older subtasks have no project of their own: theirs is the parent's.
+        const project_id = subtask.project_id ?? placementBefore.project_id;
+        await taskRepository.bulkUpdate(
+            { parent_task_id: null, project_id },
+            { where: { id: subtask.id }, transaction }
+        );
+        // The parent's collaborators lose what they had through the parent.
+        await revokeTaskSharesForMove(
+            subtask.id,
+            { project_id, parent_task_id: task.id },
+            { transaction }
+        );
+    }
     await taskRepository.bulkUpdate(placement, {
         where: { parent_task_id: task.id },
-        transaction: options.transaction,
+        transaction,
     });
 }
 

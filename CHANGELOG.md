@@ -23,6 +23,11 @@ Notable changes to tududi. Versions match the git tags and the
   existing subtasks out from under a parent in a different project or in no
   project: they stay in their own project as ordinary tasks. Ported from
   upstream chrisvel/tududi#2214.
+- Moving a task of your own no longer carries along someone else's subtask to
+  a place its owner cannot edit. That subtask leaves the parent task and stays
+  in its project as an ordinary task.
+- Tasks that are each other's parent no longer make an access check run
+  forever, and MCP `update_task` refuses to create such a loop.
 - The update step saves everything it changes, so it can be undone. See
   "Undoing the 2.1.10 sharing clean-up" in `docs/database.md`.
 
