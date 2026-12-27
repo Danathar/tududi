@@ -162,10 +162,11 @@ async function assignedTasksThatLeft(user, personUids, project, tasks) {
     return left;
 }
 
-// A share row on a task can have replaced the one its owner's share of a task
-// further up wrote, since there is one row per user and task. Gives the row
-// back to that share, and says whether there was one.
-async function giveRowBackToOwner(row, task, byId) {
+// A share row on a task can have replaced the one a share of a task further up
+// wrote, since there is one row per user and task. Gives the row back to such a
+// share, the task owner's first, else one by someone who can still open the
+// task, and says whether there was one.
+async function giveRowBackToShareAbove(row, task, byId) {
     const above = [];
     const seen = new Set([task.id]);
     let parent = byId.get(task.parent_task_id);
@@ -175,15 +176,26 @@ async function giveRowBackToOwner(row, task, byId) {
         parent = byId.get(parent.parent_task_id);
     }
     if (above.length === 0) return false;
-    const share = await Permission.findOne({
+    const shares = await Permission.findAll({
         where: {
             user_id: row.user_id,
             resource_type: 'task',
             resource_uid: { [Op.in]: above },
             propagation: 'direct',
-            granted_by_user_id: task.user_id,
         },
     });
+    let share = shares.find((s) => s.granted_by_user_id === task.user_id);
+    for (const candidate of share ? [] : shares) {
+        if (
+            await permissionsService.holdsTaskWithoutAssignment(
+                candidate.granted_by_user_id,
+                task.uid
+            )
+        ) {
+            share = candidate;
+            break;
+        }
+    }
     if (!share) return false;
     await row.update({
         access_level: share.access_level,
@@ -229,7 +241,7 @@ async function dropOnwardShares(userId, tasks) {
                 const task = byUid.get(row.resource_uid);
                 if (
                     Model === Permission &&
-                    (await giveRowBackToOwner(row, task, byId))
+                    (await giveRowBackToShareAbove(row, task, byId))
                 ) {
                     continue;
                 }

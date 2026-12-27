@@ -1,6 +1,7 @@
 const request = require('supertest');
 const app = require('../../app');
 const {
+    Goal,
     Notification,
     Permission,
     Project,
@@ -180,6 +181,36 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
 
             expect(await statusOf(collabAgent, task)).toBe(200);
             expect(await statusOf(outsiderAgent, task)).toBe(200);
+        });
+
+        it('goes back to what another member shared on a task above', async () => {
+            await share(ownerAgent, 'project', shared.uid, withUser(fourth));
+            const above = await Task.create({
+                name: 'Above',
+                user_id: fourth.id,
+                project_id: shared.id,
+            });
+            await Task.update(
+                { parent_task_id: above.id },
+                { where: { id: parent.id }, hooks: false }
+            );
+            await share(
+                fourthAgent,
+                'task',
+                above.uid,
+                withUser(outsider),
+                'ro'
+            );
+            await share(collabAgent, 'task', parent.uid, withUser(outsider));
+
+            await unshareProject();
+
+            expect(await statusOf(outsiderAgent, task)).toBe(200);
+            const row = await Permission.findOne({
+                where: { user_id: outsider.id, resource_uid: task.uid },
+            });
+            expect(row.granted_by_user_id).toBe(fourth.id);
+            expect(row.access_level).toBe('ro');
         });
 
         it('goes back to what the owner shared with them on a task above', async () => {
@@ -372,5 +403,39 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             expect(await assigneeOf(task)).toBe(self.uid);
             expect(await assigneeOf(step)).toBe(self.uid);
         });
+    });
+
+    it('a subtask left behind loses what the parent’s old goal gave', async () => {
+        const goal = (
+            await ownerAgent.post('/api/goals').send({ title: 'Outcome' })
+        ).body.goal;
+        const goalRow = await Goal.findOne({ where: { uid: goal.uid } });
+        const parent = await Task.create({
+            name: 'Parent',
+            user_id: owner.id,
+            project_id: shared.id,
+            goal_id: goalRow.id,
+        });
+        const child = await Task.create({
+            name: 'Child',
+            user_id: collab.id,
+            project_id: shared.id,
+            parent_task_id: parent.id,
+        });
+        await share(ownerAgent, 'goal', goal.uid, withUser(outsider));
+        expect(await statusOf(outsiderAgent, child)).toBe(200);
+        const target = await Project.create({
+            name: 'Private',
+            user_id: owner.id,
+        });
+
+        await ownerAgent
+            .patch(`/api/task/${parent.uid}`)
+            .send({ project_id: target.id, goal_id: null })
+            .expect(200);
+
+        await child.reload();
+        expect(child.parent_task_id).toBeNull();
+        expect(await statusOf(outsiderAgent, child)).toBe(403);
     });
 });

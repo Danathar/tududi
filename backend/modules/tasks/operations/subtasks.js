@@ -210,6 +210,13 @@ async function moveSubtasksWithParent(
             { project_id: oldProjectId, parent_task_id: task.id },
             { transaction }
         );
+        // And through the parent's old goal. A call of its own: under a
+        // parent, the goal is read from the parent as it is saved now.
+        await revokeTaskSharesForMove(
+            subtask.id,
+            { goal_id: placementBefore.goal_id },
+            { transaction }
+        );
     }
     await taskRepository.bulkUpdate(placement, {
         where: { parent_task_id: task.id, id: { [Op.notIn]: handled } },
