@@ -23,7 +23,13 @@ const { STATUS_TUDUDI_TO_ICAL } = require('../icalendar/field-mappings');
 const { buildHref } = require('./utils');
 const {
     revokeProjectSharesForItem,
+    revokeTaskSharesForMove,
 } = require('../../../services/containerShareSync');
+const {
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+} = require('../../../services/placementGuard');
+const { ForbiddenError } = require('../../../shared/errors');
 
 // RFC 4791 5.3.2.1: a UID may be used by one resource in a calendar only.
 function uidConflictResponse(res, username, task) {
@@ -213,6 +219,19 @@ async function handlePutTask(req, res) {
         let task;
         if (existingTask) {
             const oldProjectId = existingTask.project_id;
+            // Same placement rules as PATCH /api/task/:uid.
+            try {
+                await assertOwnerCanFile(existingTask, userId, taskData);
+            } catch (error) {
+                if (!(error instanceof ForbiddenError)) throw error;
+                return res.status(403).json({ error: error.message });
+            }
+            await leaveParentOnProjectMove(existingTask, taskData);
+            const oldPosition = {
+                project_id: existingTask.project_id,
+                goal_id: existingTask.goal_id,
+                parent_task_id: existingTask.parent_task_id,
+            };
             const oldValues = captureOldValues(existingTask);
             const placementBefore = placementOf(existingTask);
             // An example from the welcome screen becomes the user's own task
@@ -242,6 +261,13 @@ async function handlePutTask(req, res) {
                 taskData.project_id !== oldProjectId
             ) {
                 await revokeProjectSharesForItem('task', task.id, oldProjectId);
+            }
+            // Same for a subtask the move took out from under its parent.
+            if (
+                taskData.parent_task_id !== undefined &&
+                taskData.parent_task_id !== oldPosition.parent_task_id
+            ) {
+                await revokeTaskSharesForMove(task.id, oldPosition);
             }
             // Task history for the fields a VTODO carries.
             await logTaskChanges(

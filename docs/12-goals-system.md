@@ -208,6 +208,7 @@ To remove: click the X button on the selected goal, or click the card and choose
 - A task can carry its own `goal_id` that is separate from its project's `goal_id`.
 - The Goal detail page lists tasks that are directly assigned to the goal via this field.
 - There is no inherited goal_id from project → task; task and project goals are independent fields.
+- Sharing a goal shares the goal owner's own projects and tasks under it, not other people's.
 
 ---
 

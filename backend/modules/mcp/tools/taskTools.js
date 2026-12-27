@@ -39,6 +39,7 @@ const { notifyAssignee } = require('../../tasks/operations/assignment');
 const {
     placementOf,
     moveSubtasksWithParent,
+    readableSubtasks,
 } = require('../../tasks/operations/subtasks');
 const {
     handleParentChildOnStatusChange,
@@ -59,6 +60,10 @@ const {
     revokeProjectSharesForItem,
     revokeTaskSharesForMove,
 } = require('../../../services/containerShareSync');
+const {
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+} = require('../../../services/placementGuard');
 const { resolveTagsForTransaction } = require('./tagResolver');
 const relationsService = require('../../tasks/relations/service');
 const { deleteTask } = require('../../tasks/operations/deletion');
@@ -389,6 +394,13 @@ function registerTaskTools(server, context, tools) {
             );
             if (access === permissionsService.ACCESS.NONE) {
                 throw new Error(`Task not found: ${params.id}`);
+            }
+
+            if (task.Subtasks) {
+                task.setDataValue(
+                    'Subtasks',
+                    await readableSubtasks(context.userId, task.Subtasks)
+                );
             }
 
             const serialized = await serializeTask(
@@ -922,6 +934,8 @@ function registerTaskTools(server, context, tools) {
                     context.userId
                 );
             }
+            await assertOwnerCanFile(task, context.userId, updates);
+            await leaveParentOnProjectMove(task, updates);
             if (params.assigned_to !== undefined) {
                 updates.assigned_to = await validateAssignee(
                     params.assigned_to,

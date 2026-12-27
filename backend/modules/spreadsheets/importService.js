@@ -19,10 +19,12 @@ const {
     revokeTaskSharesForMove,
 } = require('../../services/containerShareSync');
 const { logError } = require('../../services/logService');
+const { assertOwnerCanFile } = require('../../services/placementGuard');
 const {
     NotFoundError,
     ValidationError,
     ConflictError,
+    ForbiddenError,
 } = require('../../shared/errors');
 const {
     buildTaskAttributes,
@@ -448,6 +450,20 @@ async function writePlan(user, job, plan) {
             if (parentId !== undefined && parentId !== task.id) {
                 attrs.parent_task_id = parentId;
             }
+            // Someone else's task stays where its owner can reach it. Read
+            // inside the transaction, so a project or parent task this
+            // import just created is checked too.
+            let placementRefused = false;
+            try {
+                await assertOwnerCanFile(task, userId, attrs, {
+                    transaction,
+                });
+            } catch (error) {
+                if (!(error instanceof ForbiddenError)) throw error;
+                delete attrs.project_id;
+                delete attrs.parent_task_id;
+                placementRefused = true;
+            }
             // An example from the welcome screen becomes the user's own task
             // the first time they change anything about it, same as
             // PATCH /api/task/:uid.
@@ -501,7 +517,7 @@ async function writePlan(user, job, plan) {
                     oldValues,
                     body: {
                         ...row.body,
-                        ...(projectId !== undefined
+                        ...(projectId !== undefined && !placementRefused
                             ? { project_id: projectId }
                             : {}),
                     },

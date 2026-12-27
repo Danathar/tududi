@@ -513,6 +513,7 @@ A project kept in a shared area (or linked to a shared goal) is shared with ever
 - Shared indicator shown on project card
 - Can file the project under one of their own areas: the placement is stored per user (`user_project_areas`) and does not move the project for the owner or anyone else
 - Cannot delete project (only owner can)
+- Can move someone else's task or note only to a project, area, goal or parent task its owner can also edit
 - Tasks in the project show up in their Today, Upcoming and plan suggestions only when they own them or the task is assigned to them; the rest stay on the project page (see [Today Page Sections](02-today-page-sections.md))
 
 **For the project owner:**
