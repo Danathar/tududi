@@ -1262,6 +1262,9 @@ router.post(
                 task.id,
                 { include: TASK_INCLUDES_WITH_SUBTASKS }
             );
+            await hideUnreadableSubtasks(req.currentUser.id, [
+                taskWithAssociations,
+            ]);
 
             const serializedTask = await serializeTask(
                 taskWithAssociations,

@@ -1,3 +1,4 @@
+const { Op } = require('sequelize');
 const { Task, Tag, Project } = require('../../../models');
 const taskRepository = require('../repository');
 const permissionsService = require('../../../services/permissionsService');
@@ -123,10 +124,24 @@ function samePlacement(a, b) {
     );
 }
 
+// The part of a placement someone else's subtask may take: each field its owner
+// can reach, the others stay as they are.
+async function placementOwnerCanReach(subtask, callerId, placement, options) {
+    const allowed = {};
+    for (const [field, id] of Object.entries(placement)) {
+        if (await ownerCanFile(subtask, callerId, { [field]: id }, options)) {
+            allowed[field] = id;
+        }
+    }
+    return allowed;
+}
+
 // Call after a task was saved, with its placement from before the save:
 // when the task moved, its subtasks move with it. Someone else's subtask that
 // its owner could not reach there leaves the parent instead and stays in its
-// project, or moving a parent would carry it out of its owner's hands.
+// project, or moving a parent would carry it out of its owner's hands. When the
+// project stayed the same (only the goal or area changed) it stays under its
+// parent and takes just what its owner can reach.
 async function moveSubtasksWithParent(
     task,
     placementBefore,
@@ -139,8 +154,24 @@ async function moveSubtasksWithParent(
         { parent_task_id: task.id },
         { transaction }
     );
+    const projectChanged = placement.project_id != placementBefore.project_id;
+    const handled = [];
     for (const subtask of subtasks) {
         if (await ownerCanFile(subtask, callerId, placement, { transaction })) {
+            continue;
+        }
+        handled.push(subtask.id);
+        if (!projectChanged) {
+            const allowed = await placementOwnerCanReach(
+                subtask,
+                callerId,
+                placement,
+                { transaction }
+            );
+            await taskRepository.bulkUpdate(allowed, {
+                where: { id: subtask.id },
+                transaction,
+            });
             continue;
         }
         // A subtask without a project of its own was in the parent's. It keeps
@@ -166,7 +197,7 @@ async function moveSubtasksWithParent(
         );
     }
     await taskRepository.bulkUpdate(placement, {
-        where: { parent_task_id: task.id },
+        where: { parent_task_id: task.id, id: { [Op.notIn]: handled } },
         transaction,
     });
 }

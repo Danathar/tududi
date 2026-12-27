@@ -26,7 +26,8 @@ Notable changes to tududi. Versions match the git tags and the
 - Moving a task of your own no longer carries along someone else's subtask to
   a place its owner cannot edit. That subtask leaves the parent task and stays
   in its project as an ordinary task, or in no project if its owner cannot
-  edit that one either.
+  edit that one either. If only the goal or area changed, it stays under the
+  parent and does not take a goal or area its owner cannot edit.
 - A subtask without a project or area of its own is open through the one a task
   above it is in only if the subtask's owner can open that project or area too.
   Owning a task above it no longer keeps it open after that project or area

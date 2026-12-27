@@ -1,6 +1,13 @@
 const request = require('supertest');
 const app = require('../../app');
-const { Area, Permission, Project, Task, sequelize } = require('../../models');
+const {
+    Area,
+    Goal,
+    Permission,
+    Project,
+    Task,
+    sequelize,
+} = require('../../models');
 const { createApiToken } = require('../../modules/users/apiTokenService');
 const {
     syncProjectSharesFromContainer,
@@ -827,6 +834,27 @@ describe('Where a collaborator may file the owner’s items', () => {
             }
         );
 
+        it.each(['goal', 'area'])(
+            'stays under the parent when only the %s changes to one its owner cannot edit',
+            async (type) => {
+                const Model = type === 'goal' ? Goal : Area;
+                const own = await Model.create({
+                    [type === 'goal' ? 'title' : 'name']: 'Mine',
+                    user_id: collab.id,
+                });
+                const field = `${type}_id`;
+
+                await patchAsCollab(parent, { [field]: own.id });
+
+                await task.reload();
+                await step.reload();
+                expect(task.parent_task_id).toBe(parent.id);
+                expect(task.project_id).toBe(shared.id);
+                expect(task[field]).toBeNull();
+                expect(step[field]).toBe(own.id);
+            }
+        );
+
         it('moves along to a project its owner can edit', async () => {
             const other = await Project.create({
                 name: 'S2',
@@ -947,7 +975,7 @@ describe('Where a collaborator may file the owner’s items', () => {
             await expectOnlyOwnerCanOpen();
         });
 
-        it('is left out of what PATCH and MCP return when it sits where the collaborator cannot see', async () => {
+        it('is left out of what PATCH, skip and MCP return when it sits where the collaborator cannot see', async () => {
             const hidden = await Project.create({
                 name: 'Hidden',
                 user_id: owner.id,
@@ -962,6 +990,15 @@ describe('Where a collaborator may file the owner’s items', () => {
                 .send({ name: 'Renamed' });
             expect(res.status).toBe(200);
             expect(res.body.subtasks.map((s) => s.uid)).toEqual([step.uid]);
+
+            await Task.update(
+                { recurrence_type: 'daily', due_date: new Date() },
+                { where: { id: parent.id }, hooks: false }
+            );
+            const skipped = await collabAgent
+                .post(`/api/task/${parent.uid}/skip-occurrence`)
+                .expect(200);
+            expect(skipped.body.subtasks.map((s) => s.uid)).toEqual([step.uid]);
 
             const read = await callMcpTool(collab, 'get_task', {
                 id: parent.uid,
