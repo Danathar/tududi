@@ -23,6 +23,8 @@ Notable changes to tududi. Versions match the git tags and the
   existing subtasks out from under a parent in a different project or in no
   project: they stay in their own project as ordinary tasks. Ported from
   upstream chrisvel/tududi#2214.
+- The update step saves everything it changes, so it can be undone. See
+  "Undoing the 2.1.10 sharing clean-up" in `docs/database.md`.
 
 ## 2.1.9
 

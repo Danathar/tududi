@@ -45,6 +45,14 @@ describe('Where a collaborator may file the owner’s items', () => {
         outsiderAgent = await login(outsider);
     });
 
+    // The migration's backup tables have no model, so nothing else clears
+    // them. Dropped here, no other test meets rows from an earlier one.
+    afterEach(async () => {
+        const queryInterface = sequelize.getQueryInterface();
+        await queryInterface.dropTable('migration_backup_goal_share_rows');
+        await queryInterface.dropTable('migration_backup_detached_subtasks');
+    });
+
     describe('parent tasks', () => {
         let task, own;
 
@@ -395,6 +403,146 @@ describe('Where a collaborator may file the owner’s items', () => {
             await migration.up(sequelize.getQueryInterface());
 
             expect(await rowFor(project.uid)).toBeNull();
+        });
+    });
+
+    // Fork only: the clean-up saves what it changes, and down restores it.
+    describe('undoing the clean-up', () => {
+        const queryInterface = () => sequelize.getQueryInterface();
+        let goal, action, direct, foreign, home, away, parent, child;
+
+        const rowFor = (uid) =>
+            Permission.findOne({
+                where: { user_id: outsider.id, resource_uid: uid },
+                raw: true,
+            });
+
+        beforeEach(async () => {
+            goal = (
+                await collabAgent
+                    .post('/api/goals')
+                    .send({ title: 'Mine', horizon: 'season' })
+            ).body.goal;
+            await share(collabAgent, 'goal', goal.uid, outsider.email);
+            const make = (name) => Project.create({ name, user_id: owner.id });
+            direct = await make('Shared directly');
+            foreign = await make('Only through the goal');
+            home = await make('Home');
+            away = await make('Away');
+            await share(
+                ownerAgent,
+                'project',
+                direct.uid,
+                outsider.email,
+                'ro'
+            );
+            await acceptAllInvitations(outsiderAgent);
+            [action] = await sequelize.query(
+                `SELECT id FROM actions WHERE resource_type = 'goal'
+                  AND resource_uid = :uid ORDER BY id DESC LIMIT 1`,
+                {
+                    replacements: { uid: goal.uid },
+                    type: sequelize.QueryTypes.SELECT,
+                }
+            );
+            const fromGoal = {
+                access_level: 'rw',
+                propagation: 'inherited',
+                granted_by_user_id: collab.id,
+                source_action_id: action.id,
+            };
+            await Permission.update(fromGoal, {
+                where: { user_id: outsider.id, resource_uid: direct.uid },
+            });
+            await Permission.create({
+                ...fromGoal,
+                user_id: outsider.id,
+                resource_type: 'project',
+                resource_uid: foreign.uid,
+                status: 'accepted',
+            });
+            parent = await Task.create({
+                name: 'Parent',
+                user_id: owner.id,
+                project_id: home.id,
+            });
+            child = await Task.create({
+                name: 'Child',
+                user_id: owner.id,
+                project_id: away.id,
+                parent_task_id: parent.id,
+            });
+        });
+
+        it('puts back every row and link, also after up ran twice', async () => {
+            const directBefore = await rowFor(direct.uid);
+            const foreignBefore = await rowFor(foreign.uid);
+
+            await migration.up(queryInterface());
+            expect((await rowFor(direct.uid)).propagation).toBe('direct');
+            expect(await rowFor(foreign.uid)).toBeNull();
+            await child.reload();
+            expect(child.parent_task_id).toBeNull();
+            await migration.up(queryInterface());
+
+            await migration.down(queryInterface());
+
+            expect(await rowFor(direct.uid)).toEqual(directBefore);
+            expect(await rowFor(foreign.uid)).toEqual(foreignBefore);
+            await child.reload();
+            expect(child.parent_task_id).toBe(parent.id);
+            const tables = await queryInterface().showAllTables();
+            const left = tables.filter((t) => t.startsWith('migration_'));
+            expect(left).toEqual([]);
+        });
+
+        it('leaves what changed since alone', async () => {
+            await migration.up(queryInterface());
+            const other = await Task.create({
+                name: 'Other parent',
+                user_id: owner.id,
+                project_id: away.id,
+            });
+            await child.update({ parent_task_id: other.id });
+            await share(ownerAgent, 'project', direct.uid, outsider.email);
+            // Shared and taken back: no row, as the clean-up left it.
+            await share(ownerAgent, 'project', foreign.uid, outsider.email);
+            await revoke(ownerAgent, 'project', foreign.uid, outsider.id);
+            const changed = await rowFor(direct.uid);
+
+            await migration.down(queryInterface());
+
+            await child.reload();
+            expect(child.parent_task_id).toBe(other.id);
+            expect(await rowFor(direct.uid)).toEqual(changed);
+            expect(await rowFor(foreign.uid)).toBeNull();
+        });
+
+        it('gives no access back once the goal is no longer shared', async () => {
+            await migration.up(queryInterface());
+            await revoke(collabAgent, 'goal', goal.uid, outsider.id);
+
+            await migration.down(queryInterface());
+
+            expect((await rowFor(direct.uid)).propagation).toBe('direct');
+            expect(await rowFor(foreign.uid)).toBeNull();
+        });
+
+        it('does not nest a task under its own subtask', async () => {
+            await migration.up(queryInterface());
+            await parent.update({ parent_task_id: child.id });
+
+            await migration.down(queryInterface());
+
+            await child.reload();
+            expect(child.parent_task_id).toBeNull();
+        });
+
+        it('does nothing where up never ran', async () => {
+            await migration.down(queryInterface());
+
+            await child.reload();
+            expect(child.parent_task_id).toBe(parent.id);
         });
     });
 

@@ -628,6 +628,18 @@ A migration only ever runs on an existing PostgreSQL database (fresh installs ba
 - Quote table aliases in raw SQL (`"Task"."id"`), as PostgreSQL lowercases unquoted identifiers.
 - Change columns in place with `ALTER TABLE` (`safeChangeColumn`); there is no need to rebuild a table.
 
+### Undoing the 2.1.10 sharing clean-up
+
+`20261227100000-drop-foreign-goal-share-rows.js` detaches subtasks filed in a different project than their parent and removes or rewrites share rows that goals gave out over other people's items. It first saves what it changes in `migration_backup_detached_subtasks` and `migration_backup_goal_share_rows`. No model describes these two tables: only databases the migration ran on have them, and a fresh install does not. They hold ids and share rows, and a saved row goes when its task or user is deleted.
+
+To undo it, stop the app, run this from `backend/`, then start the version you used before (2.1.10 would run the clean-up again):
+
+```bash
+npx sequelize-cli db:migrate:undo --name 20261227100000-drop-foreign-goal-share-rows.js --config config/database.js
+```
+
+It leaves alone whatever changed since: a subtask that was moved or nested again, an item that was moved or shared again, and access through a goal that is no longer shared. It then drops both tables. Once you are sure you will not undo it, you can drop them yourself.
+
 ### Location
 
 `/backend/config/database.js` (sequelize-cli), `/backend/config/db.js` (shared options)
