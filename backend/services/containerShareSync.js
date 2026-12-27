@@ -44,6 +44,35 @@ async function findContainers(tx, { area_id, goal_id }) {
     return containers;
 }
 
+// Only an area or goal the project's owner can edit passes its sharing on
+// to the project. A collaborator may have filed the project under a goal of
+// their own; that must not let them choose who else sees the project.
+async function ownerEditableContainers(tx, ownerId, containers) {
+    const permissionsService = require('./permissionsService');
+    const editable = [];
+    for (const container of containers) {
+        const Model = container.type === 'area' ? Area : Goal;
+        const row = await Model.findOne({
+            where: { uid: container.uid },
+            attributes: ['user_id'],
+            transaction: tx,
+            raw: true,
+        });
+        if (!row) continue;
+        if (row.user_id === ownerId) {
+            editable.push(container);
+            continue;
+        }
+        const access = await permissionsService.getAccess(
+            ownerId,
+            container.type,
+            container.uid
+        );
+        if (access === 'rw' || access === 'admin') editable.push(container);
+    }
+    return editable;
+}
+
 async function mirrorDirectShares(tx, project, containers) {
     const containerPerms = [];
     for (const container of containers) {
@@ -127,7 +156,11 @@ async function syncProjectSharesFromContainer(projectId) {
             });
             if (!project || project.visibility === 'restricted') return;
 
-            const containers = await findContainers(tx, project);
+            const containers = await ownerEditableContainers(
+                tx,
+                project.user_id,
+                await findContainers(tx, project)
+            );
             if (containers.length === 0) return;
 
             await mirrorDirectShares(tx, project, containers);
@@ -521,9 +554,10 @@ async function taskShareSources(tx, position) {
 // the old goal, the old parent tasks, and the project, area or goal it only
 // reached through the old parent. Shares it still sits under are kept.
 // `before` is the task's { project_id, goal_id, parent_task_id } before the
-// move. Project moves are handled by revokeProjectSharesForItem.
-async function revokeTaskSharesForMove(taskId, before) {
-    await sequelize.transaction(async (tx) => {
+// move. Project moves are handled by revokeProjectSharesForItem. Pass the
+// transaction when the move is not committed yet.
+async function revokeTaskSharesForMove(taskId, before, { transaction } = {}) {
+    await sequelize.transaction({ transaction }, async (tx) => {
         const task = await Task.findByPk(taskId, {
             attributes: [
                 'id',

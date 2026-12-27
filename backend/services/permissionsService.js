@@ -129,7 +129,14 @@ async function resourceExists(resourceType, resourceUid) {
     return !!row;
 }
 
-async function getAccess(userId, resourceType, resourceUid) {
+// `visited` holds the user and task pairs one call has already looked at, so
+// parent tasks that form a loop end the walk instead of repeating it.
+async function getAccess(
+    userId,
+    resourceType,
+    resourceUid,
+    visited = new Set()
+) {
     // A loose task's access through its area, kept so a direct share can
     // still raise it below.
     let looseAccess = ACCESS.NONE;
@@ -156,6 +163,9 @@ async function getAccess(userId, resourceType, resourceUid) {
             if (area && area.user_id === userId) return ACCESS.RW;
         }
     } else if (resourceType === 'task') {
+        const visit = `${userId}:${resourceUid}`;
+        if (visited.has(visit)) return ACCESS.NONE;
+        visited.add(visit);
         const t = await Task.findOne({
             where: { uid: resourceUid },
             attributes: [
@@ -181,10 +191,15 @@ async function getAccess(userId, resourceType, resourceUid) {
         // belong to (#1425).
         let projectId = t.project_id;
         let current = t;
+        let ownsParent = false;
+        const seen = new Set();
         while (!projectId && current.parent_task_id) {
+            if (seen.has(current.parent_task_id)) break;
+            seen.add(current.parent_task_id);
             current = await Task.findOne({
                 where: { id: current.parent_task_id },
                 attributes: [
+                    'uid',
                     'user_id',
                     'project_id',
                     'area_id',
@@ -193,11 +208,26 @@ async function getAccess(userId, resourceType, resourceUid) {
                 raw: true,
             });
             if (!current) break;
-            if (current.user_id === userId) return ACCESS.RW;
+            // Owning a parent task opens someone else's subtask only while
+            // that subtask's owner can still open the parent, as when they
+            // added the subtask to a task shared with them. A task someone
+            // moved under a task of their own gives them nothing.
+            if (
+                !ownsParent &&
+                current.user_id === userId &&
+                (await getAccess(t.user_id, 'task', current.uid, visited)) !==
+                    ACCESS.NONE
+            ) {
+                ownsParent = true;
+            }
             projectId = current.project_id;
         }
 
-        // Check if user has access through the parent project
+        // A project or area that only comes from a task further up was never
+        // checked against this task's owner: whoever owns the tasks above can
+        // move them anywhere. So it counts only if that owner can open it
+        // too. In the same way, owning a parent task opens the subtask only
+        // while the caller can still open the project or area it is in.
         if (projectId) {
             const project = await Project.findOne({
                 where: { id: projectId },
@@ -211,13 +241,30 @@ async function getAccess(userId, resourceType, resourceUid) {
                     project.uid
                 );
                 if (projectAccess !== ACCESS.NONE) {
-                    return projectAccess; // Inherit access from project
+                    if (ownsParent) return ACCESS.RW;
+                    if (t.project_id) return projectAccess;
+                    const ownerAccess = await getAccess(
+                        t.user_id,
+                        'project',
+                        project.uid
+                    );
+                    if (ownerAccess !== ACCESS.NONE) return projectAccess;
                 }
             }
         } else if (current) {
             // No project anywhere up the chain: a task filed straight into an
             // area is shared with that area.
-            looseAccess = await looseAreaAccess(userId, current.area_id);
+            const areaId = current.area_id;
+            const areaAccess = await looseAreaAccess(userId, areaId);
+            if (ownsParent && (!areaId || areaAccess !== ACCESS.NONE)) {
+                return ACCESS.RW;
+            }
+            if (
+                t.area_id === areaId ||
+                (await looseAreaAccess(t.user_id, areaId)) !== ACCESS.NONE
+            ) {
+                looseAccess = areaAccess;
+            }
             if (looseAccess === ACCESS.RW) return ACCESS.RW;
         }
     } else if (resourceType === 'note') {

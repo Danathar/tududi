@@ -64,18 +64,78 @@ describe('permissionsService edge cases', () => {
             expect(await getAccess(ME, 'task', 't1')).toBe(ACCESS.NONE);
         });
 
-        it("gives full access inside the caller's own parent task", async () => {
-            jest.spyOn(Task, 'findOne')
-                .mockResolvedValueOnce({
-                    user_id: 2,
-                    project_id: null,
-                    parent_task_id: 10,
-                })
-                .mockResolvedValueOnce({
+        const parentChain = () => {
+            const rows = {
+                t1: { user_id: 2, project_id: null, parent_task_id: 10 },
+                10: {
+                    uid: 'p1',
                     user_id: ME,
                     project_id: null,
                     parent_task_id: null,
-                });
+                },
+            };
+            rows.p1 = rows[10];
+            jest.spyOn(Task, 'findOne').mockImplementation(
+                async ({ where }) => rows[where.uid ?? where.id] ?? null
+            );
+        };
+
+        it("gives full access inside the caller's own parent task while the subtask's owner can open it", async () => {
+            parentChain();
+            permissionSources.findAcceptedAccessLevel.mockImplementation(
+                async (userId, type, uid) =>
+                    userId === 2 && type === 'task' && uid === 'p1'
+                        ? ACCESS.RW
+                        : null
+            );
+
+            expect(await getAccess(ME, 'task', 't1')).toBe(ACCESS.RW);
+        });
+
+        it("gives nothing through the caller's own parent task the subtask's owner cannot open", async () => {
+            parentChain();
+
+            expect(await getAccess(ME, 'task', 't1')).toBe(ACCESS.NONE);
+        });
+
+        // t1 (user 2) under p1 (the caller) under t1 again.
+        const parentLoop = () => {
+            const t1 = {
+                uid: 't1',
+                user_id: 2,
+                project_id: null,
+                parent_task_id: 10,
+            };
+            const p1 = {
+                uid: 'p1',
+                user_id: ME,
+                project_id: null,
+                parent_task_id: 20,
+            };
+            const rows = { t1, 20: t1, p1, 10: p1 };
+            let lookups = 0;
+            jest.spyOn(Task, 'findOne').mockImplementation(
+                async ({ where }) => {
+                    // An endless walk never yields to Jest's timeout.
+                    lookups += 1;
+                    if (lookups > 50) throw new Error('endless parent walk');
+                    return rows[where.uid ?? where.id] ?? null;
+                }
+            );
+        };
+
+        it('ends on a parent loop between two owners', async () => {
+            parentLoop();
+
+            expect(await getAccess(ME, 'task', 't1')).toBe(ACCESS.NONE);
+        });
+
+        it("still finds the subtask owner's access to the parent in a loop", async () => {
+            parentLoop();
+            permissionSources.findAcceptedAccessLevel.mockImplementation(
+                async (userId, type, uid) =>
+                    userId === 2 && uid === 'p1' ? ACCESS.RW : null
+            );
 
             expect(await getAccess(ME, 'task', 't1')).toBe(ACCESS.RW);
         });

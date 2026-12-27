@@ -283,9 +283,18 @@ async function calculateGoalPerms(ctx, action) {
         await projectSubtreeChanges(changes, project, action, 'inherited');
     }
 
-    // Tasks attached straight to the goal (no project). Walk each subtask tree.
+    // The goal owner's own tasks filed straight under the goal. Walk each
+    // subtask tree. Someone else's task under it is not the goal owner's to
+    // share. A revoke still covers every task, so rows an earlier version
+    // wrote for other people's tasks go with the share.
     const goalTasks = await Task.findAll({
-        where: { goal_id: goal.id, parent_task_id: null },
+        where: {
+            goal_id: goal.id,
+            parent_task_id: null,
+            ...(action.verb === 'share_revoke'
+                ? {}
+                : { user_id: goal.user_id }),
+        },
         attributes: ['id', 'uid'],
         transaction: ctx.tx,
         raw: true,

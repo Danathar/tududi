@@ -1,10 +1,44 @@
+const { Op } = require('sequelize');
 const { Task, Tag, Project } = require('../../../models');
 const taskRepository = require('../repository');
 const permissionsService = require('../../../services/permissionsService');
+const { ownerCanFile } = require('../../../services/placementGuard');
+const {
+    revokeTaskSharesForMove,
+} = require('../../../services/containerShareSync');
 const { logError } = require('../../../services/logService');
 const { serializeTask } = require('../core/serializers');
 const { parsePriority, parseStatus } = require('../core/parsers');
 const { ValidationError } = require('../../../shared/errors');
+
+// Reading a parent does not open every subtask under it: one may have been
+// moved somewhere the caller cannot see.
+async function readableSubtasks(userId, subtasks) {
+    const access = await Promise.all(
+        subtasks.map((subtask) =>
+            subtask.user_id === userId
+                ? permissionsService.ACCESS.RW
+                : permissionsService.getAccess(userId, 'task', subtask.uid)
+        )
+    );
+    return subtasks.filter(
+        (_, i) => access[i] !== permissionsService.ACCESS.NONE
+    );
+}
+
+// The same rule for the lists that load subtasks along with their tasks. Call
+// it before serializeTasks, on the model instances the query returned.
+async function hideUnreadableSubtasks(userId, tasks) {
+    await Promise.all(
+        tasks.map(async (task) => {
+            if (!task.Subtasks?.length) return;
+            const readable = await readableSubtasks(userId, task.Subtasks);
+            // toJSON reads dataValues; a virtual occurrence is a plain object.
+            if (task.dataValues) task.dataValues.Subtasks = readable;
+            task.Subtasks = readable;
+        })
+    );
+}
 
 async function getSubtasks(parentTaskId, userId, timezone) {
     const parent = await taskRepository.findById(parentTaskId);
@@ -43,8 +77,9 @@ async function getSubtasks(parentTaskId, userId, timezone) {
         }
     );
 
+    const readable = await readableSubtasks(userId, subtasks);
     const serializedSubtasks = await Promise.all(
-        subtasks.map((subtask) => serializeTask(subtask, timezone))
+        readable.map((subtask) => serializeTask(subtask, timezone))
     );
 
     return { error: null, subtasks: serializedSubtasks };
@@ -89,14 +124,96 @@ function samePlacement(a, b) {
     );
 }
 
+// The part of a placement someone else's subtask may take: each field its owner
+// can reach, the others stay as they are.
+async function placementOwnerCanReach(subtask, callerId, placement, options) {
+    const allowed = {};
+    for (const [field, id] of Object.entries(placement)) {
+        if (await ownerCanFile(subtask, callerId, { [field]: id }, options)) {
+            allowed[field] = id;
+        }
+    }
+    return allowed;
+}
+
 // Call after a task was saved, with its placement from before the save:
-// when the task moved, its subtasks move with it.
-async function moveSubtasksWithParent(task, placementBefore, options = {}) {
+// when the task moved, its subtasks move with it. Someone else's subtask that
+// its owner could not reach there leaves the parent instead and stays in its
+// project, or moving a parent would carry it out of its owner's hands. When the
+// project stayed the same (only the goal or area changed) it stays under its
+// parent and takes just what its owner can reach. Someone else's subtask that
+// was already in a project other than the parent's keeps its own project, area
+// and goal, since the parent's would pull it back out of where its owner put
+// it. It leaves the parent only when the parent changes to a project its owner
+// cannot reach.
+async function moveSubtasksWithParent(
+    task,
+    placementBefore,
+    callerId,
+    { transaction } = {}
+) {
     const placement = placementOf(task);
     if (samePlacement(placement, placementBefore)) return;
+    const subtasks = await taskRepository.findAll(
+        { parent_task_id: task.id },
+        { transaction }
+    );
+    const projectChanged = placement.project_id != placementBefore.project_id;
+    const handled = [];
+    for (const subtask of subtasks) {
+        const reachable = await ownerCanFile(subtask, callerId, placement, {
+            transaction,
+        });
+        const movedAway =
+            subtask.user_id !== callerId &&
+            subtask.project_id &&
+            subtask.project_id !== placementBefore.project_id;
+        // When the parent moves where its owner cannot reach, it still leaves
+        // the parent below, in the project it is in.
+        if (movedAway && (!projectChanged || reachable)) {
+            handled.push(subtask.id);
+            continue;
+        }
+        if (reachable) continue;
+        handled.push(subtask.id);
+        if (!projectChanged) {
+            const allowed = await placementOwnerCanReach(
+                subtask,
+                callerId,
+                placement,
+                { transaction }
+            );
+            await taskRepository.bulkUpdate(allowed, {
+                where: { id: subtask.id },
+                transaction,
+            });
+            continue;
+        }
+        // A subtask without a project of its own was in the parent's. It keeps
+        // that one only if its owner can edit it: the parent may already have
+        // been in a private project of the caller.
+        const oldProjectId = subtask.project_id ?? placementBefore.project_id;
+        const keepsProject = await ownerCanFile(
+            subtask,
+            callerId,
+            { project_id: oldProjectId },
+            { transaction }
+        );
+        const project_id = keepsProject ? oldProjectId : null;
+        await taskRepository.bulkUpdate(
+            { parent_task_id: null, project_id },
+            { where: { id: subtask.id }, transaction }
+        );
+        // The parent's collaborators lose what they had through the parent.
+        await revokeTaskSharesForMove(
+            subtask.id,
+            { project_id: oldProjectId, parent_task_id: task.id },
+            { transaction }
+        );
+    }
     await taskRepository.bulkUpdate(placement, {
-        where: { parent_task_id: task.id },
-        transaction: options.transaction,
+        where: { parent_task_id: task.id, id: { [Op.notIn]: handled } },
+        transaction,
     });
 }
 
@@ -243,6 +360,8 @@ module.exports = {
     moveSubtasksWithParent,
     validateSubtasksInput,
     getSubtasks,
+    readableSubtasks,
+    hideUnreadableSubtasks,
     createSubtasks,
     updateSubtasks,
 };

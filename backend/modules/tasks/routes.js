@@ -77,6 +77,10 @@ const {
 } = require('./operations/parent-child');
 const { deleteTask } = require('./operations/deletion');
 const { TASK_INCLUDES_WITH_SUBTASKS } = require('./utils/constants');
+const {
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+} = require('../../services/placementGuard');
 
 const {
     handleRecurringTasks,
@@ -99,7 +103,10 @@ const { getTaskMetrics } = require('./queries/metrics-computation');
 const scopeService = require('../../services/scopeService');
 const dailyPlanService = require('../daily-plan/service');
 
-const { getSubtasks } = require('./operations/subtasks');
+const {
+    getSubtasks,
+    hideUnreadableSubtasks,
+} = require('./operations/subtasks');
 
 const {
     requireTaskReadAccess,
@@ -345,6 +352,9 @@ router.get('/tasks', async (req, res) => {
         if (hasPagination && !sqlPagination) {
             paginatedTasks = tasks.slice(offset, offset + limit);
         }
+
+        // Grouped tasks are these same objects, so this covers both.
+        await hideUnreadableSubtasks(userId, paginatedTasks);
 
         const groupedTasks = await buildGroupedTasks(
             paginatedTasks,
@@ -693,6 +703,8 @@ router.get('/task/:uid', requireTaskReadAccess, async (req, res) => {
             return res.status(404).json({ error: 'Task not found.' });
         }
 
+        await hideUnreadableSubtasks(req.currentUser.id, [task]);
+
         const serializedTask = await serializeTask(
             task,
             req.currentUser.timezone,
@@ -902,6 +914,14 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             }
         }
 
+        try {
+            await assertOwnerCanFile(task, req.currentUser.id, taskAttributes);
+        } catch (error) {
+            return respondToClientError(res, error);
+        }
+
+        await leaveParentOnProjectMove(task, taskAttributes);
+
         if (taskAttributes.assigned_to) {
             try {
                 await validateAssignee(
@@ -967,7 +987,7 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
 
         const placementBefore = placementOf(task);
         await task.update(taskAttributes);
-        await moveSubtasksWithParent(task, placementBefore);
+        await moveSubtasksWithParent(task, placementBefore, req.currentUser.id);
 
         console.log('[routes.js] After task.update - task values:', {
             id: task.id,
@@ -1062,6 +1082,10 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             oldValues.assigned_to,
             req.currentUser.id
         );
+
+        await hideUnreadableSubtasks(req.currentUser.id, [
+            taskWithAssociations,
+        ]);
 
         const serializedTask = await serializeTask(
             taskWithAssociations,
@@ -1228,6 +1252,9 @@ router.post(
                 task.id,
                 { include: TASK_INCLUDES_WITH_SUBTASKS }
             );
+            await hideUnreadableSubtasks(req.currentUser.id, [
+                taskWithAssociations,
+            ]);
 
             const serializedTask = await serializeTask(
                 taskWithAssociations,

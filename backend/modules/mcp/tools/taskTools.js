@@ -39,6 +39,7 @@ const { notifyAssignee } = require('../../tasks/operations/assignment');
 const {
     placementOf,
     moveSubtasksWithParent,
+    hideUnreadableSubtasks,
 } = require('../../tasks/operations/subtasks');
 const {
     handleParentChildOnStatusChange,
@@ -59,6 +60,10 @@ const {
     revokeProjectSharesForItem,
     revokeTaskSharesForMove,
 } = require('../../../services/containerShareSync');
+const {
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+} = require('../../../services/placementGuard');
 const { resolveTagsForTransaction } = require('./tagResolver');
 const relationsService = require('../../tasks/relations/service');
 const { deleteTask } = require('../../tasks/operations/deletion');
@@ -390,6 +395,8 @@ function registerTaskTools(server, context, tools) {
             if (access === permissionsService.ACCESS.NONE) {
                 throw new Error(`Task not found: ${params.id}`);
             }
+
+            await hideUnreadableSubtasks(context.userId, [task]);
 
             const serialized = await serializeTask(
                 task,
@@ -899,7 +906,8 @@ function registerTaskTools(server, context, tools) {
             if (params.parent_task_id !== undefined) {
                 const parentId = await validateParentTaskAccess(
                     params.parent_task_id,
-                    context.userId
+                    context.userId,
+                    task.id
                 );
                 if (parentId !== null && Number(parentId) === task.id) {
                     throw new Error('A task cannot be its own parent');
@@ -922,6 +930,8 @@ function registerTaskTools(server, context, tools) {
                     context.userId
                 );
             }
+            await assertOwnerCanFile(task, context.userId, updates);
+            await leaveParentOnProjectMove(task, updates);
             if (params.assigned_to !== undefined) {
                 updates.assigned_to = await validateAssignee(
                     params.assigned_to,
@@ -1044,9 +1054,12 @@ function registerTaskTools(server, context, tools) {
             const placementBefore = placementOf(task);
             await sequelize.transaction(async (transaction) => {
                 await task.update(updates, { transaction });
-                await moveSubtasksWithParent(task, placementBefore, {
-                    transaction,
-                });
+                await moveSubtasksWithParent(
+                    task,
+                    placementBefore,
+                    context.userId,
+                    { transaction }
+                );
 
                 tagInstances = await resolveTagsForTransaction(
                     params.tags,
