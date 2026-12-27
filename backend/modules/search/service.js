@@ -13,6 +13,7 @@ const {
     LIKE_ESCAPE_CHAR,
 } = require('./validation');
 const { serializeTasks } = require('../tasks/core/serializers');
+const { readableSubtasks } = require('../tasks/operations/subtasks');
 const { UnauthorizedError } = require('../../shared/errors');
 
 class SearchService {
@@ -341,6 +342,16 @@ class SearchService {
             include,
             params.limit,
             params.offset
+        );
+
+        // Finding a task does not open every subtask under it.
+        await Promise.all(
+            tasks.map(async (task) => {
+                task.setDataValue(
+                    'Subtasks',
+                    await readableSubtasks(userId, task.Subtasks || [])
+                );
+            })
         );
 
         const serializedTasks = await serializeTasks(tasks, timezone, {

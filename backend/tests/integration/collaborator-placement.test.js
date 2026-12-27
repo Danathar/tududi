@@ -1135,6 +1135,42 @@ describe('Where a collaborator may file the owner’s items', () => {
             };
         };
 
+        it('leaves a hidden subtask out of the project page and search', async () => {
+            // Move it with the parent kept, as project_uid plus
+            // parent_task_id does.
+            await ownerAgent.patch(`/api/task/${child.uid}`).send({
+                project_uid: privateProject.uid,
+                parent_task_id: parent.id,
+            });
+            const moved = await Task.findByPk(child.id);
+            expect(moved.parent_task_id).toBe(parent.id);
+            expect(moved.project_id).toBe(privateProject.id);
+
+            const seenBy = async (agent) => {
+                const page = await agent.get(`/api/project/${shared.uid}`);
+                const search = await agent.get(
+                    '/api/search?q=Parent&filters=Task'
+                );
+                return {
+                    page: page.body.Tasks.find(
+                        (t) => t.uid === parent.uid
+                    ).subtasks.map((s) => s.uid),
+                    search: search.body.results
+                        .find((t) => t.uid === parent.uid)
+                        .subtasks.map((s) => s.uid),
+                };
+            };
+
+            expect(await seenBy(collabAgent)).toEqual({
+                page: [],
+                search: [],
+            });
+            expect(await seenBy(ownerAgent)).toEqual({
+                page: [child.uid],
+                search: [child.uid],
+            });
+        });
+
         it('takes the subtask out from under its parent', async () => {
             const res = await ownerAgent
                 .patch(`/api/task/${child.uid}`)

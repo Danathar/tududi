@@ -25,6 +25,7 @@ const {
     applyViewerAreasToProjects,
 } = require('../../services/projectAreaOverrides');
 const { sortTags } = require('../tasks/core/serializers');
+const { readableSubtasks } = require('../tasks/operations/subtasks');
 const {
     getBlockedCountMap,
     getBlockLinks,
@@ -514,6 +515,18 @@ class ProjectsService {
         const blockedCountMap = await getBlockedCountMap(
             (projectJson.Tasks || []).map((task) => task.id)
         );
+
+        // Seeing the project does not open every subtask under its tasks.
+        if (viewerId) {
+            await Promise.all(
+                (projectJson.Tasks || []).map(async (task) => {
+                    task.Subtasks = await readableSubtasks(
+                        viewerId,
+                        task.Subtasks || []
+                    );
+                })
+            );
+        }
 
         const normalizedTasks = projectJson.Tasks
             ? projectJson.Tasks.map((task) => {
