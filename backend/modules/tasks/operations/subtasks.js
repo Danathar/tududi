@@ -25,6 +25,20 @@ async function readableSubtasks(userId, subtasks) {
     );
 }
 
+// The same rule for the lists that load subtasks along with their tasks. Call
+// it before serializeTasks, on the model instances the query returned.
+async function hideUnreadableSubtasks(userId, tasks) {
+    await Promise.all(
+        tasks.map(async (task) => {
+            if (!task.Subtasks?.length) return;
+            const readable = await readableSubtasks(userId, task.Subtasks);
+            // toJSON reads dataValues; a virtual occurrence is a plain object.
+            if (task.dataValues) task.dataValues.Subtasks = readable;
+            task.Subtasks = readable;
+        })
+    );
+}
+
 async function getSubtasks(parentTaskId, userId, timezone) {
     const parent = await taskRepository.findById(parentTaskId);
     if (!parent) {
@@ -301,6 +315,7 @@ module.exports = {
     validateSubtasksInput,
     getSubtasks,
     readableSubtasks,
+    hideUnreadableSubtasks,
     createSubtasks,
     updateSubtasks,
 };

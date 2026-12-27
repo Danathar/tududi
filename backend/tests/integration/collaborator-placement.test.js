@@ -1135,7 +1135,7 @@ describe('Where a collaborator may file the owner’s items', () => {
             };
         };
 
-        it('leaves a hidden subtask out of the project page and search', async () => {
+        it('leaves a hidden subtask out of the lists, project page and search', async () => {
             // Move it with the parent kept, as project_uid plus
             // parent_task_id does.
             await ownerAgent.patch(`/api/task/${child.uid}`).send({
@@ -1151,7 +1151,22 @@ describe('Where a collaborator may file the owner’s items', () => {
                 const search = await agent.get(
                     '/api/search?q=Parent&filters=Task'
                 );
+                const tasks = await agent.get('/api/tasks');
+                const board = await agent.get('/api/everyone');
+                const boardParent = board.body.columns
+                    .flatMap((column) => [
+                        ...column.overdue,
+                        ...column.today,
+                        ...column.tomorrow,
+                        ...column.upcoming,
+                        ...column.no_date,
+                    ])
+                    .find((t) => t.uid === parent.uid);
                 return {
+                    tasks: tasks.body.tasks
+                        .find((t) => t.uid === parent.uid)
+                        .subtasks.map((s) => s.uid),
+                    board: boardParent.subtasks.map((s) => s.uid),
                     page: page.body.Tasks.find(
                         (t) => t.uid === parent.uid
                     ).subtasks.map((s) => s.uid),
@@ -1162,10 +1177,14 @@ describe('Where a collaborator may file the owner’s items', () => {
             };
 
             expect(await seenBy(collabAgent)).toEqual({
+                tasks: [],
+                board: [],
                 page: [],
                 search: [],
             });
             expect(await seenBy(ownerAgent)).toEqual({
+                tasks: [child.uid],
+                board: [child.uid],
                 page: [child.uid],
                 search: [child.uid],
             });

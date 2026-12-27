@@ -103,7 +103,11 @@ const { getTaskMetrics } = require('./queries/metrics-computation');
 const scopeService = require('../../services/scopeService');
 const dailyPlanService = require('../daily-plan/service');
 
-const { getSubtasks, readableSubtasks } = require('./operations/subtasks');
+const {
+    getSubtasks,
+    readableSubtasks,
+    hideUnreadableSubtasks,
+} = require('./operations/subtasks');
 
 const {
     requireTaskReadAccess,
@@ -349,6 +353,9 @@ router.get('/tasks', async (req, res) => {
         if (hasPagination && !sqlPagination) {
             paginatedTasks = tasks.slice(offset, offset + limit);
         }
+
+        // Grouped tasks are these same objects, so this covers both.
+        await hideUnreadableSubtasks(userId, paginatedTasks);
 
         const groupedTasks = await buildGroupedTasks(
             paginatedTasks,
