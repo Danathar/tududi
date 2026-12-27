@@ -9,6 +9,9 @@ const {
     Person,
     User,
     Notification,
+    Permission,
+    GroupPermission,
+    TaskEvent,
 } = require('../models');
 const permissionsService = require('./permissionsService');
 const permissionSources = require('./permissionSources');
@@ -20,6 +23,18 @@ const { logError } = require('./logService');
 // lost access and the projects they may have lost: each pair is re-checked,
 // and only users with no way left into the project are taken off its open
 // tasks. The project owner gets one notification per project and user.
+//
+// The same people may have passed the project's tasks on, by sharing a task of
+// their own that had them as subtasks. That access ends with theirs.
+
+const TASK_ATTRIBUTES = [
+    'id',
+    'uid',
+    'user_id',
+    'parent_task_id',
+    'status',
+    'assigned_to',
+];
 
 const CLOSED_STATUSES = [
     Task.STATUS.DONE,
@@ -53,7 +68,7 @@ async function projectTasks(projectId) {
     const seen = new Set();
     let level = await Task.findAll({
         where: { project_id: projectId },
-        attributes: ['id', 'uid', 'parent_task_id', 'status', 'assigned_to'],
+        attributes: TASK_ATTRIBUTES,
         raw: true,
     });
     while (level.length > 0) {
@@ -63,13 +78,7 @@ async function projectTasks(projectId) {
         tasks.push(...fresh);
         level = await Task.findAll({
             where: { parent_task_id: { [Op.in]: fresh.map((t) => t.id) } },
-            attributes: [
-                'id',
-                'uid',
-                'parent_task_id',
-                'status',
-                'assigned_to',
-            ],
+            attributes: TASK_ATTRIBUTES,
             raw: true,
         });
     }
@@ -90,6 +99,148 @@ async function directlySharedTaskUids(userId, tasks) {
         ['resource_uid']
     );
     return new Set(rows.map((r) => r.resource_uid));
+}
+
+// The task followed by every task above it, nearest first.
+async function withParents(task) {
+    const chain = [task];
+    const seen = new Set([task.id]);
+    let parentId = task.parent_task_id;
+    while (parentId && !seen.has(parentId)) {
+        seen.add(parentId);
+        const parent = await Task.findByPk(parentId, {
+            attributes: TASK_ATTRIBUTES,
+            raw: true,
+        });
+        if (!parent) break;
+        chain.push(parent);
+        parentId = parent.parent_task_id;
+    }
+    return chain;
+}
+
+// The project owner's open tasks that are assigned to the user and were in the
+// project before, by themselves or under a task that was, as their history
+// says. One the user can open in another way stays theirs.
+async function assignedTasksThatLeft(user, personUids, project, tasks) {
+    const inProject = new Set(tasks.map((t) => t.id));
+    const candidates = await Task.findAll({
+        where: {
+            user_id: project.user_id,
+            assigned_to: { [Op.in]: personUids },
+        },
+        attributes: TASK_ATTRIBUTES,
+        raw: true,
+    });
+    const left = [];
+    for (const task of candidates) {
+        if (inProject.has(task.id) || CLOSED_STATUSES.includes(task.status)) {
+            continue;
+        }
+        const chain = await withParents(task);
+        const moves = await TaskEvent.findAll({
+            where: {
+                task_id: { [Op.in]: chain.map((t) => t.id) },
+                event_type: 'project_id_changed',
+            },
+        });
+        const wasInProject = moves.some(
+            (move) => Number(move.old_value?.project_id) === project.id
+        );
+        if (!wasInProject) continue;
+        if ((await directlySharedTaskUids(user.id, chain)).size > 0) continue;
+        if (
+            await permissionsService.holdsTaskWithoutAssignment(
+                user.id,
+                task.uid
+            )
+        ) {
+            continue;
+        }
+        left.push(task);
+    }
+    return left;
+}
+
+// A share row on a task can have replaced the one its owner's share of a task
+// further up wrote, since there is one row per user and task. Gives the row
+// back to that share, and says whether there was one.
+async function giveRowBackToOwner(row, task, byId) {
+    const above = [];
+    const seen = new Set([task.id]);
+    let parent = byId.get(task.parent_task_id);
+    while (parent && !seen.has(parent.id)) {
+        seen.add(parent.id);
+        above.push(parent.uid);
+        parent = byId.get(parent.parent_task_id);
+    }
+    if (above.length === 0) return false;
+    const share = await Permission.findOne({
+        where: {
+            user_id: row.user_id,
+            resource_type: 'task',
+            resource_uid: { [Op.in]: above },
+            propagation: 'direct',
+            granted_by_user_id: task.user_id,
+        },
+    });
+    if (!share) return false;
+    await row.update({
+        access_level: share.access_level,
+        status: share.status,
+        granted_by_user_id: share.granted_by_user_id,
+        source_action_id: share.source_action_id,
+    });
+    return true;
+}
+
+// Takes back what the user passed on: rows a share of theirs wrote on someone
+// else's task that they cannot open themselves any more. Whoever loses such a
+// row may have passed the task on as well, so they are looked at next. Only
+// the owner of a task can share it directly, so those rows are left alone.
+async function dropOnwardShares(userId, tasks) {
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const byUid = new Map(tasks.map((t) => [t.uid, t]));
+    const queue = [userId];
+    const seen = new Set(queue);
+    while (queue.length > 0) {
+        const sharerId = queue.shift();
+        const taskUids = tasks
+            .filter((t) => t.user_id !== sharerId)
+            .map((t) => t.uid);
+        for (const Model of [Permission, GroupPermission]) {
+            const rows = await Model.findAll({
+                where: {
+                    granted_by_user_id: sharerId,
+                    resource_type: 'task',
+                    resource_uid: { [Op.in]: taskUids },
+                    propagation: 'inherited',
+                },
+            });
+            for (const row of rows) {
+                if (
+                    await permissionsService.holdsTaskWithoutAssignment(
+                        sharerId,
+                        row.resource_uid
+                    )
+                ) {
+                    continue;
+                }
+                const task = byUid.get(row.resource_uid);
+                if (
+                    Model === Permission &&
+                    (await giveRowBackToOwner(row, task, byId))
+                ) {
+                    continue;
+                }
+                await row.destroy();
+                if (!seen.has(row.user_id)) {
+                    seen.add(row.user_id);
+                    queue.push(row.user_id);
+                }
+            }
+        }
+    }
 }
 
 async function notifyProjectOwner(project, user, taskUids) {
@@ -122,12 +273,16 @@ async function cleanupUserProject(user, personUids, project) {
     if (access !== 'none') return;
 
     const tasks = await projectTasks(project.id);
+    await dropOnwardShares(user.id, tasks);
+    if (personUids.length === 0) return;
+
     const assigned = tasks.filter(
         (t) =>
             personUids.includes(t.assigned_to) &&
             !CLOSED_STATUSES.includes(t.status)
     );
-    if (assigned.length === 0) return;
+    const left = await assignedTasksThatLeft(user, personUids, project, tasks);
+    if (assigned.length === 0 && left.length === 0) return;
 
     const direct = await directlySharedTaskUids(user.id, tasks);
     const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -139,8 +294,8 @@ async function cleanupUserProject(user, personUids, project) {
     };
 
     const unassigned = [];
-    for (const task of assigned) {
-        if (sharedOnItsOwn(task)) continue;
+    const lost = assigned.filter((task) => !sharedOnItsOwn(task));
+    for (const task of [...lost, ...left]) {
         // One update per task so task hooks (webhooks) still fire.
         const row = await Task.findByPk(task.id);
         if (!row || !personUids.includes(row.assigned_to)) continue;
@@ -170,7 +325,6 @@ async function unassignAfterAccessLoss(pairs) {
                 attributes: ['uid'],
                 raw: true,
             });
-            if (persons.length === 0) continue;
             const personUids = persons.map((p) => p.uid);
 
             const user = await User.findByPk(userId, {

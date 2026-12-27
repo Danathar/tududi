@@ -131,11 +131,14 @@ async function resourceExists(resourceType, resourceUid) {
 
 // `visited` holds the user and task pairs one call has already looked at, so
 // parent tasks that form a loop end the walk instead of repeating it.
+// `ignoreAssignment` asks what the user would hold on a task if it were not
+// assigned to them.
 async function getAccess(
     userId,
     resourceType,
     resourceUid,
-    visited = new Set()
+    visited = new Set(),
+    { ignoreAssignment = false } = {}
 ) {
     // A loose task's access through its area, kept so a direct share can
     // still raise it below.
@@ -181,7 +184,7 @@ async function getAccess(
         if (t.user_id === userId) return ACCESS.RW;
 
         // A task assigned to the caller is theirs to act on, wherever it lives.
-        if (t.assigned_to) {
+        if (t.assigned_to && !ignoreAssignment) {
             const myPersonUids = await getMyPersonUids(userId);
             if (myPersonUids.includes(t.assigned_to)) return ACCESS.RW;
         }
@@ -322,6 +325,14 @@ async function getAccess(
     return level || looseAccess;
 }
 
+// Whether the user can open the task by more than being its assignee.
+async function holdsTaskWithoutAssignment(userId, taskUid) {
+    const access = await getAccess(userId, 'task', taskUid, new Set(), {
+        ignoreAssignment: true,
+    });
+    return access !== ACCESS.NONE;
+}
+
 async function ownershipOrPermissionWhere(resourceType, userId, cache = null) {
     // Check cache first (request-scoped)
     const cacheKey = `permission_${resourceType}_${userId}`;
@@ -441,6 +452,7 @@ async function ownershipOrPermissionWhere(resourceType, userId, cache = null) {
 module.exports = {
     ACCESS,
     getAccess,
+    holdsTaskWithoutAssignment,
     getOwnedAreaIds,
     getAccessibleAreaIds,
     myWorkWhere,

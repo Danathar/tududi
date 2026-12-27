@@ -1066,7 +1066,8 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
         await logTaskChanges(
             task,
             oldValues,
-            req.body,
+            // The project as resolved: the request may name it by uid.
+            { ...req.body, project_id: taskAttributes.project_id },
             tagsData,
             req.currentUser.id,
             'web',

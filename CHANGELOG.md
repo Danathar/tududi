@@ -34,6 +34,13 @@ Notable changes to tududi. Versions match the git tags and the
   One its owner had already moved to another project is not pulled back. A
   subtask without a project of its own is open through the project or area of a
   task above it only if the subtask's owner can open that place too.
+- When you stop sharing a project, access to your tasks also ends for people
+  the other person had passed them on to, by sharing a parent task or project
+  of their own. They can no longer pass on a task they cannot open.
+- When you stop sharing a project, the other person is also taken off your open
+  tasks that had already left it, unless they can still open the task in
+  another way. Task history now records a move that names the project by its
+  uid, which this relies on.
 
 ## 2.1.9
 
