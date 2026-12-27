@@ -987,7 +987,14 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
 
         const placementBefore = placementOf(task);
         await task.update(taskAttributes);
-        await moveSubtasksWithParent(task, placementBefore, req.currentUser.id);
+        await moveSubtasksWithParent(
+            task,
+            placementBefore,
+            req.currentUser.id,
+            {
+                oldParentId: oldPosition.parent_task_id,
+            }
+        );
 
         console.log('[routes.js] After task.update - task values:', {
             id: task.id,

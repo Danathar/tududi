@@ -240,7 +240,9 @@ async function handlePutTask(req, res) {
             if (existingTask.example_of) taskData.example_of = null;
             await existingTask.update(taskData);
             task = existingTask;
-            await moveSubtasksWithParent(task, placementBefore, userId);
+            await moveSubtasksWithParent(task, placementBefore, userId, {
+                oldParentId: oldPosition.parent_task_id,
+            });
             // Subtasks follow the parent's status, same as PATCH: the
             // caller's own subtasks only, since write access to a parent does
             // not carry to subtasks someone else owns.

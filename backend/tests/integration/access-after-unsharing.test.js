@@ -438,4 +438,85 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
         expect(child.parent_task_id).toBeNull();
         expect(await statusOf(outsiderAgent, child)).toBe(403);
     });
+
+    it('a detached subtask loses what a share above the parent’s old parent gave', async () => {
+        const grandparent = await Task.create({
+            name: 'Grandparent',
+            user_id: owner.id,
+            project_id: shared.id,
+        });
+        const parent = await Task.create({
+            name: 'Parent',
+            user_id: owner.id,
+            project_id: shared.id,
+            parent_task_id: grandparent.id,
+        });
+        const child = await Task.create({
+            name: 'Child',
+            user_id: collab.id,
+            project_id: shared.id,
+            parent_task_id: parent.id,
+        });
+        await share(ownerAgent, 'task', grandparent.uid, withUser(outsider));
+        expect(await statusOf(outsiderAgent, child)).toBe(200);
+        const target = await Project.create({
+            name: 'Private',
+            user_id: owner.id,
+        });
+
+        await ownerAgent
+            .patch(`/api/task/${parent.uid}`)
+            .send({ project_id: target.id, parent_task_id: null })
+            .expect(200);
+
+        await child.reload();
+        expect(child.parent_task_id).toBeNull();
+        expect(await statusOf(outsiderAgent, child)).toBe(403);
+    });
+
+    it('unsharing a collaborator keeps what a share of the owner’s goal gives', async () => {
+        const goal = (
+            await ownerAgent.post('/api/goals').send({ title: 'Outcome' })
+        ).body.goal;
+        const goalRow = await Goal.findOne({ where: { uid: goal.uid } });
+        const top = await Task.create({
+            name: 'Top',
+            user_id: owner.id,
+            project_id: shared.id,
+            goal_id: goalRow.id,
+        });
+        const parent = await Task.create({
+            name: 'Parent',
+            user_id: collab.id,
+            project_id: shared.id,
+            parent_task_id: top.id,
+        });
+        const task = await Task.create({
+            name: 'Owned',
+            user_id: owner.id,
+            project_id: shared.id,
+            parent_task_id: parent.id,
+        });
+        await share(ownerAgent, 'goal', goal.uid, withUser(outsider));
+        await share(collabAgent, 'task', parent.uid, withUser(outsider));
+
+        await unshareProject();
+
+        expect(await statusOf(outsiderAgent, task)).toBe(200);
+        const row = await Permission.findOne({
+            where: { user_id: outsider.id, resource_uid: task.uid },
+        });
+        expect(row.granted_by_user_id).toBe(owner.id);
+
+        // And it still ends with the goal share.
+        await ownerAgent
+            .delete('/api/shares')
+            .send({
+                resource_type: 'goal',
+                resource_uid: goal.uid,
+                target_user_id: outsider.id,
+            })
+            .expect(204);
+        expect(await statusOf(outsiderAgent, task)).toBe(403);
+    });
 });

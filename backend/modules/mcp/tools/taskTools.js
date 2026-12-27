@@ -1058,7 +1058,7 @@ function registerTaskTools(server, context, tools) {
                     task,
                     placementBefore,
                     context.userId,
-                    { transaction }
+                    { transaction, oldParentId: oldPosition.parent_task_id }
                 );
 
                 tagInstances = await resolveTagsForTransaction(

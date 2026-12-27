@@ -162,21 +162,37 @@ async function assignedTasksThatLeft(user, personUids, project, tasks) {
     return left;
 }
 
-// A share row on a task can have replaced the one a share of a task further up
-// wrote, since there is one row per user and task. Gives the row back to such a
-// share, the task owner's first, else one by someone who can still open the
-// task, and says whether there was one.
-async function giveRowBackToShareAbove(row, task, byId) {
-    const above = [];
-    const seen = new Set([task.id]);
-    let parent = byId.get(task.parent_task_id);
-    while (parent && !seen.has(parent.id)) {
-        seen.add(parent.id);
-        above.push(parent.uid);
-        parent = byId.get(parent.parent_task_id);
-    }
-    if (above.length === 0) return false;
-    const shares = await Permission.findAll({
+// The user's direct share of the goal the top task of a chain is filed under.
+// As in the goal cascade, a goal share covers only its owner's top tasks.
+async function goalShareAbove(userId, topTask) {
+    const top = await Task.findByPk(topTask.id, {
+        attributes: ['goal_id', 'user_id'],
+        raw: true,
+    });
+    if (!top?.goal_id) return [];
+    const goal = await Goal.findByPk(top.goal_id, {
+        attributes: ['uid', 'user_id'],
+        raw: true,
+    });
+    if (!goal || goal.user_id !== top.user_id) return [];
+    return Permission.findAll({
+        where: {
+            user_id: userId,
+            resource_type: 'goal',
+            resource_uid: goal.uid,
+            propagation: 'direct',
+        },
+    });
+}
+
+// A share row on a task can have replaced the one a share of a task further up,
+// or of the goal above them all, wrote, since there is one row per user and
+// task. Gives the row back to such a share, the task owner's first, else one by
+// someone who can still open the task, and says whether there was one.
+async function giveRowBackToShareAbove(row, task) {
+    const chain = await withParents(task);
+    const above = chain.slice(1).map((t) => t.uid);
+    const taskShares = await Permission.findAll({
         where: {
             user_id: row.user_id,
             resource_type: 'task',
@@ -184,6 +200,10 @@ async function giveRowBackToShareAbove(row, task, byId) {
             propagation: 'direct',
         },
     });
+    const shares = [
+        ...taskShares,
+        ...(await goalShareAbove(row.user_id, chain[chain.length - 1])),
+    ];
     let share = shares.find((s) => s.granted_by_user_id === task.user_id);
     for (const candidate of share ? [] : shares) {
         if (
@@ -211,7 +231,6 @@ async function giveRowBackToShareAbove(row, task, byId) {
 // row may have passed the task on as well, so they are looked at next. Only
 // the owner of a task can share it directly, so those rows are left alone.
 async function dropOnwardShares(userId, tasks) {
-    const byId = new Map(tasks.map((t) => [t.id, t]));
     const byUid = new Map(tasks.map((t) => [t.uid, t]));
     const queue = [userId];
     const seen = new Set(queue);
@@ -241,7 +260,7 @@ async function dropOnwardShares(userId, tasks) {
                 const task = byUid.get(row.resource_uid);
                 if (
                     Model === Permission &&
-                    (await giveRowBackToShareAbove(row, task, byId))
+                    (await giveRowBackToShareAbove(row, task))
                 ) {
                     continue;
                 }

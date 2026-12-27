@@ -136,7 +136,8 @@ async function placementOwnerCanReach(subtask, callerId, placement, options) {
     return allowed;
 }
 
-// Call after a task was saved, with its placement from before the save:
+// Call after a task was saved, with its placement from before the save and,
+// where the save could change it, the parent it was under:
 // when the task moved, its subtasks move with it. Someone else's subtask that
 // its owner could not reach there leaves the parent instead and stays in its
 // project, or moving a parent would carry it out of its owner's hands. When the
@@ -150,7 +151,7 @@ async function moveSubtasksWithParent(
     task,
     placementBefore,
     callerId,
-    { transaction } = {}
+    { transaction, oldParentId = null } = {}
 ) {
     const placement = placementOf(task);
     if (samePlacement(placement, placementBefore)) return;
@@ -210,6 +211,15 @@ async function moveSubtasksWithParent(
             { project_id: oldProjectId, parent_task_id: task.id },
             { transaction }
         );
+        // And through what was above the parent before this save: the
+        // parent is read as it is saved now.
+        if (oldParentId) {
+            await revokeTaskSharesForMove(
+                subtask.id,
+                { parent_task_id: oldParentId },
+                { transaction }
+            );
+        }
         // And through the parent's old goal. A call of its own: under a
         // parent, the goal is read from the parent as it is saved now.
         await revokeTaskSharesForMove(
