@@ -1,5 +1,6 @@
 const {
     calculateNextIterations,
+    planOccurrenceAdvance,
 } = require('../../../../modules/tasks/operations/recurring');
 const {
     calculateNextDueDate,
@@ -90,4 +91,55 @@ describe('calculateNextIterations for a task with a due date', () => {
             );
         }
     });
+
+    it.each([
+        [
+            'day of the month',
+            { recurrence_type: 'monthly', recurrence_month_day: 15 },
+            ['2027-03-15', '2027-06-15', '2027-09-15'],
+        ],
+        [
+            'no stored day of the month',
+            { recurrence_type: 'monthly' },
+            ['2027-03-27', '2027-06-27', '2027-09-27'],
+        ],
+        [
+            'third Friday',
+            {
+                recurrence_type: 'monthly_weekday',
+                recurrence_weekday: 5,
+                recurrence_week_of_month: 3,
+            },
+            ['2027-03-19', '2027-06-18', '2027-09-17'],
+        ],
+        [
+            'last day of the month',
+            { recurrence_type: 'monthly_last_day' },
+            ['2027-03-31', '2027-06-30', '2027-09-30'],
+        ],
+    ])(
+        'counts an overdue completion-based task from today: %s',
+        async (_label, rule, days) => {
+            const task = {
+                ...rule,
+                recurrence_interval: 3,
+                completion_based: true,
+                due_date: due('2026-10-31'),
+            };
+
+            const iterations = await calculateNextIterations(
+                task,
+                '2026-12-27',
+                'UTC'
+            );
+            const { nextDueDate } = planOccurrenceAdvance(task, {
+                now: due('2026-12-27'),
+            });
+
+            expect(iterations.slice(0, 3).map(({ date }) => date)).toEqual(
+                days
+            );
+            expect(nextDueDate.toISOString().slice(0, 10)).toBe(days[0]);
+        }
+    );
 });

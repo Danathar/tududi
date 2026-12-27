@@ -119,11 +119,17 @@ async function calculateNextIterations(task, startFromDate, userTimezone) {
     // and fast-forward through real occurrences (via calculateNextDueDate,
     // the same stepping logic used to generate the next real instance) until
     // we reach today. Recalculating the pattern from "today" instead loses
-    // that phase and produces the wrong dates (#1489). The code below this
-    // block is only for a task with no due date.
+    // that phase and produces the wrong dates (#1489). The exception is an
+    // overdue completion-based task: completing it counts from the day it is
+    // completed, so its list does too. The code below this block is only for
+    // a task with no due date.
     if (task.due_date) {
         let cursor = new Date(task.due_date);
         if (!isNaN(cursor.getTime())) {
+            if (task.completion_based && cursor < startDate) {
+                cursor = calculateNextDueDate(task, startDate, safeTimezone);
+            }
+
             let steps = 0;
             while (cursor < startDate && steps < MAX_FAST_FORWARD_STEPS) {
                 const next = calculateNextDueDate(task, cursor, safeTimezone);
