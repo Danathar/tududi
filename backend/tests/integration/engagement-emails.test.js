@@ -236,6 +236,35 @@ describe('Engagement emails', () => {
             ).not.toContain(user.id);
         });
 
+        it('leaves a trial to its reminder from exactly three days before the end', async () => {
+            const user = await createTestUser({ email: uniqueEmail('edge') });
+            await entitlements.startTrial(user.id);
+            entitlements.invalidate(user.id);
+            const now = inDays(4);
+            await Task.create({
+                name: 'Started',
+                user_id: user.id,
+                created_at: inDays(1),
+            });
+            const endsAfter = (ms) =>
+                BillingAccount.update(
+                    { trial_ends_at: new Date(now.getTime() + ms) },
+                    { where: { user_id: user.id } }
+                );
+            const reminderWindow =
+                Math.max(...lifecycle.TRIAL_REMINDER_DAYS) * DAY;
+
+            await endsAfter(reminderWindow);
+            expect(await engagement.nudgeQuietAccounts({ now })).not.toContain(
+                user.id
+            );
+
+            await endsAfter(reminderWindow + 1);
+            expect(await engagement.nudgeQuietAccounts({ now })).toContain(
+                user.id
+            );
+        });
+
         it('never shares a day with a trial reminder', async () => {
             const user = await createTestUser({ email: uniqueEmail('daily') });
             await entitlements.startTrial(user.id);
@@ -499,6 +528,29 @@ describe('Engagement emails', () => {
             ).toContain(user.id);
             const [mail] = sentTo(user);
             expect(mail.text).toContain('Your free trial runs until');
+        });
+
+        it('leaves an owner who verified days after sign-up to the empty account email', async () => {
+            const { user, at } = await signedUpYesterday('lateverify');
+            await setCreatedAt(user, localAt(at, TZ, -4, 15, 0));
+            // The trial starts once the address is verified.
+            await entitlements.startTrial(user.id);
+            await BillingAccount.update(
+                { trial_started_at: at },
+                { where: { user_id: user.id } }
+            );
+            entitlements.invalidate(user.id);
+
+            expect(
+                await engagement.nudgeNextMorning({
+                    now: localAt(at, TZ, 1, 9),
+                })
+            ).not.toContain(user.id);
+            expect(
+                await engagement.nudgeEmptyAccounts({
+                    now: localAt(at, TZ, 3, 9),
+                })
+            ).toContain(user.id);
         });
 
         it('leaves out admins and read-only accounts', async () => {
