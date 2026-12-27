@@ -142,8 +142,10 @@ async function placementOwnerCanReach(subtask, callerId, placement, options) {
 // project, or moving a parent would carry it out of its owner's hands. When the
 // project stayed the same (only the goal or area changed) it stays under its
 // parent and takes just what its owner can reach. Someone else's subtask that
-// was already in a project other than the parent's is not written at all: the
-// parent's project would pull it back out of where its owner put it.
+// was already in a project other than the parent's keeps its own project, area
+// and goal, since the parent's would pull it back out of where its owner put
+// it. It leaves the parent only when the parent changes to a project its owner
+// cannot reach.
 async function moveSubtasksWithParent(
     task,
     placementBefore,

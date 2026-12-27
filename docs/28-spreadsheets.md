@@ -75,6 +75,7 @@ Access follows the task API:
 
 - Tasks go only into projects the user owns or has a read-write share on. A project named in the sheet that the user cannot write to becomes a new project of their own.
 - A UID updates a task only if the user can edit it; otherwise the row is a new task, with the same warning as an unknown UID, so UIDs cannot be probed.
+- An update row that would move someone else's task to a project or parent task its owner cannot edit leaves the task where it is and imports the other columns, with no warning.
 - An existing task takes subtasks only if it is in a project the user can write to, or is their own task outside any project. Being assigned a task in someone else's private project is not enough.
 - Assignees, also when matched by hand in the review, must be people the user can assign to. Status and priority choices are checked against their ranges.
 - A job belongs to its uploader; every endpoint answers 404 to anyone else. Commit and undo claim the job atomically, so running either twice at once does it once.

@@ -903,6 +903,37 @@ describe('Where a collaborator may file the owner’s items', () => {
             await expectStillIn(hidden);
         });
 
+        it('stays in its owner’s private project when the parent moves where they can edit', async () => {
+            const hidden = await moveToPrivateProject();
+            const other = await Project.create({
+                name: 'S2',
+                user_id: owner.id,
+            });
+            await share(ownerAgent, 'project', other.uid, collab.email);
+            await acceptAllInvitations(collabAgent);
+
+            await moves[0][1](other);
+
+            await parent.reload();
+            expect(parent.project_id).toBe(other.id);
+            await expectStillIn(hidden);
+        });
+
+        it('leaves the parent but stays in its own private project when the parent moves out of reach', async () => {
+            const hidden = await moveToPrivateProject();
+
+            await moves[0][1](theirs);
+
+            await parent.reload();
+            await task.reload();
+            expect(parent.project_id).toBe(theirs.id);
+            expect(task.project_id).toBe(hidden.id);
+            expect(task.parent_task_id).toBeNull();
+            expect(
+                (await collabAgent.get(`/api/task/${task.uid}`)).status
+            ).toBe(403);
+        });
+
         it('moves along to a project its owner can edit', async () => {
             const other = await Project.create({
                 name: 'S2',

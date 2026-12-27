@@ -159,6 +159,13 @@ This document explains how tasks work in tududi from a user behavior perspective
       and a spreadsheet import or its undo). MCP `create_task` with
       `parent_task_id` keeps the project, area and goal the caller passes, and
       re-parenting an existing task does not copy the new parent's placement
+    - Someone else's subtask does not always move along. If its owner cannot
+      edit the new place, it leaves the parent and stays in its current project
+      (in none, if it had none of its own and its owner cannot edit the
+      parent's); when only the goal or area changed, it stays under the parent
+      and takes only what its owner can edit. One already in a different
+      project from its parent keeps its own project, area and goal, and leaves
+      the parent only if the parent changes to a project its owner cannot edit
 
 20. **Subtask visibility rules:**
     - Subtasks don't appear in main task lists (only under parent)
@@ -261,6 +268,9 @@ Task responses include `is_blocked` and `blocked_by_count`. Names of blockers co
     - Can remove task from project (makes it standalone)
     - Subtasks inherit parent task's project
     - Changing parent's project moves its direct subtasks to the same project
+      (for the exceptions for someone else's subtasks, see 19)
+    - Moving a subtask to a project other than its parent's takes it out from
+      under the parent (web, MCP and CalDAV; a spreadsheet import does not)
 
 ### Goal Assignment
 

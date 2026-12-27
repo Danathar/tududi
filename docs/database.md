@@ -638,6 +638,15 @@ To undo it, stop the app, run this from `backend/`, then start the version you u
 npx sequelize-cli db:migrate:undo --name 20261227100000-drop-foreign-goal-share-rows.js --config config/database.js
 ```
 
+With the shipped `docker-compose.yml`, that folder is only inside the container, and `docker compose run` needs `--entrypoint`, or the image's entrypoint ignores the command and starts the app. Run the undo while the image is still the one that ran the clean-up, since the earlier image does not have this migration:
+
+```bash
+docker compose stop tududi
+docker compose run --rm --entrypoint npx tududi sequelize-cli db:migrate:undo --name 20261227100000-drop-foreign-goal-share-rows.js --config config/database.js
+```
+
+Then, before starting again, change `image:` in `docker-compose.yml` from `:latest` to the tag of the version you used before (`:sha-<short commit>`), and run `docker compose up -d`.
+
 It leaves alone whatever changed since: a subtask that was moved or nested again, an item that was moved or shared again, and access through a goal that is no longer shared. It then drops both tables. Once you are sure you will not undo it, you can drop them yourself.
 
 ### Location
