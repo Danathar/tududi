@@ -261,6 +261,12 @@ Task responses include `is_blocked` and `blocked_by_count`. Names of blockers co
     - Can remove task from project (makes it standalone)
     - Subtasks inherit parent task's project
     - Changing parent's project moves its direct subtasks to the same project
+    - Moving a subtask to a project other than its parent's takes it out from
+      under the parent, so the parent's collaborators stop seeing it
+    - Someone who can edit a task or note they do not own can move it only to
+      a project, area, goal or parent task its owner can edit too. Other moves
+      are refused with `403`; a spreadsheet import keeps the task's project and
+      parent and applies the rest of the row
 
 ### Goal Assignment
 
@@ -274,6 +280,8 @@ Task responses include `is_blocked` and `blocked_by_count`. Names of blockers co
     - The task appears in the Goal detail page's Tasks section
     - Useful for tracking work-toward-a-goal that doesn't fit inside a project
     - No permission changes — goal access follows the task's normal permissions
+    - Sharing a goal shares the goal owner's own tasks filed under it, never
+      tasks someone else filed there
 
 ---
 

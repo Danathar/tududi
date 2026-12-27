@@ -5,6 +5,20 @@ Notable changes to tududi. Versions match the git tags and the
 
 ## Unreleased
 
+## 2.1.10
+
+### Fixed
+
+- Someone who can edit your task or note can no longer move it to a project,
+  area, goal or parent task you cannot edit yourself. This holds on the web,
+  over MCP, through CalDAV and in spreadsheet imports, where the rest of the
+  row is still applied. Sharing a goal now covers only the goal owner's items,
+  a subtask moved to another project leaves its parent, and opening a task
+  leaves out subtasks you cannot open. On the first start, a migration takes
+  subtasks that sit in a different project than their parent out from under
+  it, and removes access that shared goals gave over other people's items.
+  Ported from upstream chrisvel/tududi#2214.
+
 ## 2.1.9
 
 ### Added

@@ -6,6 +6,30 @@ const { serializeTask } = require('../core/serializers');
 const { parsePriority, parseStatus } = require('../core/parsers');
 const { ValidationError } = require('../../../shared/errors');
 
+// Reading a parent does not open every subtask under it: one may have been
+// moved somewhere the caller cannot see.
+async function readableSubtasks(userId, subtasks) {
+    const access = await Promise.all(
+        subtasks.map((subtask) =>
+            subtask.user_id === userId
+                ? permissionsService.ACCESS.RW
+                : permissionsService.getAccess(userId, 'task', subtask.uid)
+        )
+    );
+    return subtasks.filter(
+        (_, i) => access[i] !== permissionsService.ACCESS.NONE
+    );
+}
+
+// The same for a task loaded with its Subtasks, before it is serialized.
+async function keepReadableSubtasks(userId, task) {
+    if (!task?.Subtasks) return;
+    task.setDataValue(
+        'Subtasks',
+        await readableSubtasks(userId, task.Subtasks)
+    );
+}
+
 async function getSubtasks(parentTaskId, userId, timezone) {
     const parent = await taskRepository.findById(parentTaskId);
     if (!parent) {
@@ -43,8 +67,9 @@ async function getSubtasks(parentTaskId, userId, timezone) {
         }
     );
 
+    const readable = await readableSubtasks(userId, subtasks);
     const serializedSubtasks = await Promise.all(
-        subtasks.map((subtask) => serializeTask(subtask, timezone))
+        readable.map((subtask) => serializeTask(subtask, timezone))
     );
 
     return { error: null, subtasks: serializedSubtasks };
@@ -243,6 +268,8 @@ module.exports = {
     moveSubtasksWithParent,
     validateSubtasksInput,
     getSubtasks,
+    readableSubtasks,
+    keepReadableSubtasks,
     createSubtasks,
     updateSubtasks,
 };

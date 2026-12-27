@@ -77,6 +77,10 @@ const {
 } = require('./operations/parent-child');
 const { deleteTask } = require('./operations/deletion');
 const { TASK_INCLUDES_WITH_SUBTASKS } = require('./utils/constants');
+const {
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+} = require('../../services/placementGuard');
 
 const {
     handleRecurringTasks,
@@ -99,7 +103,7 @@ const { getTaskMetrics } = require('./queries/metrics-computation');
 const scopeService = require('../../services/scopeService');
 const dailyPlanService = require('../daily-plan/service');
 
-const { getSubtasks } = require('./operations/subtasks');
+const { getSubtasks, keepReadableSubtasks } = require('./operations/subtasks');
 
 const {
     requireTaskReadAccess,
@@ -693,6 +697,8 @@ router.get('/task/:uid', requireTaskReadAccess, async (req, res) => {
             return res.status(404).json({ error: 'Task not found.' });
         }
 
+        await keepReadableSubtasks(req.currentUser.id, task);
+
         const serializedTask = await serializeTask(
             task,
             req.currentUser.timezone,
@@ -902,6 +908,14 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             }
         }
 
+        try {
+            await assertOwnerCanFile(task, req.currentUser.id, taskAttributes);
+        } catch (error) {
+            return respondToClientError(res, error);
+        }
+
+        await leaveParentOnProjectMove(task, taskAttributes);
+
         if (taskAttributes.assigned_to) {
             try {
                 await validateAssignee(
@@ -1062,6 +1076,8 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             oldValues.assigned_to,
             req.currentUser.id
         );
+
+        await keepReadableSubtasks(req.currentUser.id, taskWithAssociations);
 
         const serializedTask = await serializeTask(
             taskWithAssociations,
