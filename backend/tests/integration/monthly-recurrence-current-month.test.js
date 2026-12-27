@@ -215,6 +215,7 @@ describe('Monthly Recurrence - Current Month Bug Fix', () => {
             recurrence_type: 'monthly',
             recurrence_interval: 1,
             recurrence_month_day: 20,
+            due_date: '2025-12-20',
             priority: 1,
         };
 
