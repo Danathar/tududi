@@ -515,6 +515,7 @@ A project kept in a shared area (or linked to a shared goal) is shared with ever
 - Cannot delete project (only owner can)
 - Can move someone else's task or note only to a project, area, goal or parent task its owner can also edit
 - Moving a task takes its subtasks along, except someone else's subtask whose owner cannot edit the new place: that one leaves the parent and stays in its project
+- A subtask without a project of its own is open through the project of a task above it only if the subtask's owner can open that project too
 - Tasks in the project show up in their Today, Upcoming and plan suggestions only when they own them or the task is assigned to them; the rest stay on the project page (see [Today Page Sections](02-today-page-sections.md))
 
 **For the project owner:**

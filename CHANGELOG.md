@@ -25,7 +25,12 @@ Notable changes to tududi. Versions match the git tags and the
   upstream chrisvel/tududi#2214.
 - Moving a task of your own no longer carries along someone else's subtask to
   a place its owner cannot edit. That subtask leaves the parent task and stays
-  in its project as an ordinary task.
+  in its project as an ordinary task, or in no project if its owner cannot
+  edit that one either.
+- A subtask without a project or area of its own is open through the one a task
+  above it is in only if the subtask's owner can open that project or area too.
+  Owning a task above it no longer keeps it open after that project or area
+  stops being shared with you.
 - Tasks that are each other's parent no longer make an access check run
   forever, and MCP `update_task` refuses to create such a loop.
 - The update step saves everything it changes, so it can be undone. See

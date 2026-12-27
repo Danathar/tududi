@@ -749,10 +749,10 @@ describe('Where a collaborator may file the owner’s items', () => {
                 user_id: owner.id,
                 project_id: shared.id,
             });
-            const res = await collabAgent
+            await collabAgent
                 .patch(`/api/task/${task.uid}`)
-                .send({ parent_task_id: parent.id });
-            expect(res.status).toBe(200);
+                .send({ parent_task_id: parent.id })
+                .expect(200);
         });
 
         afterEach(() => {
@@ -855,6 +855,98 @@ describe('Where a collaborator may file the owner’s items', () => {
             expect(task.parent_task_id).toBeNull();
         });
 
+        const patchAsCollab = async (item, body) => {
+            const res = await collabAgent
+                .patch(`/api/task/${item.uid}`)
+                .send(body);
+            expect(res.status).toBe(200);
+        };
+
+        const expectOnlyOwnerCanOpen = async () => {
+            const url = `/api/task/${task.uid}`;
+            expect((await collabAgent.get(url)).status).toBe(403);
+            expect(
+                (await collabAgent.patch(url).send({ name: 'Taken' })).status
+            ).toBe(403);
+            expect((await ownerAgent.get(url)).status).toBe(200);
+        };
+
+        // Clearing the parent's project clears the subtask's too, so from
+        // here on the subtask's project is whatever the tasks above it have.
+        const nestParentUnder = async (top) => {
+            await patchAsCollab(parent, { project_id: null });
+            await patchAsCollab(parent, { parent_task_id: top.id });
+            await task.reload();
+            expect(task.project_id).toBeNull();
+            expect(task.parent_task_id).toBe(parent.id);
+        };
+
+        it('is not opened by nesting the parent under a task in a private project', async () => {
+            const top = await Task.create({
+                name: 'Q',
+                user_id: collab.id,
+                project_id: theirs.id,
+            });
+            await nestParentUnder(top);
+            await parent.reload();
+            expect(parent.project_id).toBeNull();
+
+            await revoke(ownerAgent, 'project', shared.uid, collab.id);
+
+            await expectOnlyOwnerCanOpen();
+        });
+
+        it('is not opened by moving the task above the parent to a private project', async () => {
+            const top = await Task.create({ name: 'Q', user_id: collab.id });
+            await nestParentUnder(top);
+            await patchAsCollab(top, { project_id: theirs.id });
+            await parent.reload();
+            expect(parent.project_id).toBe(theirs.id);
+
+            await revoke(ownerAgent, 'project', shared.uid, collab.id);
+
+            await expectOnlyOwnerCanOpen();
+        });
+
+        it('closes with the shared project when a task above the parent is in it', async () => {
+            const top = await Task.create({
+                name: 'Q',
+                user_id: collab.id,
+                project_id: shared.id,
+            });
+            await nestParentUnder(top);
+            expect(
+                (await collabAgent.get(`/api/task/${task.uid}`)).status
+            ).toBe(200);
+
+            await revoke(ownerAgent, 'project', shared.uid, collab.id);
+
+            await expectOnlyOwnerCanOpen();
+        });
+
+        it('is not left in a private project the parent was already in', async () => {
+            await Task.update(
+                { project_id: null },
+                { where: { id: task.id }, hooks: false }
+            );
+            await Task.update(
+                { project_id: theirs.id },
+                { where: { id: parent.id }, hooks: false }
+            );
+            const next = await Project.create({
+                name: 'Next',
+                user_id: collab.id,
+            });
+
+            await moves[0][1](next);
+
+            await task.reload();
+            expect(task.project_id).toBeNull();
+            expect(task.parent_task_id).toBeNull();
+            await revoke(ownerAgent, 'project', shared.uid, collab.id);
+            await expectOnlyOwnerCanOpen();
+        });
+
         it('is left out of what PATCH and MCP return when it sits where the collaborator cannot see', async () => {
             const hidden = await Project.create({
                 name: 'Hidden',
@@ -886,6 +978,88 @@ describe('Where a collaborator may file the owner’s items', () => {
             expect(res.text).toContain('"isError":true');
             await parent.reload();
             expect(parent.parent_task_id).toBeNull();
+        });
+    });
+
+    // Fork only: the same for tasks filed straight into an area.
+    describe('the owner’s subtask in a shared area', () => {
+        let area, parent, task;
+
+        beforeEach(async () => {
+            area = await Area.create({ name: 'A', user_id: owner.id });
+            await share(ownerAgent, 'area', area.uid, collab.email);
+            await acceptAllInvitations(collabAgent);
+            parent = await Task.create({
+                name: 'P',
+                user_id: collab.id,
+                area_id: area.id,
+            });
+            task = await Task.create({
+                name: 'T',
+                user_id: owner.id,
+                area_id: area.id,
+            });
+            await collabAgent
+                .patch(`/api/task/${task.uid}`)
+                .send({ parent_task_id: parent.id })
+                .expect(200);
+        });
+
+        const statusFor = async (agent, item) =>
+            (await agent.get(`/api/task/${item.uid}`)).status;
+
+        it('closes to the parent’s owner once the area is no longer shared', async () => {
+            expect(await statusFor(collabAgent, task)).toBe(200);
+
+            await revoke(ownerAgent, 'area', area.uid, collab.id);
+
+            expect(await statusFor(collabAgent, task)).toBe(403);
+            expect(await statusFor(ownerAgent, task)).toBe(200);
+        });
+
+        it('is not opened by nesting the parent under a task in a private area', async () => {
+            const theirs = await Area.create({
+                name: 'Mine',
+                user_id: collab.id,
+            });
+            const top = await Task.create({
+                name: 'Q',
+                user_id: collab.id,
+                area_id: theirs.id,
+            });
+            const url = `/api/task/${parent.uid}`;
+            await collabAgent.patch(url).send({ area_id: null }).expect(200);
+            await collabAgent
+                .patch(url)
+                .send({ parent_task_id: top.id })
+                .expect(200);
+            await task.reload();
+            expect(task.area_id).toBeNull();
+            expect(task.parent_task_id).toBe(parent.id);
+
+            await revoke(ownerAgent, 'area', area.uid, collab.id);
+
+            expect(await statusFor(collabAgent, task)).toBe(403);
+            expect(await statusFor(ownerAgent, task)).toBe(200);
+        });
+
+        it('stays open to the area’s members when someone outside the area added it', async () => {
+            const own = await Task.create({
+                name: 'Shared on its own',
+                user_id: owner.id,
+                area_id: area.id,
+            });
+            await share(ownerAgent, 'task', own.uid, outsider.email);
+            await acceptAllInvitations(outsiderAgent);
+            const added = await Task.create({
+                name: 'Step',
+                user_id: outsider.id,
+                area_id: area.id,
+                parent_task_id: own.id,
+            });
+
+            expect(await statusFor(collabAgent, added)).toBe(200);
+            expect(await statusFor(ownerAgent, added)).toBe(200);
         });
     });
 

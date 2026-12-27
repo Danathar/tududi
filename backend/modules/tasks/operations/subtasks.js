@@ -129,8 +129,17 @@ async function moveSubtasksWithParent(
         if (await ownerCanFile(subtask, callerId, placement, { transaction })) {
             continue;
         }
-        // Older subtasks have no project of their own: theirs is the parent's.
-        const project_id = subtask.project_id ?? placementBefore.project_id;
+        // A subtask without a project of its own was in the parent's. It keeps
+        // that one only if its owner can edit it: the parent may already have
+        // been in a private project of the caller.
+        const oldProjectId = subtask.project_id ?? placementBefore.project_id;
+        const keepsProject = await ownerCanFile(
+            subtask,
+            callerId,
+            { project_id: oldProjectId },
+            { transaction }
+        );
+        const project_id = keepsProject ? oldProjectId : null;
         await taskRepository.bulkUpdate(
             { parent_task_id: null, project_id },
             { where: { id: subtask.id }, transaction }
@@ -138,7 +147,7 @@ async function moveSubtasksWithParent(
         // The parent's collaborators lose what they had through the parent.
         await revokeTaskSharesForMove(
             subtask.id,
-            { project_id, parent_task_id: task.id },
+            { project_id: oldProjectId, parent_task_id: task.id },
             { transaction }
         );
     }
