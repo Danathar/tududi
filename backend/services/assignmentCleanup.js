@@ -205,7 +205,8 @@ async function goalShareAbove(userId, topTask) {
 // someone `canOpen` says still holds the task, and says whether there was one.
 // Only the owner of a task or goal can share it directly, so that is who shared
 // it: the sharer on the row may be an area or goal owner whose share reached the
-// same row later.
+// same row later. The row gets no more than the level that sharer holds on the
+// task.
 async function giveRowBackToShareAbove(row, task, canOpen) {
     const chain = await withParents(task);
     const top = chain[chain.length - 1];
@@ -234,8 +235,12 @@ async function giveRowBackToShareAbove(row, task, canOpen) {
         (await findAsync(shares, (s) => canOpen(s.sharerId)));
     if (!found) return false;
     const { share, sharerId } = found;
+    const held = await permissionsService.accessWithoutAssignment(
+        sharerId,
+        task.uid
+    );
     await row.update({
-        access_level: share.access_level,
+        access_level: held === 'ro' ? 'ro' : share.access_level,
         status: share.status,
         granted_by_user_id: sharerId,
         source_action_id: share.source_action_id,

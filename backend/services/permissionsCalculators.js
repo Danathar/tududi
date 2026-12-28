@@ -69,30 +69,45 @@ async function collectTaskSubtree(taskId, seedUid) {
     return Array.from(taskUids);
 }
 
-// The tasks a grant may reach. Someone else's task under a shared one is passed
-// on only while whoever shares can open it: its owner may have taken their
-// access back and left the task where it was. A task in the shared project
-// itself (`projectId`) always goes with it. A revoke covers every task.
+// The tasks a change reaches, each with the level a grant writes on it.
+// Someone else's task under a shared one is passed on only while whoever shares
+// can open it: its owner may have taken their access back and left the task
+// where it was. It is also passed on at no more than the level they hold on it,
+// so a read-only member cannot give out write access. A task in the shared
+// project itself (`projectId`) always goes with it. A revoke covers every task.
 async function tasksToChange(action, taskUids, projectId = null) {
+    const changes = taskUids.map((uid) => ({
+        uid,
+        accessLevel: action.accessLevel,
+    }));
     if (action.verb !== 'share_grant' || taskUids.length === 0) {
-        return taskUids;
+        return changes;
     }
     const tasks = await Task.findAll({
         where: { uid: { [Op.in]: taskUids } },
         attributes: ['uid', 'user_id', 'project_id'],
         raw: true,
     });
-    const closed = new Set();
+    const heldByUid = new Map();
     for (const task of tasks) {
         if (task.user_id === action.actorUserId) continue;
         if (projectId && task.project_id === projectId) continue;
-        const open = await permissionsService.holdsTaskWithoutAssignment(
-            action.actorUserId,
-            task.uid
+        heldByUid.set(
+            task.uid,
+            await permissionsService.accessWithoutAssignment(
+                action.actorUserId,
+                task.uid
+            )
         );
-        if (!open) closed.add(task.uid);
     }
-    return taskUids.filter((uid) => !closed.has(uid));
+    const { NONE, RO } = permissionsService.ACCESS;
+    return changes
+        .filter(({ uid }) => heldByUid.get(uid) !== NONE)
+        .map((change) =>
+            heldByUid.get(change.uid) === RO
+                ? { ...change, accessLevel: RO }
+                : change
+        );
 }
 
 // Emit the permission changes for one project and everything under it (tasks at
@@ -106,7 +121,7 @@ async function projectSubtreeChanges(
 ) {
     const descendants = await collectProjectDescendants(project.id);
     const { noteUids } = descendants;
-    const taskUids = await tasksToChange(
+    const tasks = await tasksToChange(
         action,
         descendants.taskUids,
         project.id
@@ -121,12 +136,12 @@ async function projectSubtreeChanges(
             propagation: projectPropagation,
             grantedByUserId: action.actorUserId,
         });
-        for (const tuid of taskUids)
+        for (const { uid, accessLevel } of tasks)
             pushUpsert(changes, {
                 userId: action.targetUserId,
                 resourceType: 'task',
-                resourceUid: tuid,
-                accessLevel: action.accessLevel,
+                resourceUid: uid,
+                accessLevel,
                 propagation: 'inherited',
                 grantedByUserId: action.actorUserId,
             });
@@ -145,11 +160,11 @@ async function projectSubtreeChanges(
             resourceType: 'project',
             resourceUid: project.uid,
         });
-        for (const tuid of taskUids)
+        for (const { uid } of tasks)
             pushDelete(changes, {
                 userId: action.targetUserId,
                 resourceType: 'task',
-                resourceUid: tuid,
+                resourceUid: uid,
             });
         for (const nuid of noteUids)
             pushDelete(changes, {
@@ -160,13 +175,14 @@ async function projectSubtreeChanges(
     }
 }
 
-function taskUidChange(changes, action, taskUid, propagation) {
+function taskUidChange(changes, action, task, propagation) {
+    const { uid: taskUid, accessLevel } = task;
     if (action.verb === 'share_grant') {
         pushUpsert(changes, {
             userId: action.targetUserId,
             resourceType: 'task',
             resourceUid: taskUid,
-            accessLevel: action.accessLevel,
+            accessLevel,
             propagation,
             grantedByUserId: action.actorUserId,
         });
@@ -202,16 +218,16 @@ async function calculateTaskPerms(ctx, action) {
     });
     if (!task) return changes;
 
-    const taskUids = await tasksToChange(
+    const tasks = await tasksToChange(
         action,
         await collectTaskSubtree(task.id, action.resourceUid)
     );
-    for (const tuid of taskUids) {
+    for (const change of tasks) {
         taskUidChange(
             changes,
             action,
-            tuid,
-            tuid === action.resourceUid ? 'direct' : 'inherited'
+            change,
+            change.uid === action.resourceUid ? 'direct' : 'inherited'
         );
     }
 
@@ -337,12 +353,12 @@ async function calculateGoalPerms(ctx, action) {
         raw: true,
     });
     for (const gt of goalTasks) {
-        const taskUids = await tasksToChange(
+        const tasks = await tasksToChange(
             action,
             await collectTaskSubtree(gt.id, gt.uid)
         );
-        for (const tuid of taskUids) {
-            taskUidChange(changes, action, tuid, 'inherited');
+        for (const change of tasks) {
+            taskUidChange(changes, action, change, 'inherited');
         }
     }
 

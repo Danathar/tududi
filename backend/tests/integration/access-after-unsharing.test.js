@@ -227,6 +227,76 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             expect(await statusOf(outsiderAgent, task)).toBe(403);
         });
 
+        const rename = (agent, target) =>
+            agent
+                .patch(`/api/task/${target.uid}`)
+                .send({ name: 'Renamed' });
+
+        const rowOnTask = () =>
+            Permission.findOne({
+                where: { user_id: outsider.id, resource_uid: task.uid },
+            });
+
+        it.each([
+            ['directly', async () => withUser(outsider)],
+            [
+                'through a group',
+                async () => ({
+                    target_group_uid: (await makeGroup(outsider)).uid,
+                }),
+            ],
+        ])(
+            'is read only when a read-only collaborator shares the parent %s (#922)',
+            async (_how, target) => {
+                await unshareProject();
+                await share(
+                    ownerAgent,
+                    'project',
+                    shared.uid,
+                    withUser(collab),
+                    'ro'
+                );
+                expect((await rename(collabAgent, task)).status).toBe(403);
+
+                await share(collabAgent, 'task', parent.uid, await target());
+
+                expect(await statusOf(outsiderAgent, task)).toBe(200);
+                expect((await rename(outsiderAgent, task)).status).toBe(403);
+                // What the collaborator owns is passed on as they chose.
+                expect((await rename(outsiderAgent, step)).status).toBe(200);
+            }
+        );
+
+        it('goes back to no more than a read-only member holds (#922)', async () => {
+            await share(
+                ownerAgent,
+                'project',
+                shared.uid,
+                withUser(fourth),
+                'ro'
+            );
+            const above = await Task.create({
+                name: 'Above',
+                user_id: fourth.id,
+                project_id: shared.id,
+            });
+            await Task.update(
+                { parent_task_id: above.id },
+                { where: { id: parent.id }, hooks: false }
+            );
+            await share(fourthAgent, 'task', above.uid, withUser(outsider));
+            expect((await rowOnTask()).access_level).toBe('ro');
+            await share(collabAgent, 'task', parent.uid, withUser(outsider));
+            expect((await rowOnTask()).access_level).toBe('rw');
+
+            await unshareProject();
+
+            const row = await rowOnTask();
+            expect(row.granted_by_user_id).toBe(fourth.id);
+            expect(row.access_level).toBe('ro');
+            expect((await rename(outsiderAgent, task)).status).toBe(403);
+        });
+
         it('stays while the collaborator still has the project through a group', async () => {
             const group = await makeGroup(collab);
             await share(ownerAgent, 'project', shared.uid, {

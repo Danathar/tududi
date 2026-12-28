@@ -337,11 +337,16 @@ async function getAccess(
     return level || looseAccess;
 }
 
-// Whether the user can open the task by more than being its assignee.
-async function holdsTaskWithoutAssignment(userId, taskUid) {
-    const access = await getAccess(userId, 'task', taskUid, new Set(), {
+// The user's level on the task by more than being its assignee.
+async function accessWithoutAssignment(userId, taskUid) {
+    return getAccess(userId, 'task', taskUid, new Set(), {
         ignoreAssignment: true,
     });
+}
+
+// Whether the user can open the task by more than being its assignee.
+async function holdsTaskWithoutAssignment(userId, taskUid) {
+    const access = await accessWithoutAssignment(userId, taskUid);
     return access !== ACCESS.NONE;
 }
 
@@ -474,6 +479,7 @@ async function ownershipOrPermissionWhere(resourceType, userId, cache = null) {
 module.exports = {
     ACCESS,
     getAccess,
+    accessWithoutAssignment,
     holdsTaskWithoutAssignment,
     holdsTaskWithoutShares,
     getOwnedAreaIds,
