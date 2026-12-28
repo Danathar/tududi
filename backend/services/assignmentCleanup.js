@@ -334,25 +334,33 @@ async function unprovenWriteRows(task, rows) {
 // stays read only. A row already accepted is not traded for an unanswered
 // share, which would close the task to its holder. A row goes back to read
 // write if its sharer turns out to hold that once another row is handed over.
+// One already handed to a share above is bound by the level of that share too,
+// so it is only ever handed over again, not raised to what its new sharer holds.
 async function capRowsOfTask(task, canOpen, rows) {
     const { RO, RW } = permissionsService.ACCESS;
     let lowered = await unprovenWriteRows(task, rows);
     for (const row of lowered) await row.update({ access_level: RO });
 
+    const handedOver = new Set();
     let raised = lowered.length > 0;
     while (raised) {
         raised = false;
         for (const row of lowered) {
-            const held = await permissionsService.accessWithoutAssignment(
-                row.granted_by_user_id,
-                task.uid
-            );
+            const held =
+                !handedOver.has(row) &&
+                (await permissionsService.accessWithoutAssignment(
+                    row.granted_by_user_id,
+                    task.uid
+                ));
             if (held === RW) {
                 await row.update({ access_level: RW });
-            } else if (row instanceof Permission) {
-                await giveRowBackToShareAbove(row, task, canOpen, {
+            } else if (
+                row instanceof Permission &&
+                (await giveRowBackToShareAbove(row, task, canOpen, {
                     acceptedOnly: row.status === 'accepted',
-                });
+                }))
+            ) {
+                handedOver.add(row);
             }
             if (row.access_level === RW) raised = true;
         }

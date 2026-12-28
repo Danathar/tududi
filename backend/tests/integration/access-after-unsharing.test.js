@@ -386,6 +386,47 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             expect((await rowOnTask()).granted_by_user_id).toBe(owner.id);
         });
 
+        it('keeps a handed-over row at the share’s own level (#922)', async () => {
+            const top = await Task.create({
+                name: 'Top',
+                user_id: owner.id,
+                project_id: shared.id,
+            });
+            const fifth = await createTestUser({
+                email: `au_fifth_${Date.now()}@test.com`,
+            });
+            const fifthAgent = await login(fifth);
+            let aboveUid;
+            await shareBothWithReadOnlyLast(
+                withUser(outsider),
+                async (above) => {
+                    aboveUid = above.uid;
+                    await nest(above, top);
+                    await share(
+                        ownerAgent,
+                        'task',
+                        top.uid,
+                        withUser(outsider),
+                        'ro'
+                    );
+                    await share(ownerAgent, 'task', top.uid, withUser(fifth));
+                }
+            );
+            // A second row, handed to a read-write share in the same pass.
+            await share(collabAgent, 'task', parent.uid, withUser(fifth));
+            await share(fourthAgent, 'task', aboveUid, withUser(fifth));
+            await acceptAllInvitations(fifthAgent);
+
+            await unshareProject();
+
+            expect(await renameBy(fifthAgent)).toBe(200);
+            expect(await statusOf(outsiderAgent, task)).toBe(200);
+            expect(await renameBy(outsiderAgent)).toBe(403);
+            const row = await rowOnTask();
+            expect(row.granted_by_user_id).toBe(owner.id);
+            expect(row.access_level).toBe('ro');
+        });
+
         it('keeps the write access a member still gives when lowering (#922)', async () => {
             const top = await Task.create({
                 name: 'Top',
