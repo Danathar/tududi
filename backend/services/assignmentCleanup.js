@@ -163,8 +163,18 @@ async function assignedTasksThatLeft(user, personUids, project, tasks) {
 }
 
 // The user's direct share of the goal the top task of a chain is filed under.
-// As in the goal cascade, a goal share covers only its owner's top tasks.
+// As in the goal cascade, a goal share covers only its owner's top tasks. It
+// writes rows only when it is made, so it counts only if the user has a row on
+// the top task: one filed under the goal later was never given to them.
 async function goalShareAbove(userId, topTask) {
+    const onTop = await Permission.count({
+        where: {
+            user_id: userId,
+            resource_type: 'task',
+            resource_uid: topTask.uid,
+        },
+    });
+    if (onTop === 0) return [];
     const top = await Task.findByPk(topTask.id, {
         attributes: ['goal_id', 'user_id'],
         raw: true,

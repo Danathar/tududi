@@ -519,4 +519,39 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             .expect(204);
         expect(await statusOf(outsiderAgent, task)).toBe(403);
     });
+
+    it('unsharing a collaborator gives nothing from a goal share that never covered the tasks', async () => {
+        const goal = (
+            await ownerAgent.post('/api/goals').send({ title: 'Outcome' })
+        ).body.goal;
+        const goalRow = await Goal.findOne({ where: { uid: goal.uid } });
+        await share(ownerAgent, 'goal', goal.uid, withUser(outsider));
+        // Filed under the goal only after it was shared.
+        const top = await Task.create({
+            name: 'Top',
+            user_id: owner.id,
+            project_id: shared.id,
+            goal_id: goalRow.id,
+        });
+        const parent = await Task.create({
+            name: 'Parent',
+            user_id: collab.id,
+            project_id: shared.id,
+            parent_task_id: top.id,
+        });
+        const task = await Task.create({
+            name: 'Owned',
+            user_id: owner.id,
+            project_id: shared.id,
+            parent_task_id: parent.id,
+        });
+        expect(await statusOf(outsiderAgent, task)).toBe(403);
+        await share(collabAgent, 'task', parent.uid, withUser(outsider));
+        expect(await statusOf(outsiderAgent, task)).toBe(200);
+
+        await unshareProject();
+
+        expect(await statusOf(outsiderAgent, top)).toBe(403);
+        expect(await statusOf(outsiderAgent, task)).toBe(403);
+    });
 });
