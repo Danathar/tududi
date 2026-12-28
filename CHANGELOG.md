@@ -5,6 +5,12 @@ Notable changes to tududi. Versions match the git tags and the
 
 ## Unreleased
 
+### Security
+
+- Updated axios, semver, hono, es-toolkit, unzipper,
+  postcss-selector-parser, css-select, htmlparser2 and domutils to patched
+  releases. Ported from upstream chrisvel/tududi#2218.
+
 ### Fixed
 
 - The next dates listed on a task that repeats monthly now start from its due
