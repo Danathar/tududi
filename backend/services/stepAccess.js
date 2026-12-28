@@ -11,12 +11,23 @@ const permissionsService = require('./permissionsService');
 // there themselves. So the step gets a share row for the owner of the task,
 // written only here, when the step is created. Moving a task writes none.
 //
+// An assignee who also has a share on the task gets the same row written: while
+// the share lasts the step is open to the owner anyway, but taking the share
+// back would close it although the task is still assigned to them.
+//
 // The row's source is an action on that owner's task, so it is dropped like a
 // share of it once the step no longer sits under it (containerShareSync).
 
 const STEP_ADDED = 'step_added';
 
-const ATTRIBUTES = ['id', 'uid', 'user_id', 'project_id', 'parent_task_id'];
+const ATTRIBUTES = [
+    'id',
+    'uid',
+    'user_id',
+    'project_id',
+    'parent_task_id',
+    'assigned_to',
+];
 
 // The tasks from `taskId` up, nearest first, ending before one in a project:
 // steps in a project are open through that project, and close with it.
@@ -37,32 +48,29 @@ async function looseTasksFrom(taskId) {
     return chain;
 }
 
-// Whether the creator can open the task as its assignee and in no other way.
-async function holdsByAssignmentOnly(userId, taskUid) {
-    const access = await permissionsService.getAccess(userId, 'task', taskUid);
-    if (access === permissionsService.ACCESS.NONE) return false;
-    return !(await permissionsService.holdsTaskWithoutAssignment(
-        userId,
-        taskUid
-    ));
-}
-
 // Call after `steps` were created under `parentId` by `creatorId`.
 async function openNewStepsToOwnersAbove(parentId, steps, creatorId) {
     const loose = steps.filter((step) => !step.project_id);
     if (!parentId || loose.length === 0) return;
 
     const chain = await looseTasksFrom(parentId);
+    if (chain.length === 0) return;
+    const creatorPersonUids =
+        await permissionsService.getMyPersonUids(creatorId);
     const handled = new Set([creatorId]);
     for (const above of chain) {
         if (handled.has(above.user_id)) continue;
-        if (!(await holdsByAssignmentOnly(creatorId, above.uid))) continue;
+        if (!creatorPersonUids.includes(above.assigned_to)) continue;
         // Further up, only an owner who can open the task the step was added
-        // to: that task may have been moved under theirs.
+        // to: that task may have been moved under theirs. Owning a task above
+        // it does not count here. That opens a moved task only while its owner
+        // has a share on the task above, and this row would outlast the share.
         const onParent = await permissionsService.getAccess(
             above.user_id,
             'task',
-            chain[0].uid
+            chain[0].uid,
+            new Set(),
+            { ignoreOwnedParents: true }
         );
         if (onParent !== permissionsService.ACCESS.RW) continue;
         handled.add(above.user_id);

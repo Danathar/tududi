@@ -1,8 +1,8 @@
 'use strict';
 
-// A step someone added to a task they can open only because it is assigned to
-// them now carries a share row for the owner of that task
-// (services/stepAccess.js). This writes the row for steps added before.
+// A step someone added to a task that is assigned to them now carries a share
+// row for the owner of that task (services/stepAccess.js), also when the task
+// is shared with them as well. This writes the row for steps added before.
 //
 // Such a step looks the same as someone else's task that the owner of the
 // parent moved there, and that must not get a row: it would keep a task open to
@@ -65,15 +65,8 @@ module.exports = {
                     AND NOT EXISTS (
                         SELECT 1 FROM permissions perm
                          WHERE perm.resource_type = 'task'
-                           AND ((perm.resource_uid = top.uid
-                                 AND perm.user_id = up.user_id)
-                             OR (perm.resource_uid = up.step_uid
-                                 AND perm.user_id = top.user_id)))
-                    AND NOT EXISTS (
-                        SELECT 1 FROM group_permissions gp
-                         WHERE gp.resource_type = 'task'
-                           AND gp.resource_uid = top.uid
-                           AND gp.user_id = up.user_id)
+                           AND perm.resource_uid = up.step_uid
+                           AND perm.user_id = top.user_id)
                   ORDER BY top.id, up.user_id`
             );
 

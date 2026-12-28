@@ -133,13 +133,18 @@ async function resourceExists(resourceType, resourceUid) {
 // parent tasks that form a loop end the walk instead of repeating it.
 // `ignoreAssignment` asks what the user would hold on a task if it were not
 // assigned to them, `ignoreShares` what they would hold without the shares on
-// the resource itself.
+// the resource itself, and `ignoreOwnedParents` what they would hold if owning
+// a task above it opened nothing.
 async function getAccess(
     userId,
     resourceType,
     resourceUid,
     visited = new Set(),
-    { ignoreAssignment = false, ignoreShares = false } = {}
+    {
+        ignoreAssignment = false,
+        ignoreShares = false,
+        ignoreOwnedParents = false,
+    } = {}
 ) {
     // A loose task's access through its area, kept so a direct share can
     // still raise it below.
@@ -220,6 +225,7 @@ async function getAccess(
             // opens through the row stepAccess.js writes instead.
             if (
                 !ownsParent &&
+                !ignoreOwnedParents &&
                 current.user_id === userId &&
                 (await getAccess(t.user_id, 'task', current.uid, visited, {
                     ignoreAssignment: true,

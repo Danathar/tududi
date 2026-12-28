@@ -159,6 +159,80 @@ describe('Steps an assignee adds to a task outside any project', () => {
         await expectOpen(await stepNamed('MCP below'));
     });
 
+    describe('when the task is also shared with the assignee', () => {
+        beforeEach(async () => {
+            await assignerAgent
+                .post('/api/shares')
+                .send({
+                    resource_type: 'task',
+                    resource_uid: task.uid,
+                    target_user_email: assignee.email,
+                    access_level: 'rw',
+                })
+                .expect(204);
+            expect(await acceptAllInvitations(assigneeAgent)).toBe(1);
+        });
+
+        const unshareTask = async () => {
+            await assignerAgent
+                .delete('/api/shares')
+                .send({
+                    resource_type: 'task',
+                    resource_uid: task.uid,
+                    target_user_id: assignee.id,
+                })
+                .expect(204);
+            // Still assigned, so still open to the assignee.
+            expect(await statusOf(assigneeAgent, task)).toBe(200);
+        };
+
+        it('stay open after the share is taken back', async () => {
+            const step = await addStep(assigneeAgent, task, 'Step');
+            const below = await addStep(assigneeAgent, step, 'Below');
+            expect(await statusOf(assignerAgent, step)).toBe(200);
+            await unshareTask();
+
+            await expectOpen(step);
+            await expectOpen(below);
+            const page = await assignerAgent.get(`/api/task/${task.uid}`);
+            expect(page.body.subtasks.map((s) => s.uid)).toEqual([step.uid]);
+        });
+
+        it('close with the share below a task that was moved there', async () => {
+            const moved = await Task.create({
+                name: 'Moved',
+                user_id: assignee.id,
+            });
+            await assigneeAgent
+                .patch(`/api/task/${moved.uid}`)
+                .send({ parent_task_id: task.id })
+                .expect(200);
+            const step = await addStep(assigneeAgent, moved, 'Step');
+            expect(await statusOf(assignerAgent, moved)).toBe(200);
+            expect(await statusOf(assignerAgent, step)).toBe(200);
+            await unshareTask();
+
+            expect(await rowsOn(step)).toBe(0);
+            expect(await statusOf(assignerAgent, moved)).toBe(403);
+            expect(await statusOf(assignerAgent, step)).toBe(403);
+        });
+
+        it('stay open when the migration wrote their row', async () => {
+            const step = await addStep(assigneeAgent, task, 'Old step');
+            // As an earlier version left it: no row for the task's owner.
+            await Permission.destroy({ where: { resource_uid: step.uid } });
+            await Action.destroy({
+                where: { resource_uid: task.uid, verb: 'step_added' },
+            });
+
+            await migration.up(sequelize.getQueryInterface());
+            expect(await rowsOn(step)).toBe(1);
+            await unshareTask();
+
+            await expectOpen(step);
+        });
+    });
+
     it('close when the assignee takes them out from under the task', async () => {
         const step = await addStep(assigneeAgent, task, 'Step');
         await assigneeAgent
