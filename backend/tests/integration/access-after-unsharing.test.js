@@ -1,6 +1,7 @@
 const request = require('supertest');
 const app = require('../../app');
 const {
+    Area,
     Goal,
     Notification,
     Permission,
@@ -713,6 +714,61 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
         await unshareProject();
 
         expect(await statusOf(outsiderAgent, top)).toBe(403);
+        expect(await statusOf(outsiderAgent, task)).toBe(403);
+    });
+
+    it('moving the project through someone else’s shared area keeps what the owner shared', async () => {
+        const above = await Task.create({
+            name: 'Above',
+            user_id: owner.id,
+            project_id: shared.id,
+        });
+        const task = await Task.create({
+            name: 'Owned',
+            user_id: owner.id,
+            project_id: shared.id,
+            parent_task_id: above.id,
+        });
+        await share(ownerAgent, 'task', above.uid, withUser(outsider));
+        expect(await statusOf(outsiderAgent, above)).toBe(200);
+        expect(await statusOf(outsiderAgent, task)).toBe(200);
+
+        const area = await Area.create({ name: 'Area', user_id: fourth.id });
+        await share(fourthAgent, 'area', area.uid, withUser(owner));
+        await acceptAllInvitations(ownerAgent);
+        await share(fourthAgent, 'area', area.uid, withUser(outsider));
+        const moveTo = (areaId) =>
+            ownerAgent
+                .patch(`/api/project/${shared.uid}`)
+                .send({ area_id: areaId })
+                .expect(200);
+        const sharerOf = async (item) =>
+            (
+                await Permission.findOne({
+                    where: { user_id: outsider.id, resource_uid: item.uid },
+                })
+            ).granted_by_user_id;
+
+        await moveTo(area.id);
+        // The area share replaced the sharer on both rows.
+        expect(await sharerOf(above)).toBe(fourth.id);
+        expect(await sharerOf(task)).toBe(fourth.id);
+        await moveTo(null);
+
+        expect(await statusOf(outsiderAgent, above)).toBe(200);
+        expect(await statusOf(outsiderAgent, task)).toBe(200);
+        expect(await sharerOf(task)).toBe(owner.id);
+
+        // And it still ends when the owner stops sharing.
+        await ownerAgent
+            .delete('/api/shares')
+            .send({
+                resource_type: 'task',
+                resource_uid: above.uid,
+                target_user_id: outsider.id,
+            })
+            .expect(204);
+        expect(await statusOf(outsiderAgent, above)).toBe(403);
         expect(await statusOf(outsiderAgent, task)).toBe(403);
     });
 });

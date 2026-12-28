@@ -198,29 +198,41 @@ async function goalShareAbove(userId, topTask) {
 // or of the goal above them all, wrote, since there is one row per user and
 // task. Gives the row back to such a share, the task owner's first, else one by
 // someone `canOpen` says still holds the task, and says whether there was one.
+// Only the owner of a task or goal can share it directly, so that is who shared
+// it: the sharer on the row may be an area or goal owner whose share reached the
+// same row later.
 async function giveRowBackToShareAbove(row, task, canOpen) {
     const chain = await withParents(task);
-    const above = chain.slice(1).map((t) => t.uid);
+    const top = chain[chain.length - 1];
+    const ownerByUid = new Map(chain.slice(1).map((t) => [t.uid, t.user_id]));
     const taskShares = await Permission.findAll({
         where: {
             user_id: row.user_id,
             resource_type: 'task',
-            resource_uid: { [Op.in]: above },
+            resource_uid: { [Op.in]: Array.from(ownerByUid.keys()) },
             propagation: 'direct',
         },
     });
     const shares = [
-        ...taskShares,
-        ...(await goalShareAbove(row.user_id, chain[chain.length - 1])),
+        ...taskShares.map((share) => ({
+            share,
+            sharerId: ownerByUid.get(share.resource_uid),
+        })),
+        // Such a goal belongs to the owner of the top task.
+        ...(await goalShareAbove(row.user_id, top)).map((share) => ({
+            share,
+            sharerId: top.user_id,
+        })),
     ];
-    const share =
-        shares.find((s) => s.granted_by_user_id === task.user_id) ||
-        (await findAsync(shares, (s) => canOpen(s.granted_by_user_id)));
-    if (!share) return false;
+    const found =
+        shares.find((s) => s.sharerId === task.user_id) ||
+        (await findAsync(shares, (s) => canOpen(s.sharerId)));
+    if (!found) return false;
+    const { share, sharerId } = found;
     await row.update({
         access_level: share.access_level,
         status: share.status,
-        granted_by_user_id: share.granted_by_user_id,
+        granted_by_user_id: sharerId,
         source_action_id: share.source_action_id,
     });
     return true;
