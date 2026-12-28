@@ -11,7 +11,9 @@ Notable changes to tududi. Versions match the git tags and the
   your task no longer keeps those rights because someone else shared it with
   them as view only. They keep view access, and keep edit rights only if
   someone else still gives them. Moving a task away from the item that gave
-  edit rights no longer ends a view-only share the task is still under.
+  edit rights no longer ends a view-only share the task is still under, and
+  also ends edit rights on a task you had shared as view only. Moving many
+  shared tasks at once no longer stalls the app.
 - Completing the last occurrence of a repeating task counts it once in the
   completed today list and in the weekly completion numbers, not twice.
 - The next dates listed on a task that repeats monthly now start from its due

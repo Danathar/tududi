@@ -20,7 +20,8 @@ const {
 } = require('./permissionsCalculators');
 const { mirrorContainerGrants } = require('./groupSharing');
 const {
-    keepRowAfterMove,
+    rowAfterMove,
+    directRowAfterMove,
     unassignAfterAccessLoss,
 } = require('./assignmentCleanup');
 const { logError } = require('./logService');
@@ -386,10 +387,9 @@ async function dropProjectSharesFromContainer(projectId, from = null) {
 // of `sources` (the containers the items just left). Direct grants, and rows
 // cascaded from a share the items still sit under (a parent task's share, for
 // example), are left alone. A direct row's source is its Action; a group row's
-// source is its GroupShare. There is one direct-share row per user and item, so
-// `keepRow` can hand such a row to another share that still reaches the item
-// and return true to keep it. Group rows are one per share and need no such step.
-async function pruneInheritedRows(tx, sources, items, keepRow = null) {
+// source is its GroupShare. `keptIds` are direct-share rows that were handed to
+// another share and stay. Group rows are one per share and need no such step.
+async function pruneInheritedRows(tx, sources, items, keptIds = []) {
     if (sources.length === 0) return;
 
     const uidsByType = {};
@@ -421,14 +421,7 @@ async function pruneInheritedRows(tx, sources, items, keepRow = null) {
             source_action_id: { [Op.in]: actions.map((a) => a.id) },
             [Op.or]: itemConditions,
         };
-        if (keepRow) {
-            const rows = await Permission.findAll({ where, transaction: tx });
-            const dropped = [];
-            for (const row of rows) {
-                if (!(await keepRow(row))) dropped.push(row.id);
-            }
-            where.id = { [Op.in]: dropped };
-        }
+        if (keptIds.length > 0) where.id = { [Op.notIn]: keptIds };
         await Permission.destroy({ where, transaction: tx });
     }
 
@@ -547,67 +540,114 @@ async function taskShareSources(tx, position) {
     return sources;
 }
 
+// The direct-share rows on `uids` that a share on one of `sources` last wrote.
+async function taskRowsFrom(sources, uids, transaction) {
+    const actions = await Action.findAll({
+        where: {
+            [Op.or]: sources.map((s) => ({
+                resource_type: s.type,
+                resource_uid: s.uid,
+            })),
+        },
+        attributes: ['id'],
+        raw: true,
+        transaction,
+    });
+    if (actions.length === 0) return [];
+    return Permission.findAll({
+        where: {
+            resource_type: 'task',
+            resource_uid: { [Op.in]: uids },
+            source_action_id: { [Op.in]: actions.map((a) => a.id) },
+        },
+        transaction,
+    });
+}
+
 // A task moved to another goal or under another parent task. Drops the
 // access that came from a share it (with its subtasks) no longer sits under:
 // the old goal, the old parent tasks, and the project, area or goal it only
 // reached through the old parent. Shares it still sits under are kept, also
-// where a higher share it left had taken over their row.
+// where a higher share it left had taken over their row. A direct share that
+// such a share had raised goes back down.
 // `before` is the task's { project_id, goal_id, parent_task_id } before the
 // move. Project moves are handled by revokeProjectSharesForItem. Pass the
 // transaction when the move is not committed yet.
 async function revokeTaskSharesForMove(taskId, before, { transaction } = {}) {
-    await sequelize.transaction({ transaction }, async (tx) => {
-        const task = await Task.findByPk(taskId, {
-            attributes: [
-                'id',
-                'uid',
-                'project_id',
-                'goal_id',
-                'parent_task_id',
-            ],
-            transaction: tx,
-            raw: true,
-        });
-        if (!task) return;
-        const key = (s) => `${s.type}:${s.uid}`;
-        const kept = new Set((await taskShareSources(tx, task)).map(key));
-        const sources = await taskShareSources(tx, {
-            project_id: before.project_id || null,
-            goal_id: before.goal_id || null,
-            parent_task_id: before.parent_task_id || null,
-        });
-        const left = sources.filter((s) => !kept.has(key(s)));
-        if (left.length === 0) return;
+    // Everything is read before a transaction is opened here: a read outside
+    // it needs a second connection, and enough moves at once would each hold
+    // one while waiting for another.
+    const task = await Task.findByPk(taskId, {
+        attributes: ['id', 'uid', 'project_id', 'goal_id', 'parent_task_id'],
+        transaction,
+        raw: true,
+    });
+    if (!task) return;
+    const key = (s) => `${s.type}:${s.uid}`;
+    const kept = new Set((await taskShareSources(transaction, task)).map(key));
+    const sources = await taskShareSources(transaction, {
+        project_id: before.project_id || null,
+        goal_id: before.goal_id || null,
+        parent_task_id: before.parent_task_id || null,
+    });
+    const left = sources.filter((s) => !kept.has(key(s)));
+    if (left.length === 0) return;
 
-        const taskUids = await collectTaskSubtree(task.id, task.uid);
-        const items = taskUids.map((uid) => ({ type: 'task', uid }));
-        // Who can still open the task is read outside this transaction, so it
-        // is only known once the move is committed.
-        if (transaction) {
-            await pruneInheritedRows(tx, left, items);
-            return;
+    const taskUids = await collectTaskSubtree(task.id, task.uid, {
+        transaction,
+    });
+    const items = taskUids.map((uid) => ({ type: 'task', uid }));
+
+    // The shares that reached a task before the move and still do: those
+    // the moved task stayed under, and those on the moved tasks themselves.
+    const stayed = new Set(
+        [...sources.filter((s) => kept.has(key(s))), ...items].map(key)
+    );
+    // Who can still open the task is read outside the caller's transaction, so
+    // it is only known once the move is committed.
+    const counts = transaction
+        ? null
+        : (share) => stayed.has(`${share.resource_type}:${share.resource_uid}`);
+    const rows = await taskRowsFrom(left, taskUids, transaction);
+    const tasks = await Task.findAll({
+        where: { uid: { [Op.in]: rows.map((r) => r.resource_uid) } },
+        attributes: ['id', 'uid', 'user_id', 'parent_task_id'],
+        transaction,
+        raw: true,
+    });
+    const taskByUid = new Map(tasks.map((t) => [t.uid, t]));
+
+    const changes = [];
+    for (const row of rows) {
+        const onTask = taskByUid.get(row.resource_uid);
+        let values = null;
+        if (row.propagation === 'inherited') {
+            if (counts) values = await rowAfterMove(row, onTask, counts);
+        } else if (row.access_level === 'rw') {
+            values = await directRowAfterMove(row, onTask, {
+                counts,
+                transaction,
+            });
         }
+        if (values) changes.push({ row, values });
+    }
 
-        // The shares that reached a task before the move and still do: those
-        // the moved task stayed under, and those on the moved tasks themselves.
-        const stayed = new Set(
-            [...sources.filter((s) => kept.has(key(s))), ...items].map(key)
-        );
-        const tasks = await Task.findAll({
-            where: { uid: { [Op.in]: taskUids } },
-            attributes: ['id', 'uid', 'user_id', 'parent_task_id'],
-            transaction: tx,
-            raw: true,
-        });
-        const taskByUid = new Map(tasks.map((t) => [t.uid, t]));
-        await pruneInheritedRows(tx, left, items, (row) =>
-            keepRowAfterMove(
-                row,
-                taskByUid.get(row.resource_uid),
-                (share) =>
-                    stayed.has(`${share.resource_type}:${share.resource_uid}`),
-                tx
-            )
+    await sequelize.transaction({ transaction }, async (tx) => {
+        for (const { row, values } of changes) {
+            // Not if it was shared again since it was read.
+            await Permission.update(values, {
+                where: {
+                    id: row.id,
+                    source_action_id: row.source_action_id,
+                },
+                transaction: tx,
+            });
+        }
+        await pruneInheritedRows(
+            tx,
+            left,
+            items,
+            changes.map(({ row }) => row.id)
         );
     });
 }

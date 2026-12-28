@@ -164,7 +164,6 @@ describe('applyPerms', () => {
                 expect.objectContaining({
                     access_level: expected,
                     status: 'accepted',
-                    source_action_id: null,
                 }),
                 { transaction: tx }
             );

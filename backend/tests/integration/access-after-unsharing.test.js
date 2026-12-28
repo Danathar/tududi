@@ -12,6 +12,7 @@ const {
 } = require('../../models');
 const peopleService = require('../../modules/people/service');
 const { createApiToken } = require('../../modules/users/apiTokenService');
+const { resolveDatabaseSettings } = require('../../config/database-settings');
 const {
     createTestUser,
     acceptAllInvitations,
@@ -522,6 +523,106 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
                 for (const item of [task, step]) {
                     expect(await statusOf(outsiderAgent, item)).toBe(403);
                 }
+            });
+
+            const move = (item, above) =>
+                ownerAgent
+                    .patch(`/api/task/${item.uid}`)
+                    .send({ parent_task_id: above ? above.id : null });
+
+            const shareWithOutsider = (item, level) =>
+                share(ownerAgent, 'task', item.uid, withUser(outsider), level);
+
+            // `top` shared as view only, with `mid` under it shared for
+            // editing, both by the owner.
+            const nested = async (count = 1) => {
+                const top = await taskOf(owner, 'Top');
+                const mid = await taskOf(owner, 'Mid');
+                await put(mid, top);
+                const items = [];
+                for (let i = 0; i < count; i++) {
+                    const item = await taskOf(owner, `Item ${i}`);
+                    await put(item, mid);
+                    items.push(item);
+                }
+                await shareWithOutsider(mid, 'rw');
+                await shareWithOutsider(top, 'ro');
+                return { top, mid, items };
+            };
+
+            it('ends edit rights on moving between two shares of the owner', async () => {
+                const { top, items } = await nested();
+                const [item] = items;
+                expect(await rename(outsiderAgent, item)).toBe(200);
+
+                await move(item, top).expect(200);
+
+                expect(await statusOf(outsiderAgent, item)).toBe(200);
+                expect(await rename(outsiderAgent, item)).toBe(403);
+                expect((await rowOf(item)).access_level).toBe('ro');
+            });
+
+            it('handles more moves at once than there are database connections', async () => {
+                const { poolMax } = resolveDatabaseSettings(process.env);
+                const { top, items } = await nested(poolMax + 2);
+
+                const results = await Promise.all(
+                    items.map((item) => move(item, top))
+                );
+
+                expect(results.map((res) => res.status)).toEqual(
+                    items.map(() => 200)
+                );
+                for (const item of items) {
+                    expect((await rowOf(item)).access_level).toBe('ro');
+                }
+            });
+
+            it.each([
+                ['the task owner', () => [owner, ownerAgent]],
+                ['another member', () => [fourth, fourthAgent]],
+            ])(
+                'lowers a view-only share raised by a parent of %s when the task leaves it',
+                async (_who, get) => {
+                    await share(
+                        ownerAgent,
+                        'project',
+                        shared.uid,
+                        withUser(fourth)
+                    );
+                    const [sharer, sharerAgent] = get();
+                    const above = await taskOf(sharer, 'Above');
+                    const item = await taskOf(owner, 'Item');
+                    await put(item, above);
+                    await shareWithOutsider(item, 'ro');
+                    await share(
+                        sharerAgent,
+                        'task',
+                        above.uid,
+                        withUser(outsider)
+                    );
+                    expect(await rename(outsiderAgent, item)).toBe(200);
+
+                    await move(item, null).expect(200);
+
+                    expect(await statusOf(outsiderAgent, item)).toBe(200);
+                    expect(await rename(outsiderAgent, item)).toBe(403);
+                    const row = await rowOf(item);
+                    expect(row.propagation).toBe('direct');
+                    expect(row.granted_by_user_id).toBe(owner.id);
+                }
+            );
+
+            it('keeps the edit rights the owner gave on the task itself when it moves', async () => {
+                const above = await taskOf(owner, 'Above');
+                const item = await taskOf(owner, 'Item');
+                await put(item, above);
+                await shareWithOutsider(item, 'rw');
+                await shareWithOutsider(above, 'rw');
+
+                await move(item, null).expect(200);
+
+                expect(await rename(outsiderAgent, item)).toBe(200);
             });
 
             it('goes down to the owner’s share when the other sharer only reads', async () => {

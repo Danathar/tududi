@@ -172,6 +172,15 @@ describe('applyPerms', () => {
             }
         );
 
+        it('keeps the source of the higher share when the same person shares less', async () => {
+            expect(
+                await upsertOver(
+                    { access_level: 'rw' },
+                    { accessLevel: 'ro', grantedByUserId: owner.id }
+                )
+            ).toEqual(['rw', 'first', 1]);
+        });
+
         it('names the owner when they share an item directly at the same level', async () => {
             expect(
                 await upsertOver(

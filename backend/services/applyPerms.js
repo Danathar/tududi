@@ -7,8 +7,8 @@ function maxAccess(a, b) {
 }
 
 // The row holds the highest level anyone shared, so it names whoever gave that
-// level: naming someone who shared less would keep the level alive after the
-// one who gave it is gone. On an equal level the latest sharer is named, except
+// level: naming someone who shared less, or a share that gave less, would keep
+// the level alive after the one that gave it is gone. On an equal level the latest sharer is named, except
 // that a direct row keeps its sharer when a share further up reaches it. A
 // direct write row naming someone else than the item's owner therefore means
 // the owner shared it read only (see assignmentCleanup).
@@ -17,10 +17,10 @@ function nextSharer(existing, u) {
         granted_by_user_id: u.grantedByUserId,
         source_action_id: u.sourceActionId || existing.source_action_id || null,
     };
-    if (existing.granted_by_user_id === u.grantedByUserId) return latest;
     if (maxAccess(existing.access_level, u.accessLevel) !== u.accessLevel) {
         return {};
     }
+    if (existing.granted_by_user_id === u.grantedByUserId) return latest;
     if (
         existing.access_level === u.accessLevel &&
         existing.propagation === 'direct' &&
