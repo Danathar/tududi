@@ -428,6 +428,102 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
                 expect((await rowOf(task)).granted_by_user_id).toBe(fourth.id);
             });
 
+            it.each([
+                ['another member still gives write access', 'rw', 'rw', 200],
+                ['the other member shared it as view only', 'rw', 'ro', 403],
+                ['the other member can only read it', 'ro', 'rw', 403],
+            ])(
+                'on a task the owner shared as view only, when %s',
+                async (_when, projectLevel, level, expected) => {
+                    await share(
+                        ownerAgent,
+                        'project',
+                        shared.uid,
+                        withUser(fourth),
+                        projectLevel
+                    );
+                    const above = await taskOf(fourth, 'Above');
+                    await put(parent, above);
+                    await share(
+                        ownerAgent,
+                        'task',
+                        task.uid,
+                        withUser(outsider),
+                        'ro'
+                    );
+                    await share(
+                        collabAgent,
+                        'task',
+                        parent.uid,
+                        withUser(outsider)
+                    );
+                    await share(
+                        fourthAgent,
+                        'task',
+                        above.uid,
+                        withUser(outsider),
+                        level
+                    );
+                    expect(await rename(outsiderAgent, task)).toBe(200);
+
+                    await unshareProject();
+
+                    expect(await statusOf(outsiderAgent, task)).toBe(200);
+                    expect(await rename(outsiderAgent, task)).toBe(expected);
+                    const row = await rowOf(task);
+                    expect(row.propagation).toBe('direct');
+                    expect(row.granted_by_user_id).toBe(
+                        expected === 200 ? fourth.id : owner.id
+                    );
+                }
+            );
+
+            it('keeps the view-only share when the task leaves the one that gave edit rights', async () => {
+                await share(
+                    ownerAgent,
+                    'project',
+                    shared.uid,
+                    withUser(fourth)
+                );
+                const above = await taskOf(fourth, 'Above');
+                await put(parent, above);
+                const step = await taskOf(owner, 'Step');
+                await put(step, task);
+                await share(
+                    collabAgent,
+                    'task',
+                    parent.uid,
+                    withUser(outsider)
+                );
+                await share(
+                    fourthAgent,
+                    'task',
+                    above.uid,
+                    withUser(outsider),
+                    'ro'
+                );
+                const moveTo = (id) =>
+                    fourthAgent
+                        .patch(`/api/task/${task.uid}`)
+                        .send({ parent_task_id: id })
+                        .expect(200);
+
+                await moveTo(above.id);
+
+                for (const item of [task, step]) {
+                    expect(await statusOf(outsiderAgent, item)).toBe(200);
+                    expect(await rename(outsiderAgent, item)).toBe(403);
+                    const row = await rowOf(item);
+                    expect(row.granted_by_user_id).toBe(fourth.id);
+                }
+
+                // Leaving that share too ends the access.
+                await moveTo((await taskOf(owner, 'Elsewhere')).id);
+                for (const item of [task, step]) {
+                    expect(await statusOf(outsiderAgent, item)).toBe(403);
+                }
+            });
+
             it('goes down to the owner’s share when the other sharer only reads', async () => {
                 await share(
                     ownerAgent,
