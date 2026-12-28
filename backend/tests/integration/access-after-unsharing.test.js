@@ -295,6 +295,97 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             expect((await rename(outsiderAgent, task)).status).toBe(403);
         });
 
+        // The read-only member shares last, so the row stays read-write but
+        // names them as its sharer.
+        const shareBothWithReadOnlyLast = async (target, first) => {
+            await share(
+                ownerAgent,
+                'project',
+                shared.uid,
+                withUser(fourth),
+                'ro'
+            );
+            const above = await Task.create({
+                name: 'Above',
+                user_id: fourth.id,
+                project_id: shared.id,
+            });
+            await Task.update(
+                { parent_task_id: above.id },
+                { where: { id: parent.id }, hooks: false }
+            );
+            if (first) await first(above);
+            await share(collabAgent, 'task', parent.uid, target);
+            await share(fourthAgent, 'task', above.uid, target);
+        };
+
+        it('is lowered to read only when only a read-only sharer is left (#922)', async () => {
+            await shareBothWithReadOnlyLast(withUser(outsider));
+            expect((await rename(outsiderAgent, task)).status).toBe(200);
+
+            await unshareProject();
+
+            expect(await statusOf(outsiderAgent, task)).toBe(200);
+            expect((await rename(outsiderAgent, task)).status).toBe(403);
+        });
+
+        it('is lowered for a group once its sharer is down to read only (#922)', async () => {
+            await unshareProject();
+            await share(
+                ownerAgent,
+                'project',
+                shared.uid,
+                withUser(collab),
+                'ro'
+            );
+            const writers = {
+                target_group_uid: (await makeGroup(collab)).uid,
+            };
+            await share(ownerAgent, 'project', shared.uid, writers);
+            await share(collabAgent, 'task', parent.uid, {
+                target_group_uid: (await makeGroup(outsider)).uid,
+            });
+            await revoke(ownerAgent, 'project', shared.uid, writers);
+            expect((await rename(outsiderAgent, task)).status).toBe(200);
+
+            // Unsharing anyone checks the shares on the project's tasks.
+            await share(ownerAgent, 'project', shared.uid, withUser(fourth));
+            await revoke(ownerAgent, 'project', shared.uid, {
+                target_user_id: fourth.id,
+            });
+
+            expect(await statusOf(outsiderAgent, task)).toBe(200);
+            expect((await rename(outsiderAgent, task)).status).toBe(403);
+        });
+
+        it('keeps write access the owner gave on a task above when lowering (#922)', async () => {
+            const top = await Task.create({
+                name: 'Top',
+                user_id: owner.id,
+                project_id: shared.id,
+            });
+            await shareBothWithReadOnlyLast(
+                withUser(outsider),
+                async (above) => {
+                    await Task.update(
+                        { parent_task_id: top.id },
+                        { where: { id: above.id }, hooks: false }
+                    );
+                    await share(
+                        ownerAgent,
+                        'task',
+                        top.uid,
+                        withUser(outsider)
+                    );
+                }
+            );
+
+            await unshareProject();
+
+            expect((await rename(outsiderAgent, task)).status).toBe(200);
+            expect((await rowOnTask()).granted_by_user_id).toBe(owner.id);
+        });
+
         it('stays while the collaborator still has the project through a group', async () => {
             const group = await makeGroup(collab);
             await share(ownerAgent, 'project', shared.uid, {

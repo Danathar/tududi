@@ -100,14 +100,16 @@ async function tasksToChange(action, taskUids, projectId = null) {
             )
         );
     }
-    const { NONE, RO } = permissionsService.ACCESS;
+    const { NONE } = permissionsService.ACCESS;
     return changes
         .filter(({ uid }) => heldByUid.get(uid) !== NONE)
-        .map((change) =>
-            heldByUid.get(change.uid) === RO
-                ? { ...change, accessLevel: RO }
-                : change
-        );
+        .map(({ uid, accessLevel }) => ({
+            uid,
+            accessLevel: permissionsService.levelPassedOn(
+                heldByUid.get(uid),
+                accessLevel
+            ),
+        }));
 }
 
 // Emit the permission changes for one project and everything under it (tasks at

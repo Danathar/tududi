@@ -240,7 +240,10 @@ async function giveRowBackToShareAbove(row, task, canOpen) {
         task.uid
     );
     await row.update({
-        access_level: held === 'ro' ? 'ro' : share.access_level,
+        access_level: permissionsService.levelPassedOn(
+            held,
+            share.access_level
+        ),
         status: share.status,
         granted_by_user_id: sharerId,
         source_action_id: share.source_action_id,
@@ -256,6 +259,27 @@ async function findAsync(items, matches) {
 }
 
 const holderAndSharer = (row) => `${row.user_id}:${row.granted_by_user_id}`;
+
+// A row keeps the highest level anyone shared but names only the latest sharer,
+// so the one left behind it may hold less than the row gives. A share further
+// up that gives more takes the row over, else it is lowered to what the sharer
+// holds.
+async function capToSharer(row, task, canOpen) {
+    const { RO, RW } = permissionsService.ACCESS;
+    if (row.access_level !== RW) return;
+    const held = await permissionsService.accessWithoutAssignment(
+        row.granted_by_user_id,
+        task.uid
+    );
+    if (held !== RO) return;
+    if (
+        row instanceof Permission &&
+        (await giveRowBackToShareAbove(row, task, canOpen))
+    ) {
+        return;
+    }
+    await row.update({ access_level: RO });
+}
 
 // Removes the passed-on rows on one task that no longer lead back to someone
 // with access of their own. Two people can hold rows granted by each other, so
@@ -292,14 +316,19 @@ async function dropUnbackedRows(task, rows, projectShares) {
 
     while (open.length > 0) {
         // Follow every chain as it is before handing any row to another share.
-        const backed =
-            (await findAsync(open, (row) => canOpen(row.granted_by_user_id))) ||
-            (await findAsync(
+        let backed = await findAsync(open, (row) =>
+            canOpen(row.granted_by_user_id)
+        );
+        if (backed) {
+            await capToSharer(backed, task, canOpen);
+        } else {
+            backed = await findAsync(
                 open,
                 (row) =>
                     row instanceof Permission &&
                     giveRowBackToShareAbove(row, task, canOpen)
-            ));
+            );
+        }
         if (!backed) break;
         addHolder(backed);
         open = open.filter((row) => row !== backed);

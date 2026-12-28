@@ -344,6 +344,12 @@ async function accessWithoutAssignment(userId, taskUid) {
     });
 }
 
+// The level a sharer who holds `held` passes on when `chosen` is asked for: a
+// read-only member cannot give out write access.
+function levelPassedOn(held, chosen) {
+    return held === ACCESS.RO ? ACCESS.RO : chosen;
+}
+
 // Whether the user can open the task by more than being its assignee.
 async function holdsTaskWithoutAssignment(userId, taskUid) {
     const access = await accessWithoutAssignment(userId, taskUid);
@@ -480,6 +486,7 @@ module.exports = {
     ACCESS,
     getAccess,
     accessWithoutAssignment,
+    levelPassedOn,
     holdsTaskWithoutAssignment,
     holdsTaskWithoutShares,
     getOwnedAreaIds,
