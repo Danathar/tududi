@@ -792,6 +792,8 @@ Delete a smart view.
 
 ### Goals Tools (5)
 
+Goals shared with you are included. You can edit one if you have edit access to it; only its owner can delete it.
+
 #### `list_goals`
 
 List goals with optional filtering by area or status.
@@ -873,6 +875,8 @@ Delete a goal. Linked projects become unlinked (their `goal_id` is set to null).
 ---
 
 ### Areas Tools (5)
+
+Areas shared with you are included. You can edit one if you have edit access to it; only its owner can delete it.
 
 #### `list_areas`
 
