@@ -7,7 +7,7 @@ const eventsRouter = require('./events');
 const relationsRouter = require('./relations/routes');
 const orderRouter = require('./order/routes');
 
-const { Task, Project } = require('../../models');
+const { Task, Project, Area, Goal } = require('../../models');
 const { numericIdParam } = require('../../middleware/numericIdParam');
 const taskRepository = require('./repository');
 const {
@@ -49,6 +49,7 @@ const MAX_TASK_LIST_LIMIT = 10000;
 
 const {
     isValidTaskUid,
+    isStoredReference,
     validateProjectAccess,
     validateParentTaskAccess,
     validateDeferUntilAndDueDate,
@@ -860,15 +861,22 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
 
         await handleCompletionStatus(taskAttributes, status, task);
 
+        // A value the task already has is kept without an access check.
         const projectIdentifier =
             project_uid !== undefined ? project_uid : project_id;
         if (projectIdentifier !== undefined) {
             try {
-                const validProjectId = await validateProjectAccess(
+                const unchanged = await isStoredReference(
                     projectIdentifier,
-                    req.currentUser.id
+                    task.project_id,
+                    Project
                 );
-                taskAttributes.project_id = validProjectId;
+                taskAttributes.project_id = unchanged
+                    ? task.project_id
+                    : await validateProjectAccess(
+                          projectIdentifier,
+                          req.currentUser.id
+                      );
             } catch (error) {
                 return respondToClientError(res, error);
             }
@@ -877,18 +885,26 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
         const areaIdentifier = area_uid !== undefined ? area_uid : area_id;
         if (areaIdentifier !== undefined) {
             try {
-                const validAreaId = await validateAreaAccess(
+                const unchanged = await isStoredReference(
                     areaIdentifier,
-                    req.currentUser.id
+                    task.area_id,
+                    Area
                 );
-                taskAttributes.area_id = validAreaId;
+                taskAttributes.area_id = unchanged
+                    ? task.area_id
+                    : await validateAreaAccess(
+                          areaIdentifier,
+                          req.currentUser.id
+                      );
             } catch (error) {
                 return respondToClientError(res, error);
             }
         }
 
         if (parent_task_id !== undefined) {
-            if (parent_task_id && parent_task_id.toString().trim()) {
+            if (await isStoredReference(parent_task_id, task.parent_task_id)) {
+                taskAttributes.parent_task_id = task.parent_task_id;
+            } else if (parent_task_id && parent_task_id.toString().trim()) {
                 try {
                     const validParentId = await validateParentTaskAccess(
                         parent_task_id,
@@ -905,18 +921,17 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
         }
 
         if (goal_id !== undefined) {
-            if (goal_id && goal_id.toString().trim()) {
-                try {
-                    const validGoalId = await validateGoalAccess(
-                        goal_id,
-                        req.currentUser.id
-                    );
-                    taskAttributes.goal_id = validGoalId;
-                } catch (error) {
-                    return respondToClientError(res, error);
-                }
-            } else {
-                taskAttributes.goal_id = null;
+            try {
+                const unchanged = await isStoredReference(
+                    goal_id,
+                    task.goal_id,
+                    Goal
+                );
+                taskAttributes.goal_id = unchanged
+                    ? task.goal_id
+                    : await validateGoalAccess(goal_id, req.currentUser.id);
+            } catch (error) {
+                return respondToClientError(res, error);
             }
         }
 

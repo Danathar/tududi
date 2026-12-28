@@ -23,6 +23,22 @@ function isValidTaskUid(value) {
     );
 }
 
+// Whether a request value names what the task already has. A save from a list
+// sends every field back, and someone who can edit the task may have no write
+// access to where its owner filed it, so only a changed value is checked.
+// Pass the model to also accept a uid; without one only an id matches.
+async function isStoredReference(value, storedId, Model = null) {
+    const str = value ? value.toString().trim() : '';
+    if (!str) return !storedId;
+    if (!storedId) return false;
+    if (!Model || !isUid(str)) return Number(str) === storedId;
+    const row = await Model.findOne({
+        where: { uid: str },
+        attributes: ['id'],
+    });
+    return row?.id === storedId;
+}
+
 async function validateProjectAccess(projectIdOrUid, userId) {
     if (!projectIdOrUid || !projectIdOrUid.toString().trim()) {
         return null;
@@ -307,6 +323,7 @@ async function getRecurringParentEndDate(recurringParentId, userId) {
 
 module.exports = {
     isValidTaskUid,
+    isStoredReference,
     validateProjectAccess,
     validateParentTaskAccess,
     validateDeferUntilAndDueDate,
