@@ -121,7 +121,9 @@
 //     fish's -c/--command/-C/--init-command strings, and, for a shell with no
 //     script operand, the heredoc, here-string or echo/printf text fed to it
 //     on stdin (`bash <<'EOF'`, `echo '...' | sh`), also when the shell runs
-//     behind another program (`systemd-run --pipe bash <<< '...'`).
+//     behind another program (`systemd-run --pipe bash <<< '...'`). The same
+//     text is read when a shell, `source` or `.` is given it as a file:
+//     `source /dev/stdin <<< '...'`, `bash <(echo '...')`.
 //   - a command name built with braces (`{git,}`, `g{i,x}t`) that can expand
 //     to a checked command. A glob (`/usr/bin/g?t`, or `g?t` beside a file
 //     named git) is checked as each checked command it can match, and
@@ -166,8 +168,8 @@ import { fileURLToPath } from 'node:url';
 // Reading the command line as the shell would is shared with the other
 // repositories that carry this guard; see shell-reader.mjs.
 import {
-    arithmeticAsText, ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, CHDIR, commandNameReader, commandStrings, COMMAND_STRING_SEPARATORS,
-    EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, fishScripts, GIT_EXEC_OPTION,
+    arithmeticAsText, ARGUMENT_ONLY_PROGRAMS, BUDGET_MS, CHDIR, commandNameReader, closeParen, commandStrings,
+    COMMAND_STRING_SEPARATORS, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, fishScripts, GIT_EXEC_OPTION,
     EXTGLOB_OPEN, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, isAssignment,
     KEYWORDS, MAX_UNLISTED_INNER, NOOP_PROGRAMS, OverBudget, PROGRAM_ENV, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, SHELLS,
     spend, startBudget, tokenize, unquoted, walkExpanded, WRAPPERS, wrapperTarget,
@@ -1489,8 +1491,8 @@ function leavingState(w, n, state) {
  * script (`systemd-run --pipe bash <<< '...'`, `echo '...' | prlimit sh`).
  */
 function carryInput(from, to) {
-    const { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody, inputTargets, numericOuts } = from;
-    const carried = { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody, inputTargets, numericOuts };
+    const { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody, processBodies, inputTargets, numericOuts } = from;
+    const carried = { pipedFrom, subshellLine, stdinFrom, hereString, heredocBody, processBodies, inputTargets, numericOuts };
     return Object.assign(to, carried, { outs: from.outs ?? [] });
 }
 
@@ -1999,13 +2001,62 @@ function printedTexts(segment) {
     return [operands.join(' '), lineBreaks(printed)];
 }
 
+// A program's own stdin, named as a file.
+const STDIN_FILE = /^\/(?:dev\/stdin|dev\/fd\/0|proc\/self\/fd\/0)$/;
+// The word the reader leaves for a process substitution, `<(...)` or `>(...)`.
+const PROCESS_FILE = '/dev/fd/N';
+
+/** The bodies of the `<(...)` process substitutions written in `command` itself. */
+function processSubstitutions(command) {
+    const found = [];
+    walkExpanded(command, (text, i, inDouble) => {
+        if (text[i + 1] !== '(' || !(text[i] === '$' || (!inDouble && '<>'.includes(text[i])))) return undefined;
+        const end = closeParen(text, i + 2);
+        if (text[i] === '<') found.push(text.slice(i + 2, end - 1));
+        return end;
+    });
+    return found;
+}
+
+/** The segments that may write what the process substitution `body` hands over. */
+function processFeeders(body) {
+    spend();
+    return [...tokenize(body), ...processSubstitutions(body).flatMap(processFeeders)];
+}
+
+/**
+ * The refusal for the text a shell, `source` or `.` runs when it reads `file`
+ * (undefined: its stdin), or null. Only text written on the line can be read: a
+ * heredoc, a here-string or a literal echo/printf, fed on stdin or from a
+ * process substitution. Which `<(...)` a word stands for is not tracked, so a
+ * line with several has each one read.
+ */
+function checkFedText(file, words, state) {
+    const readsStdin = file === undefined || STDIN_FILE.test(file);
+    const readsProcess = (readsStdin ? words.stdinFrom : file) === PROCESS_FILE;
+    if (!readsStdin && !readsProcess) return null;
+    // One feeder at a time, so their printed texts are not all held at once.
+    const fedBy = (f) => [f.heredocBody, f.hereString, ...printedTexts(f)];
+    const feeders = [
+        ...(readsStdin ? [null, ...pipeFeeders(words)] : []),
+        ...(readsProcess ? (words.processBodies ?? []).flatMap(processFeeders) : []),
+    ];
+    for (const feeder of feeders) {
+        for (const text of feeder ? fedBy(feeder) : [words.heredocBody, words.hereString]) {
+            if (text === undefined) continue;
+            const r = checkCommand(text, state);
+            if (r) return r;
+        }
+    }
+    return null;
+}
+
 /**
  * The refusal for the code a shell invocation runs, or null: its command
  * strings, or, with no script operand or with -s, what is fed to it on stdin. `words` is
  * the segment as the tokenizer read it (see carryInput()).
  */
 function checkShellScripts(cmd, args, words, state) {
-    const { hereString, heredocBody } = words;
     let scripts;
     const options = readShellOptions(args);
     // With -s the program comes from stdin, and the operands become $1...
@@ -2040,17 +2091,10 @@ function checkShellScripts(cmd, args, words, state) {
     // (`cat <<'EOF' | bash`, `echo 'git push ...' | sh`). The name in
     // `bash -o allexport` is an option's value, not a script.
     if (readsStdin || !args.some((a) => !a.startsWith('-')) || !options.operands.length) {
-        // One feeder at a time, so their printed texts are not all held at once.
-        const fedBy = (f) => [f.heredocBody, f.hereString, ...printedTexts(f)];
-        for (const feeder of [null, ...pipeFeeders(words)]) {
-            for (const text of feeder ? fedBy(feeder) : [heredocBody, hereString]) {
-                if (text === undefined) continue;
-                const r = checkCommand(text, state);
-                if (r) return r;
-            }
-        }
+        return checkFedText(undefined, words, state);
     }
-    return null;
+    // A script operand that is stdin or a process substitution is fed the same way.
+    return checkFedText(options.operands[0], words, state);
 }
 
 function checkSegment(words, state) {
@@ -2400,6 +2444,12 @@ function checkSegment(words, state) {
         state.carriedRedirects = { outs: words.outs ?? [], stdinFrom: words.stdinFrom, inputTargets: words.inputTargets ?? [], numericOuts: words.numericOuts ?? [] };
         return withPrefixEnv(inlineEnv, state, () => checkCommand(args.join(' '), state));
     }
+    // `source /dev/stdin <<< '...'` and `. <(echo '...')` run the text in this shell.
+    if (cmd === 'source' || cmd === '.') {
+        const file = args.find((a) => a !== '--') ?? '';
+        const refusal = withPrefixEnv(inlineEnv, state, () => checkFedText(file, words, state));
+        if (refusal) return refusal;
+    }
     // `trap 'exec <.env' DEBUG` runs its action as a command line later.
     if (cmd === 'trap') {
         const action = args.find((a) => !a.startsWith('-'));
@@ -2550,7 +2600,9 @@ export function checkCommand(command, state = {}) {
     const byStatement = numericOutputTargetsByStatement(command);
     const allNumeric = byStatement === null ? numericOutputTargetsOf(command) : byStatement.flat();
     const aligned = byStatement !== null && byStatement.length === segments.length;
+    const processBodies = processSubstitutions(command);
     segments.forEach((words, at) => {
+        words.processBodies = processBodies;
         words.inputTargets = inputTargets;
         words.numericOuts = aligned ? byStatement[at] : allNumeric;
     });
