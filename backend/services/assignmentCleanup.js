@@ -429,6 +429,7 @@ async function dropUnbackedRows(task, rows, projectShares) {
             await row.update({
                 access_level: best.level,
                 granted_by_user_id: best.sharerId,
+                source_action_id: best.share.source_action_id,
             });
             continue;
         }

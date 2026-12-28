@@ -525,6 +525,98 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
                 }
             });
 
+            it.each(['the move', 'the unshare'])(
+                'ends edit rights two members gave when %s comes first',
+                async (first) => {
+                    await share(
+                        ownerAgent,
+                        'project',
+                        shared.uid,
+                        withUser(fourth)
+                    );
+                    const above = await taskOf(fourth, 'Above');
+                    await put(parent, above);
+                    await share(
+                        ownerAgent,
+                        'task',
+                        task.uid,
+                        withUser(outsider),
+                        'ro'
+                    );
+                    await share(
+                        fourthAgent,
+                        'task',
+                        above.uid,
+                        withUser(outsider)
+                    );
+                    await share(
+                        collabAgent,
+                        'task',
+                        parent.uid,
+                        withUser(outsider)
+                    );
+                    const moveOut = () =>
+                        collabAgent
+                            .patch(`/api/task/${parent.uid}`)
+                            .send({ parent_task_id: null })
+                            .expect(200);
+
+                    const steps = [moveOut, unshareProject];
+                    if (first === 'the unshare') steps.reverse();
+                    for (const step of steps) await step();
+
+                    expect(await statusOf(outsiderAgent, task)).toBe(200);
+                    expect(await rename(outsiderAgent, task)).toBe(403);
+                    expect((await rowOf(task)).access_level).toBe('ro');
+                }
+            );
+
+            it('ends edit rights when the task leaves the share that took them over', async () => {
+                await share(
+                    ownerAgent,
+                    'project',
+                    shared.uid,
+                    withUser(fourth)
+                );
+                const middle = await taskOf(fourth, 'Middle');
+                await put(middle, parent);
+                await put(task, middle);
+                await share(
+                    ownerAgent,
+                    'task',
+                    task.uid,
+                    withUser(outsider),
+                    'ro'
+                );
+                await share(
+                    fourthAgent,
+                    'task',
+                    middle.uid,
+                    withUser(outsider)
+                );
+                await share(
+                    collabAgent,
+                    'task',
+                    parent.uid,
+                    withUser(outsider)
+                );
+                await revoke(ownerAgent, 'project', shared.uid, {
+                    target_user_id: fourth.id,
+                });
+                expect((await rowOf(task)).granted_by_user_id).toBe(collab.id);
+                expect(await rename(outsiderAgent, task)).toBe(200);
+
+                // Out of the collaborator's share, still under the other one.
+                await collabAgent
+                    .patch(`/api/task/${middle.uid}`)
+                    .send({ parent_task_id: null })
+                    .expect(200);
+
+                expect(await statusOf(outsiderAgent, task)).toBe(200);
+                expect(await rename(outsiderAgent, task)).toBe(403);
+                expect((await rowOf(task)).access_level).toBe('ro');
+            });
+
             const move = (item, above) =>
                 ownerAgent
                     .patch(`/api/task/${item.uid}`)
