@@ -356,13 +356,18 @@ async function holdsTaskWithoutAssignment(userId, taskUid) {
     return access !== ACCESS.NONE;
 }
 
-// Whether the user can open the task by owning it or through its project, area
-// or a parent task of theirs, so not because someone passed it on to them.
-async function holdsTaskWithoutShares(userId, taskUid) {
-    const access = await getAccess(userId, 'task', taskUid, new Set(), {
+// The user's level on the task by owning it or through its project, area or a
+// parent task of theirs, so not because someone passed it on to them.
+async function accessWithoutShares(userId, taskUid) {
+    return getAccess(userId, 'task', taskUid, new Set(), {
         ignoreAssignment: true,
         ignoreShares: true,
     });
+}
+
+// Whether the user can open the task that way.
+async function holdsTaskWithoutShares(userId, taskUid) {
+    const access = await accessWithoutShares(userId, taskUid);
     return access !== ACCESS.NONE;
 }
 
@@ -488,6 +493,7 @@ module.exports = {
     accessWithoutAssignment,
     levelPassedOn,
     holdsTaskWithoutAssignment,
+    accessWithoutShares,
     holdsTaskWithoutShares,
     getOwnedAreaIds,
     getAccessibleAreaIds,

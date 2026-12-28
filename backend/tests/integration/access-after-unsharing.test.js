@@ -712,6 +712,49 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             }
         });
 
+        it('does not let two read-only people keep each other writing (#922)', async () => {
+            const top = await Task.create({
+                name: 'Top',
+                user_id: owner.id,
+                project_id: shared.id,
+            });
+            const fourths = await Task.create({
+                name: 'Fourths',
+                user_id: fourth.id,
+                project_id: shared.id,
+                parent_task_id: top.id,
+            });
+            const outsiders = await Task.create({
+                name: 'Outsiders',
+                user_id: outsider.id,
+                project_id: shared.id,
+                parent_task_id: fourths.id,
+            });
+            await nest(parent, outsiders);
+            await share(
+                ownerAgent,
+                'task',
+                top.uid,
+                {
+                    target_group_uid: (await makeGroup(outsider, fourth)).uid,
+                },
+                'ro'
+            );
+            await share(collabAgent, 'task', parent.uid, withUser(outsider));
+            await share(outsiderAgent, 'task', outsiders.uid, withUser(fourth));
+            await share(fourthAgent, 'task', fourths.uid, withUser(outsider));
+            for (const agent of [outsiderAgent, fourthAgent]) {
+                expect(await renameBy(agent)).toBe(200);
+            }
+
+            await unshareProject();
+
+            for (const agent of [outsiderAgent, fourthAgent]) {
+                expect(await statusOf(agent, task)).toBe(200);
+                expect(await renameBy(agent)).toBe(403);
+            }
+        });
+
         const moveParentTo = (projectId) =>
             collabAgent
                 .patch(`/api/task/${parent.uid}`)

@@ -280,37 +280,98 @@ async function findAsync(items, matches) {
 
 const holderAndSharer = (row) => `${row.user_id}:${row.granted_by_user_id}`;
 
-// A row keeps the highest level anyone shared but names only the latest sharer,
-// so the one left behind it may hold less than the row gives. A share further
-// up that gives more takes the row over, else it is lowered to what the sharer
-// holds. A row already accepted is not traded for an unanswered share, which
-// would close the task to its holder. Says whether the level went down.
-async function capToSharer(row, task, canOpen) {
-    const { RO, RW } = permissionsService.ACCESS;
-    if (row.access_level !== RW) return false;
+const isSameRow = (a, b) => a.constructor === b.constructor && a.id === b.id;
+
+// Whether the user writes to the task without leaning on any of the `unproven`
+// rows.
+async function writesWithout(unproven, userId, task) {
+    const { RW } = permissionsService.ACCESS;
     const held = await permissionsService.accessWithoutAssignment(
-        row.granted_by_user_id,
+        userId,
         task.uid
     );
-    if (held !== RO) return false;
-    const handedOver =
-        row instanceof Permission &&
-        (await giveRowBackToShareAbove(row, task, canOpen, {
-            acceptedOnly: row.status === 'accepted',
-        }));
-    if (!handedOver) await row.update({ access_level: RO });
-    return row.access_level === RO;
+    if (held !== RW) return false;
+    const own = await permissionsService.accessWithoutShares(userId, task.uid);
+    if (own === RW) return true;
+    for (const Model of [Permission, GroupPermission]) {
+        const rows = await Model.findAll({
+            where: {
+                user_id: userId,
+                resource_type: 'task',
+                resource_uid: task.uid,
+                access_level: RW,
+                status: 'accepted',
+            },
+        });
+        if (rows.some((row) => !unproven.some((u) => isSameRow(u, row)))) {
+            return true;
+        }
+    }
+    return false;
 }
 
-// Lowering one row can leave its holder with less to have passed on, so the
-// rows are gone over until no level changes. Levels only go down, so it ends.
-async function capKeptRows(kept) {
-    let lowered = true;
-    while (lowered) {
-        lowered = false;
-        for (const { row, task, canOpen } of kept) {
-            if (await capToSharer(row, task, canOpen)) lowered = true;
+// The write rows among `rows`, all on one task, that do not lead back to anyone
+// who writes to it without them. Two people can name each other as sharer, so
+// writers are traced outwards from those who need none of these rows.
+async function unprovenWriteRows(task, rows) {
+    let unproven = rows.filter(
+        (row) => row.access_level === permissionsService.ACCESS.RW
+    );
+    let proven;
+    do {
+        proven = await findAsync(unproven, (row) =>
+            writesWithout(unproven, row.granted_by_user_id, task)
+        );
+        unproven = unproven.filter((row) => row !== proven);
+    } while (proven);
+    return unproven;
+}
+
+// A row keeps the highest level anyone shared but names only the latest sharer,
+// so the one left behind it may hold less than the row gives. Such rows are
+// lowered to read only first, so that none of them counts for another. A share
+// further up then takes a row over, at the level it gives; without one the row
+// stays read only. A row already accepted is not traded for an unanswered
+// share, which would close the task to its holder. A row goes back to read
+// write if its sharer turns out to hold that once another row is handed over.
+async function capRowsOfTask(task, canOpen, rows) {
+    const { RO, RW } = permissionsService.ACCESS;
+    let lowered = await unprovenWriteRows(task, rows);
+    for (const row of lowered) await row.update({ access_level: RO });
+
+    let raised = lowered.length > 0;
+    while (raised) {
+        raised = false;
+        for (const row of lowered) {
+            const held = await permissionsService.accessWithoutAssignment(
+                row.granted_by_user_id,
+                task.uid
+            );
+            if (held === RW) {
+                await row.update({ access_level: RW });
+            } else if (row instanceof Permission) {
+                await giveRowBackToShareAbove(row, task, canOpen, {
+                    acceptedOnly: row.status === 'accepted',
+                });
+            }
+            if (row.access_level === RW) raised = true;
         }
+        lowered = lowered.filter((row) => row.access_level !== RW);
+    }
+}
+
+// Only rows on the same task can lean on each other, so each task is capped on
+// its own.
+async function capKeptRows(kept) {
+    const byTask = new Map();
+    for (const { row, task, canOpen } of kept) {
+        if (!byTask.has(task.id)) {
+            byTask.set(task.id, { task, canOpen, rows: [] });
+        }
+        byTask.get(task.id).rows.push(row);
+    }
+    for (const { task, canOpen, rows } of byTask.values()) {
+        await capRowsOfTask(task, canOpen, rows);
     }
 }
 
