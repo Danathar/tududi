@@ -817,6 +817,27 @@ describe('Universal Search Routes', () => {
                 expect(response.body.results).toEqual([]);
             });
 
+            it('should return nothing when one of several tags does not exist', async () => {
+                const response = await agent.get('/api/search').query({
+                    tags: 'work,nonexistent',
+                });
+
+                expect(response.status).toBe(200);
+                expect(response.body.results).toEqual([]);
+            });
+
+            it('should ignore empty and repeated names in the tag list', async () => {
+                const response = await agent.get('/api/search').query({
+                    tags: 'work,,work',
+                    filters: 'Tag',
+                });
+
+                expect(response.status).toBe(200);
+                expect(response.body.results.map((r) => r.name)).toEqual([
+                    'work',
+                ]);
+            });
+
             it('should restrict Tag results to the requested tags, not every tag in the account', async () => {
                 const response = await agent.get('/api/search').query({
                     tags: 'work',
