@@ -41,6 +41,7 @@ const {
     revokeProjectSharesForItem,
     revokeTaskSharesForMove,
 } = require('../../services/containerShareSync');
+const { openNewStepsToOwnersAbove } = require('../../services/stepAccess');
 const habitService = require('../habits/habitService');
 
 // The board and matrix views ask for up to 10000 tasks in one request.
@@ -77,6 +78,10 @@ const {
 } = require('./operations/parent-child');
 const { deleteTask } = require('./operations/deletion');
 const { TASK_INCLUDES_WITH_SUBTASKS } = require('./utils/constants');
+const {
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+} = require('../../services/placementGuard');
 
 const {
     handleRecurringTasks,
@@ -99,7 +104,10 @@ const { getTaskMetrics } = require('./queries/metrics-computation');
 const scopeService = require('../../services/scopeService');
 const dailyPlanService = require('../daily-plan/service');
 
-const { getSubtasks } = require('./operations/subtasks');
+const {
+    getSubtasks,
+    hideUnreadableSubtasks,
+} = require('./operations/subtasks');
 
 const {
     requireTaskReadAccess,
@@ -345,6 +353,9 @@ router.get('/tasks', async (req, res) => {
         if (hasPagination && !sqlPagination) {
             paginatedTasks = tasks.slice(offset, offset + limit);
         }
+
+        // Grouped tasks are these same objects, so this covers both.
+        await hideUnreadableSubtasks(userId, paginatedTasks);
 
         const groupedTasks = await buildGroupedTasks(
             paginatedTasks,
@@ -610,6 +621,11 @@ router.post(
                 // The task is saved even if its tags are not.
                 await emitCreated(task);
             }
+            await openNewStepsToOwnersAbove(
+                task.parent_task_id,
+                [task],
+                req.currentUser.id
+            );
             await createSubtasks(task.id, subtasks, req.currentUser.id);
             if (req.body.today === true) {
                 await dailyPlanService.setTaskOnToday(
@@ -692,6 +708,8 @@ router.get('/task/:uid', requireTaskReadAccess, async (req, res) => {
         if (!task) {
             return res.status(404).json({ error: 'Task not found.' });
         }
+
+        await hideUnreadableSubtasks(req.currentUser.id, [task]);
 
         const serializedTask = await serializeTask(
             task,
@@ -902,6 +920,14 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             }
         }
 
+        try {
+            await assertOwnerCanFile(task, req.currentUser.id, taskAttributes);
+        } catch (error) {
+            return respondToClientError(res, error);
+        }
+
+        await leaveParentOnProjectMove(task, taskAttributes);
+
         if (taskAttributes.assigned_to) {
             try {
                 await validateAssignee(
@@ -967,7 +993,14 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
 
         const placementBefore = placementOf(task);
         await task.update(taskAttributes);
-        await moveSubtasksWithParent(task, placementBefore);
+        await moveSubtasksWithParent(
+            task,
+            placementBefore,
+            req.currentUser.id,
+            {
+                oldParentId: oldPosition.parent_task_id,
+            }
+        );
 
         console.log('[routes.js] After task.update - task values:', {
             id: task.id,
@@ -1046,7 +1079,8 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
         await logTaskChanges(
             task,
             oldValues,
-            req.body,
+            // The project as resolved: the request may name it by uid.
+            { ...req.body, project_id: taskAttributes.project_id },
             tagsData,
             req.currentUser.id,
             'web',
@@ -1062,6 +1096,10 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             oldValues.assigned_to,
             req.currentUser.id
         );
+
+        await hideUnreadableSubtasks(req.currentUser.id, [
+            taskWithAssociations,
+        ]);
 
         const serializedTask = await serializeTask(
             taskWithAssociations,
@@ -1228,6 +1266,9 @@ router.post(
                 task.id,
                 { include: TASK_INCLUDES_WITH_SUBTASKS }
             );
+            await hideUnreadableSubtasks(req.currentUser.id, [
+                taskWithAssociations,
+            ]);
 
             const serializedTask = await serializeTask(
                 taskWithAssociations,

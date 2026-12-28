@@ -13,6 +13,7 @@ const {
     LIKE_ESCAPE_CHAR,
 } = require('./validation');
 const { serializeTasks } = require('../tasks/core/serializers');
+const { hideUnreadableSubtasks } = require('../tasks/operations/subtasks');
 const { UnauthorizedError } = require('../../shared/errors');
 
 class SearchService {
@@ -342,6 +343,9 @@ class SearchService {
             params.limit,
             params.offset
         );
+
+        // Finding a task does not open every subtask under it.
+        await hideUnreadableSubtasks(userId, tasks);
 
         const serializedTasks = await serializeTasks(tasks, timezone, {
             skipDisplayNameTransform: true,

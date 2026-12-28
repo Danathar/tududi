@@ -20,9 +20,14 @@ const {
 } = require('../../services/containerShareSync');
 const { logError } = require('../../services/logService');
 const {
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+} = require('../../services/placementGuard');
+const {
     NotFoundError,
     ValidationError,
     ConflictError,
+    ForbiddenError,
 } = require('../../shared/errors');
 const {
     buildTaskAttributes,
@@ -448,6 +453,17 @@ async function writePlan(user, job, plan) {
             if (parentId !== undefined && parentId !== task.id) {
                 attrs.parent_task_id = parentId;
             }
+            // Someone else's task stays where its owner can reach it. Checked
+            // in the import's transaction, which may have just created the
+            // target project.
+            try {
+                await assertOwnerCanFile(task, userId, attrs, { transaction });
+            } catch (error) {
+                if (!(error instanceof ForbiddenError)) throw error;
+                delete attrs.project_id;
+                delete attrs.parent_task_id;
+            }
+            await leaveParentOnProjectMove(task, attrs, { transaction });
             // An example from the welcome screen becomes the user's own task
             // the first time they change anything about it, same as
             // PATCH /api/task/:uid.
@@ -459,8 +475,9 @@ async function writePlan(user, job, plan) {
                 skipWebhooks: task.user_id === userId,
             });
             // Its subtasks move with it, as through PATCH /api/task/:uid.
-            await moveSubtasksWithParent(task, placementBefore, {
+            await moveSubtasksWithParent(task, placementBefore, userId, {
                 transaction,
+                oldParentId: before.parent_task_id,
             });
             row.taskId = task.id;
             if (
@@ -501,8 +518,8 @@ async function writePlan(user, job, plan) {
                     oldValues,
                     body: {
                         ...row.body,
-                        ...(projectId !== undefined
-                            ? { project_id: projectId }
+                        ...(attrs.project_id !== undefined
+                            ? { project_id: attrs.project_id }
                             : {}),
                     },
                     tags: newTags,
@@ -715,15 +732,25 @@ async function undoWrites(user, job) {
         if (doomedIds.length > 0) {
             // Subtasks that stay (added later, or kept above) move to the
             // top level rather than point at a deleted task.
+            const orphans = await Task.findAll({
+                where: {
+                    parent_task_id: doomedIds,
+                    id: { [Op.notIn]: doomedIds },
+                },
+                attributes: ['id', 'parent_task_id'],
+                raw: true,
+            });
             await Task.update(
                 { parent_task_id: null },
-                {
-                    where: {
-                        parent_task_id: doomedIds,
-                        id: { [Op.notIn]: doomedIds },
-                    },
-                }
+                { where: { id: orphans.map((task) => task.id) } }
             );
+            // While the parents still exist: access that came through them
+            // ends with them.
+            for (const orphan of orphans) {
+                await revokeTaskSharesForMove(orphan.id, {
+                    parent_task_id: orphan.parent_task_id,
+                });
+            }
         }
         doomed.sort(
             (a, b) => (b.parent_task_id ? 1 : 0) - (a.parent_task_id ? 1 : 0)
@@ -764,7 +791,9 @@ async function undoWrites(user, job) {
         await task.update(entry.before, {
             skipWebhooks: task.user_id === userId,
         });
-        await moveSubtasksWithParent(task, placementBefore);
+        await moveSubtasksWithParent(task, placementBefore, userId, {
+            oldParentId: from.parent_task_id,
+        });
         if (fromProjectId && task.project_id !== fromProjectId) {
             await revokeProjectSharesForItem('task', task.id, fromProjectId);
         }

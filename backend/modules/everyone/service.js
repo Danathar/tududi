@@ -12,6 +12,7 @@ const { summarize, buildColumns } = require('./core/columns');
 const moment = require('moment-timezone');
 const { getSafeTimezone } = require('../../utils/timezone-utils');
 const { serializeTasks } = require('../tasks/core/serializers');
+const { hideUnreadableSubtasks } = require('../tasks/operations/subtasks');
 const { getDayHours } = require('../daily-plan/service');
 
 const HIDDEN_STATUSES = [
@@ -144,6 +145,8 @@ async function collectBoardTasks(userId) {
         });
     }
 
+    await hideUnreadableSubtasks(userId, tasks);
+
     // Genuine non-account people (e.g. children) enter the roster via
     // assignment; an aliased contact card never gets its own column.
     for (const task of tasks) {
@@ -211,6 +214,7 @@ async function getEveryoneTimeline(user, timezone, { from, days } = {}) {
         include: getTaskIncludeConfig(),
         distinct: true,
     });
+    await hideUnreadableSubtasks(user.id, ownTasks);
     const seen = new Set(tasks.map((task) => task.id));
     const allTasks = [
         ...tasks,
@@ -325,6 +329,7 @@ async function getGroupBoard(viewerId, memberUserIds, timezone) {
             include: getTaskIncludeConfig(),
             distinct: true,
         });
+        await hideUnreadableSubtasks(viewerId, tasks);
     }
 
     const columns = await buildColumns(

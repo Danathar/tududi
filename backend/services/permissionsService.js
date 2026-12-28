@@ -129,7 +129,23 @@ async function resourceExists(resourceType, resourceUid) {
     return !!row;
 }
 
-async function getAccess(userId, resourceType, resourceUid) {
+// `visited` holds the user and task pairs one call has already looked at, so
+// parent tasks that form a loop end the walk instead of repeating it.
+// `ignoreAssignment` asks what the user would hold on a task if it were not
+// assigned to them, `ignoreShares` what they would hold without the shares on
+// the resource itself, and `ignoreOwnedParents` what they would hold if owning
+// a task above it opened nothing.
+async function getAccess(
+    userId,
+    resourceType,
+    resourceUid,
+    visited = new Set(),
+    {
+        ignoreAssignment = false,
+        ignoreShares = false,
+        ignoreOwnedParents = false,
+    } = {}
+) {
     // A loose task's access through its area, kept so a direct share can
     // still raise it below.
     let looseAccess = ACCESS.NONE;
@@ -156,6 +172,9 @@ async function getAccess(userId, resourceType, resourceUid) {
             if (area && area.user_id === userId) return ACCESS.RW;
         }
     } else if (resourceType === 'task') {
+        const visit = `${userId}:${resourceUid}`;
+        if (visited.has(visit)) return ACCESS.NONE;
+        visited.add(visit);
         const t = await Task.findOne({
             where: { uid: resourceUid },
             attributes: [
@@ -171,7 +190,7 @@ async function getAccess(userId, resourceType, resourceUid) {
         if (t.user_id === userId) return ACCESS.RW;
 
         // A task assigned to the caller is theirs to act on, wherever it lives.
-        if (t.assigned_to) {
+        if (t.assigned_to && !ignoreAssignment) {
             const myPersonUids = await getMyPersonUids(userId);
             if (myPersonUids.includes(t.assigned_to)) return ACCESS.RW;
         }
@@ -181,10 +200,15 @@ async function getAccess(userId, resourceType, resourceUid) {
         // belong to (#1425).
         let projectId = t.project_id;
         let current = t;
+        let ownsParent = false;
+        const seen = new Set();
         while (!projectId && current.parent_task_id) {
+            if (seen.has(current.parent_task_id)) break;
+            seen.add(current.parent_task_id);
             current = await Task.findOne({
                 where: { id: current.parent_task_id },
                 attributes: [
+                    'uid',
                     'user_id',
                     'project_id',
                     'area_id',
@@ -193,11 +217,30 @@ async function getAccess(userId, resourceType, resourceUid) {
                 raw: true,
             });
             if (!current) break;
-            if (current.user_id === userId) return ACCESS.RW;
+            // Owning a parent task opens someone else's subtask only while
+            // that subtask's owner can still open the parent, as when they
+            // added the subtask to a task shared with them. A task someone
+            // moved under a task of their own gives them nothing. Being
+            // assigned the parent does not count; a step its assignee adds
+            // opens through the row stepAccess.js writes instead.
+            if (
+                !ownsParent &&
+                !ignoreOwnedParents &&
+                current.user_id === userId &&
+                (await getAccess(t.user_id, 'task', current.uid, visited, {
+                    ignoreAssignment: true,
+                })) !== ACCESS.NONE
+            ) {
+                ownsParent = true;
+            }
             projectId = current.project_id;
         }
 
-        // Check if user has access through the parent project
+        // A project or area that only comes from a task further up was never
+        // checked against this task's owner: whoever owns the tasks above can
+        // move them anywhere. So it counts only if that owner can open it
+        // too. In the same way, owning a parent task opens the subtask only
+        // while the caller can still open the project or area it is in.
         if (projectId) {
             const project = await Project.findOne({
                 where: { id: projectId },
@@ -211,13 +254,30 @@ async function getAccess(userId, resourceType, resourceUid) {
                     project.uid
                 );
                 if (projectAccess !== ACCESS.NONE) {
-                    return projectAccess; // Inherit access from project
+                    if (ownsParent) return ACCESS.RW;
+                    if (t.project_id) return projectAccess;
+                    const ownerAccess = await getAccess(
+                        t.user_id,
+                        'project',
+                        project.uid
+                    );
+                    if (ownerAccess !== ACCESS.NONE) return projectAccess;
                 }
             }
         } else if (current) {
             // No project anywhere up the chain: a task filed straight into an
             // area is shared with that area.
-            looseAccess = await looseAreaAccess(userId, current.area_id);
+            const areaId = current.area_id;
+            const areaAccess = await looseAreaAccess(userId, areaId);
+            if (ownsParent && (!areaId || areaAccess !== ACCESS.NONE)) {
+                return ACCESS.RW;
+            }
+            if (
+                t.area_id === areaId ||
+                (await looseAreaAccess(t.user_id, areaId)) !== ACCESS.NONE
+            ) {
+                looseAccess = areaAccess;
+            }
             if (looseAccess === ACCESS.RW) return ACCESS.RW;
         }
     } else if (resourceType === 'note') {
@@ -265,6 +325,8 @@ async function getAccess(userId, resourceType, resourceUid) {
         if (goal.user_id === userId) return ACCESS.RW;
     }
 
+    if (ignoreShares) return looseAccess;
+
     // shared
     const level = await permissionSources.findAcceptedAccessLevel(
         userId,
@@ -273,6 +335,24 @@ async function getAccess(userId, resourceType, resourceUid) {
     );
     if (level === ACCESS.RW) return ACCESS.RW;
     return level || looseAccess;
+}
+
+// Whether the user can open the task by more than being its assignee.
+async function holdsTaskWithoutAssignment(userId, taskUid) {
+    const access = await getAccess(userId, 'task', taskUid, new Set(), {
+        ignoreAssignment: true,
+    });
+    return access !== ACCESS.NONE;
+}
+
+// Whether the user can open the task by owning it or through its project, area
+// or a parent task of theirs, so not because someone passed it on to them.
+async function holdsTaskWithoutShares(userId, taskUid) {
+    const access = await getAccess(userId, 'task', taskUid, new Set(), {
+        ignoreAssignment: true,
+        ignoreShares: true,
+    });
+    return access !== ACCESS.NONE;
 }
 
 async function ownershipOrPermissionWhere(resourceType, userId, cache = null) {
@@ -394,6 +474,8 @@ async function ownershipOrPermissionWhere(resourceType, userId, cache = null) {
 module.exports = {
     ACCESS,
     getAccess,
+    holdsTaskWithoutAssignment,
+    holdsTaskWithoutShares,
     getOwnedAreaIds,
     getAccessibleAreaIds,
     myWorkWhere,

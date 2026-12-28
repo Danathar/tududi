@@ -67,7 +67,11 @@ Assigning a task gives the assignee access to that task on its own, so when some
 - the person leaving such a share themselves
 - moving the project out of a shared area or goal, or restricting it
 
-Access is re-checked first: anyone who still reaches the project through ownership, the area, a direct share or another group keeps their tasks, and so does anyone the task itself is shared with. Completed tasks keep their assignee. The project owner gets one notification per project and person, saying how many tasks were unassigned. The code is in `backend/services/assignmentCleanup.js`.
+Access is re-checked first: anyone who still reaches the project through ownership, the area, a direct share or another group keeps their tasks, and so does anyone the task itself is shared with. Completed tasks keep their assignee. The project owner's open tasks that had left the project earlier are covered too: task history says which ones were in it, and they are unassigned unless the person can still open them in another way. The history does not say when someone was assigned, so a task you assigned to them after it left the project is unassigned as well. The project owner gets one notification per project and person, saying how many tasks were unassigned. The code is in `backend/services/assignmentCleanup.js`.
+
+### Losing access ends what was passed on
+
+Someone can put your task under a parent task of their own and share that parent, or its project, with a third person, who then reaches your task too. When the first person's access to your project ends, the third person's share rows on your tasks there go as well, and so on down the line. That covers your tasks that left the project earlier too, for example because the first person took their parent task out of it. Two people who passed the task on to each other do not keep it for one another: a row stays only if it leads back to the owner or to someone who can open the task through its project or area. If you shared a task above yours, or the goal the top one is filed under, with that third person yourself, they keep what your share gives. Sharing a task, project or goal later leaves out other people's subtasks that the sharer cannot open.
 
 ### Overlap rules
 

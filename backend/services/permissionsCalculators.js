@@ -1,4 +1,6 @@
+const { Op } = require('sequelize');
 const { Project, Task, Note, Area, Goal } = require('../models');
+const permissionsService = require('./permissionsService');
 
 function emptyChanges() {
     return { upserts: [], deletes: [] };
@@ -67,6 +69,32 @@ async function collectTaskSubtree(taskId, seedUid) {
     return Array.from(taskUids);
 }
 
+// The tasks a grant may reach. Someone else's task under a shared one is passed
+// on only while whoever shares can open it: its owner may have taken their
+// access back and left the task where it was. A task in the shared project
+// itself (`projectId`) always goes with it. A revoke covers every task.
+async function tasksToChange(action, taskUids, projectId = null) {
+    if (action.verb !== 'share_grant' || taskUids.length === 0) {
+        return taskUids;
+    }
+    const tasks = await Task.findAll({
+        where: { uid: { [Op.in]: taskUids } },
+        attributes: ['uid', 'user_id', 'project_id'],
+        raw: true,
+    });
+    const closed = new Set();
+    for (const task of tasks) {
+        if (task.user_id === action.actorUserId) continue;
+        if (projectId && task.project_id === projectId) continue;
+        const open = await permissionsService.holdsTaskWithoutAssignment(
+            action.actorUserId,
+            task.uid
+        );
+        if (!open) closed.add(task.uid);
+    }
+    return taskUids.filter((uid) => !closed.has(uid));
+}
+
 // Emit the permission changes for one project and everything under it (tasks at
 // all depths, notes). `projectPropagation` is 'direct' for a plain project share
 // and 'inherited' when the project is being cascaded from an area or goal grant.
@@ -76,7 +104,13 @@ async function projectSubtreeChanges(
     action,
     projectPropagation
 ) {
-    const { taskUids, noteUids } = await collectProjectDescendants(project.id);
+    const descendants = await collectProjectDescendants(project.id);
+    const { noteUids } = descendants;
+    const taskUids = await tasksToChange(
+        action,
+        descendants.taskUids,
+        project.id
+    );
 
     if (action.verb === 'share_grant') {
         pushUpsert(changes, {
@@ -168,7 +202,10 @@ async function calculateTaskPerms(ctx, action) {
     });
     if (!task) return changes;
 
-    const taskUids = await collectTaskSubtree(task.id, action.resourceUid);
+    const taskUids = await tasksToChange(
+        action,
+        await collectTaskSubtree(task.id, action.resourceUid)
+    );
     for (const tuid of taskUids) {
         taskUidChange(
             changes,
@@ -283,15 +320,27 @@ async function calculateGoalPerms(ctx, action) {
         await projectSubtreeChanges(changes, project, action, 'inherited');
     }
 
-    // Tasks attached straight to the goal (no project). Walk each subtask tree.
+    // The goal owner's own tasks filed straight under the goal. Walk each
+    // subtask tree. Someone else's task under it is not the goal owner's to
+    // share. A revoke still covers every task, so rows an earlier version
+    // wrote for other people's tasks go with the share.
     const goalTasks = await Task.findAll({
-        where: { goal_id: goal.id, parent_task_id: null },
+        where: {
+            goal_id: goal.id,
+            parent_task_id: null,
+            ...(action.verb === 'share_revoke'
+                ? {}
+                : { user_id: goal.user_id }),
+        },
         attributes: ['id', 'uid'],
         transaction: ctx.tx,
         raw: true,
     });
     for (const gt of goalTasks) {
-        const taskUids = await collectTaskSubtree(gt.id, gt.uid);
+        const taskUids = await tasksToChange(
+            action,
+            await collectTaskSubtree(gt.id, gt.uid)
+        );
         for (const tuid of taskUids) {
             taskUidChange(changes, action, tuid, 'inherited');
         }

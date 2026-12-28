@@ -21,6 +21,41 @@ Notable changes to tududi. Versions match the git tags and the
   nothing when one of the tags no longer exists. That tag was ignored, so items
   with only the other tags were shown.
 
+## 2.1.10
+
+### Fixed
+
+- Someone who can edit your task or note can no longer move it to a project,
+  area, goal or parent task you cannot edit yourself. This holds on the web,
+  over MCP, through CalDAV and in spreadsheet imports, where the rest of the
+  row is still applied. Sharing a goal now covers only the goal owner's items,
+  a subtask moved to another project leaves its parent, and tasks, lists,
+  project pages, search and the Everyone views leave out subtasks you cannot
+  open. On the first start, a migration takes subtasks that sit in a different
+  project than their parent out from under it, and removes access that shared
+  goals gave over other people's items, unless another share still gives it.
+  It saves what it changes, so it can be undone: see "Undoing the 2.1.10
+  sharing clean-up" in `docs/database.md`. Ported from upstream
+  chrisvel/tududi#2214.
+- Moving a parent task no longer carries someone else's subtask to a place its
+  owner cannot edit. The subtask leaves the parent and stays in its project.
+  One its owner had already moved to another project is not pulled back. A
+  subtask without a project of its own is open through the project or area of a
+  task above it only if the subtask's owner can open that place too.
+- When you stop sharing a project, access to your tasks also ends for people
+  the other person had passed them on to, by sharing a parent task or project
+  of their own. That includes people who passed a task on to each other, and
+  tasks that were taken out of the project before you stopped sharing it. They
+  can no longer pass on a task they cannot open.
+- When you stop sharing a project, the other person is also taken off your open
+  tasks that had already left it, unless they can still open the task in
+  another way. Task history now records a move that names the project by its
+  uid, which this relies on.
+- When you assign a task that is not in a project to someone and they add steps
+  to it, you can open and edit those steps, on the web and over MCP. A
+  migration does the same for steps added before, if they have not changed
+  since they were added. For any other, whoever added it can add it again.
+
 ## 2.1.9
 
 ### Added

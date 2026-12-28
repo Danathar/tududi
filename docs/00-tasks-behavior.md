@@ -159,6 +159,20 @@ This document explains how tasks work in tududi from a user behavior perspective
       and a spreadsheet import or its undo). MCP `create_task` with
       `parent_task_id` keeps the project, area and goal the caller passes, and
       re-parenting an existing task does not copy the new parent's placement
+    - Someone else's subtask moves along only where its owner can edit.
+      Otherwise it leaves the parent and stays in its current project (in none,
+      if it had none of its own and its owner cannot edit the parent's). When
+      only the goal or area changed, it stays under the parent and takes only
+      what its owner can edit. One already in a different project from its
+      parent keeps its own project, area and goal, and leaves the parent only
+      if the parent moves to a project its owner cannot edit
+    - A step the assignee adds to a task that is not in a project is open to
+      the task's owner, who can edit it, also after the task is assigned to
+      someone else or is no longer shared with the assignee. That ends when
+      the step leaves the task. Someone else's task that was moved under a task
+      is not opened this way: being assigned the parent does not count as its
+      owner's say
+      (`backend/services/stepAccess.js`)
 
 20. **Subtask visibility rules:**
     - Subtasks don't appear in main task lists (only under parent)
@@ -261,6 +275,13 @@ Task responses include `is_blocked` and `blocked_by_count`. Names of blockers co
     - Can remove task from project (makes it standalone)
     - Subtasks inherit parent task's project
     - Changing parent's project moves its direct subtasks to the same project
+      (for someone else's subtasks, see 19)
+    - Moving a subtask to a project other than its parent's takes it out from
+      under the parent, so the parent's collaborators stop seeing it
+    - Someone who can edit a task or note they do not own can move it only to
+      a project, area, goal or parent task its owner can edit too. Other moves
+      are refused with `403`; a spreadsheet import keeps the task's project and
+      parent and applies the rest of the row
 
 ### Goal Assignment
 
@@ -274,6 +295,8 @@ Task responses include `is_blocked` and `blocked_by_count`. Names of blockers co
     - The task appears in the Goal detail page's Tasks section
     - Useful for tracking work-toward-a-goal that doesn't fit inside a project
     - No permission changes — goal access follows the task's normal permissions
+    - Sharing a goal shares the goal owner's own tasks filed under it, never
+      tasks someone else filed there
 
 ---
 

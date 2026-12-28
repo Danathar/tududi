@@ -39,6 +39,7 @@ const { notifyAssignee } = require('../../tasks/operations/assignment');
 const {
     placementOf,
     moveSubtasksWithParent,
+    hideUnreadableSubtasks,
 } = require('../../tasks/operations/subtasks');
 const {
     handleParentChildOnStatusChange,
@@ -59,6 +60,11 @@ const {
     revokeProjectSharesForItem,
     revokeTaskSharesForMove,
 } = require('../../../services/containerShareSync');
+const {
+    assertOwnerCanFile,
+    leaveParentOnProjectMove,
+} = require('../../../services/placementGuard');
+const { openNewStepsToOwnersAbove } = require('../../../services/stepAccess');
 const { resolveTagsForTransaction } = require('./tagResolver');
 const relationsService = require('../../tasks/relations/service');
 const { deleteTask } = require('../../tasks/operations/deletion');
@@ -391,6 +397,8 @@ function registerTaskTools(server, context, tools) {
                 throw new Error(`Task not found: ${params.id}`);
             }
 
+            await hideUnreadableSubtasks(context.userId, [task]);
+
             const serialized = await serializeTask(
                 task,
                 context.user.timezone,
@@ -630,6 +638,11 @@ function registerTaskTools(server, context, tools) {
 
                 return task;
             });
+            await openNewStepsToOwnersAbove(
+                resolvedParentId,
+                [task],
+                context.userId
+            );
 
             const reloadedTask = await taskRepository.findByIdAndUser(
                 task.id,
@@ -899,7 +912,8 @@ function registerTaskTools(server, context, tools) {
             if (params.parent_task_id !== undefined) {
                 const parentId = await validateParentTaskAccess(
                     params.parent_task_id,
-                    context.userId
+                    context.userId,
+                    task.id
                 );
                 if (parentId !== null && Number(parentId) === task.id) {
                     throw new Error('A task cannot be its own parent');
@@ -922,6 +936,8 @@ function registerTaskTools(server, context, tools) {
                     context.userId
                 );
             }
+            await assertOwnerCanFile(task, context.userId, updates);
+            await leaveParentOnProjectMove(task, updates);
             if (params.assigned_to !== undefined) {
                 updates.assigned_to = await validateAssignee(
                     params.assigned_to,
@@ -1044,9 +1060,12 @@ function registerTaskTools(server, context, tools) {
             const placementBefore = placementOf(task);
             await sequelize.transaction(async (transaction) => {
                 await task.update(updates, { transaction });
-                await moveSubtasksWithParent(task, placementBefore, {
-                    transaction,
-                });
+                await moveSubtasksWithParent(
+                    task,
+                    placementBefore,
+                    context.userId,
+                    { transaction, oldParentId: oldPosition.parent_task_id }
+                );
 
                 tagInstances = await resolveTagsForTransaction(
                     params.tags,
@@ -1486,6 +1505,11 @@ function registerTaskTools(server, context, tools) {
 
             await entitlements.assertCanCreate(context.userId, 'task');
             const subtask = await taskRepository.create(subtaskData);
+            await openNewStepsToOwnersAbove(
+                parentTask.id,
+                [subtask],
+                context.userId
+            );
 
             // Adding a subtask edits the parent, so an example parent becomes
             // the user's own task, same as PATCH /api/task/:uid with subtasks
