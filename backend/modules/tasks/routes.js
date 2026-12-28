@@ -901,12 +901,11 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             }
         }
 
-        // An unchanged parent is left unset, so that a project move still
-        // takes the subtask out from under it.
-        if (
-            parent_task_id !== undefined &&
-            !(await isStoredReference(parent_task_id, task.parent_task_id))
-        ) {
+        if (parent_task_id !== undefined) {
+            const unchanged = await isStoredReference(
+                parent_task_id,
+                task.parent_task_id
+            );
             if (parent_task_id && parent_task_id.toString().trim()) {
                 try {
                     const validParentId = await validateParentTaskAccess(
@@ -914,11 +913,16 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
                         req.currentUser.id,
                         task.id
                     );
-                    taskAttributes.parent_task_id = validParentId;
+                    taskAttributes.parent_task_id = unchanged
+                        ? task.parent_task_id
+                        : validParentId;
                 } catch (error) {
-                    return respondToClientError(res, error);
+                    // A stored parent the caller could not have chosen is
+                    // kept by leaving it unset, so that a project move still
+                    // takes the task out from under it.
+                    if (!unchanged) return respondToClientError(res, error);
                 }
-            } else {
+            } else if (!unchanged) {
                 taskAttributes.parent_task_id = null;
             }
         }
