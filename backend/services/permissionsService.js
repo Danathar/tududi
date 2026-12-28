@@ -348,11 +348,15 @@ async function holdsTaskWithoutAssignment(userId, taskUid) {
 // Whether the user can open the task by owning it or through its project, area
 // or a parent task of theirs, so not because someone passed it on to them.
 async function holdsTaskWithoutShares(userId, taskUid) {
-    const access = await getAccess(userId, 'task', taskUid, new Set(), {
+    return (await taskAccessWithoutShares(userId, taskUid)) !== ACCESS.NONE;
+}
+
+// The level the user has on the task in those ways.
+async function taskAccessWithoutShares(userId, taskUid) {
+    return getAccess(userId, 'task', taskUid, new Set(), {
         ignoreAssignment: true,
         ignoreShares: true,
     });
-    return access !== ACCESS.NONE;
 }
 
 async function ownershipOrPermissionWhere(resourceType, userId, cache = null) {
@@ -476,6 +480,7 @@ module.exports = {
     getAccess,
     holdsTaskWithoutAssignment,
     holdsTaskWithoutShares,
+    taskAccessWithoutShares,
     getOwnedAreaIds,
     getAccessibleAreaIds,
     myWorkWhere,

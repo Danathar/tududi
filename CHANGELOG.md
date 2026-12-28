@@ -7,6 +7,9 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- When you remove someone from a project, a person they gave edit rights on
+  your task no longer keeps those rights because someone else shared it with
+  them as view only. They keep view access.
 - Completing the last occurrence of a repeating task counts it once in the
   completed today list and in the weekly completion numbers, not twice.
 - The next dates listed on a task that repeats monthly now start from its due
