@@ -518,7 +518,7 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
                 }
 
                 // Leaving that share too ends the access.
-                await moveTo((await taskOf(owner, 'Elsewhere')).id);
+                await moveTo((await taskOf(fourth, 'Elsewhere')).id);
                 for (const item of [task, step]) {
                     expect(await statusOf(outsiderAgent, item)).toBe(403);
                 }
