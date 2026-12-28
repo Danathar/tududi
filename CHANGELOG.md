@@ -7,6 +7,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Completing the last occurrence of a repeating task counts it once in the
+  completed today list and in the weekly completion numbers, not twice.
 - The next dates listed on a task that repeats monthly now start from its due
   date, so they match where the task moves when you complete it. A task due
   every 3 months could list the wrong months, and one due this month could
