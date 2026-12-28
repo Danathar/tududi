@@ -123,6 +123,39 @@ describe('Areas and goals shared with another user (#1665)', () => {
         });
     });
 
+    describe('read-write access to the goal but not to its area', () => {
+        beforeEach(async () => {
+            await share('goal', goal.uid, 'rw');
+        });
+
+        it('saves the edit form, which sends the area back unchanged', async () => {
+            const res = await memberAgent
+                .patch(`/api/goals/${goal.uid}`)
+                .send({ title: 'Move soon', area_id: area.id });
+
+            expect(res.status).toBe(200);
+            await goal.reload();
+            expect(goal.title).toBe('Move soon');
+            expect(goal.area_id).toBe(area.id);
+        });
+
+        it('still refuses to move the goal to another area of the owner', async () => {
+            const other = await Area.create({
+                name: 'Private',
+                user_id: owner.id,
+            });
+
+            const res = await memberAgent
+                .patch(`/api/goals/${goal.uid}`)
+                .send({ title: 'Move soon', area_id: other.id });
+
+            expect(res.status).toBe(400);
+            await goal.reload();
+            expect(goal.title).toBe('Move house');
+            expect(goal.area_id).toBe(area.id);
+        });
+    });
+
     it('keeps unshared areas and goals hidden from other users', async () => {
         const areas = await strangerAgent.get('/api/areas');
         expect(areas.body.map((a) => a.uid)).not.toContain(area.uid);
