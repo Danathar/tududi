@@ -141,6 +141,9 @@ describe('applyPerms', () => {
                 access_level: existingLevel,
                 status: 'pending',
                 propagation: 'direct',
+                // The same person sharing again. What a row keeps after a
+                // share by someone else is covered in applyPerms.test.js.
+                granted_by_user_id: 2,
                 source_action_id: null,
                 update,
             });
