@@ -25,9 +25,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Security
 
-- Updated axios, semver, hono, es-toolkit, unzipper,
-  postcss-selector-parser, css-select, htmlparser2 and domutils to patched
-  releases. Ported from upstream chrisvel/tududi#2218.
+- Updated semver, postcss-selector-parser, css-select, htmlparser2 and
+  domutils, which are used only in development, to patched releases. Raised
+  the minimum versions of axios, hono, es-toolkit and unzipper to patched
+  releases that were already installed. Ported from upstream
+  chrisvel/tududi#2218.
 
 ## 2.1.10
 
