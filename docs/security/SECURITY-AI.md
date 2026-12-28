@@ -60,7 +60,9 @@ files, git options that read or write arbitrary files (`--output`,
 git pagers, external diffs, config keys that run programs, and `-c` keys
 that switch off the `safe.*` setting in `.claude/settings.json`. It checks a
 script handed to a shell (`bash -c`, fish's `--command`, or a heredoc, `echo`
-or `printf` text fed to it on stdin) as a command of its own. It also refuses git,
+or `printf` text fed to it on stdin) as a command of its own, and does the same
+for text a shell, `source` or `.` is given as a file (`source /dev/stdin <<< '...'`,
+`bash <(echo '...')`). It also refuses git,
 node, npm or a shell run through `xargs`, which appends arguments read at run
 time that none of those checks can see, and git,
 gh, node, npm or a shell anywhere behind `flock`, `watch`, `taskset`, `chrt`,
