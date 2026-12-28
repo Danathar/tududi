@@ -654,6 +654,44 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
                 expect((await rowOf(item)).access_level).toBe('ro');
             });
 
+            it.each([
+                ['the task owner', () => [owner, ownerAgent]],
+                ['another member', () => [fourth, fourthAgent]],
+            ])(
+                'ends access moved out of every share when a parent of %s had raised one',
+                async (_who, get) => {
+                    await share(
+                        ownerAgent,
+                        'project',
+                        shared.uid,
+                        withUser(fourth)
+                    );
+                    const [sharer, sharerAgent] = get();
+                    const top = await taskOf(sharer, 'Top');
+                    const mid = await taskOf(owner, 'Mid');
+                    await put(mid, top);
+                    const item = await taskOf(owner, 'Item');
+                    await put(item, mid);
+                    await shareWithOutsider(mid, 'ro');
+                    await share(
+                        sharerAgent,
+                        'task',
+                        top.uid,
+                        withUser(outsider)
+                    );
+                    expect(await rename(outsiderAgent, item)).toBe(200);
+
+                    await move(mid, null).expect(200);
+
+                    expect(await statusOf(outsiderAgent, item)).toBe(200);
+                    expect(await rename(outsiderAgent, item)).toBe(403);
+
+                    await move(item, null).expect(200);
+
+                    expect(await statusOf(outsiderAgent, item)).toBe(403);
+                }
+            );
+
             it('handles more moves at once than there are database connections', async () => {
                 const { poolMax } = resolveDatabaseSettings(process.env);
                 const { top, items } = await nested(poolMax + 2);

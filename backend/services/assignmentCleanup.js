@@ -221,6 +221,19 @@ async function writesByOwnRight(userId, task) {
     return fromOwner > 0;
 }
 
+// The last share of the item made with the user.
+const latestGrant = (resourceType, resourceUid, userId, transaction) =>
+    Action.findOne({
+        where: {
+            verb: 'share_grant',
+            resource_type: resourceType,
+            resource_uid: resourceUid,
+            target_user_id: userId,
+        },
+        order: [['id', 'DESC']],
+        transaction,
+    });
+
 // The best share of a task further up, or of the goal above them all, that
 // still reaches the row's user, or null: one by the task owner or by someone
 // `canOpen` says still holds the task. An accepted share goes first, then one
@@ -228,7 +241,8 @@ async function writesByOwnRight(userId, task) {
 // task owner's. `counts` can leave shares out.
 // Only the owner of a task or goal can share it directly, so that is who shared
 // it: the sharer on the row may be an area or goal owner whose share reached the
-// same row later.
+// same row later. For the same reason the level and source are those of the
+// share's own last grant, not the ones on its row.
 async function bestShareAbove(row, task, canOpen, counts = () => true) {
     const chain = await withParents(task);
     const top = chain[chain.length - 1];
@@ -258,7 +272,15 @@ async function bestShareAbove(row, task, canOpen, counts = () => true) {
         if (!counts(share)) continue;
         const byOwner = sharerId === task.user_id;
         if (!byOwner && !(await canOpen(sharerId))) continue;
-        const level = levelGivenBy(share, sharerId);
+        const grant = await latestGrant(
+            share.resource_type,
+            share.resource_uid,
+            row.user_id
+        );
+        const level = grant
+            ? grant.access_level
+            : levelGivenBy(share, sharerId);
+        const sourceActionId = grant ? grant.id : share.source_action_id;
         const writes =
             level === RW &&
             (byOwner || (await writesByOwnRight(sharerId, task)));
@@ -267,7 +289,7 @@ async function bestShareAbove(row, task, canOpen, counts = () => true) {
             (writes ? 2 : 0) +
             (byOwner ? 1 : 0);
         if (!best || rank > best.rank) {
-            best = { share, sharerId, level, writes, rank };
+            best = { share, sharerId, level, sourceActionId, writes, rank };
         }
     }
     return best;
@@ -283,7 +305,7 @@ async function giveRowBackToShareAbove(row, task, canOpen) {
         access_level: best.level,
         status: best.share.status,
         granted_by_user_id: best.sharerId,
-        source_action_id: best.share.source_action_id,
+        source_action_id: best.sourceActionId,
     });
     return true;
 }
@@ -305,7 +327,7 @@ async function rowAfterMove(row, task, counts) {
         access_level: row.access_level === RO ? RO : best.level,
         status: best.share.status,
         granted_by_user_id: best.sharerId,
-        source_action_id: best.share.source_action_id,
+        source_action_id: best.sourceActionId,
     };
 }
 
@@ -316,16 +338,7 @@ async function rowAfterMove(row, task, counts) {
 // Nothing can be read about other shares then, so `counts` is left out.
 async function directRowAfterMove(row, task, { counts, transaction } = {}) {
     const { RW } = permissionsService.ACCESS;
-    const grant = await Action.findOne({
-        where: {
-            verb: 'share_grant',
-            resource_type: 'task',
-            resource_uid: task.uid,
-            target_user_id: row.user_id,
-        },
-        order: [['id', 'DESC']],
-        transaction,
-    });
+    const grant = await latestGrant('task', task.uid, row.user_id, transaction);
     const level = grant ? grant.access_level : levelGivenBy(row, task.user_id);
     if (level === RW) return null;
 
@@ -339,7 +352,7 @@ async function directRowAfterMove(row, task, { counts, transaction } = {}) {
         if (best?.writes && best.share.status === 'accepted') {
             return {
                 granted_by_user_id: best.sharerId,
-                source_action_id: best.share.source_action_id,
+                source_action_id: best.sourceActionId,
             };
         }
     }
@@ -429,7 +442,7 @@ async function dropUnbackedRows(task, rows, projectShares) {
             await row.update({
                 access_level: best.level,
                 granted_by_user_id: best.sharerId,
-                source_action_id: best.share.source_action_id,
+                source_action_id: best.sourceActionId,
             });
             continue;
         }
