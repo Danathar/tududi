@@ -5,12 +5,6 @@ Notable changes to tududi. Versions match the git tags and the
 
 ## Unreleased
 
-### Security
-
-- Updated axios, semver, hono, es-toolkit, unzipper,
-  postcss-selector-parser, css-select, htmlparser2 and domutils to patched
-  releases. Ported from upstream chrisvel/tududi#2218.
-
 ### Fixed
 
 - The next dates listed on a task that repeats monthly now start from its due
@@ -26,6 +20,14 @@ Notable changes to tududi. Versions match the git tags and the
 - Searching for several tags, or opening a saved view that uses them, shows
   nothing when one of the tags no longer exists. That tag was ignored, so items
   with only the other tags were shown.
+
+## 2.1.11
+
+### Security
+
+- Updated axios, semver, hono, es-toolkit, unzipper,
+  postcss-selector-parser, css-select, htmlparser2 and domutils to patched
+  releases. Ported from upstream chrisvel/tududi#2218.
 
 ## 2.1.10
 
