@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { Task, Tag, Project } = require('../../../models');
+const { Task, Tag, Project, Area } = require('../../../models');
 const taskRepository = require('../repository');
 const permissionsService = require('../../../services/permissionsService');
 const { ownerCanFile } = require('../../../services/placementGuard');
@@ -67,6 +67,13 @@ async function getSubtasks(parentTaskId, userId, timezone) {
                 },
                 {
                     model: Project,
+                    attributes: ['id', 'name', 'uid', 'color'],
+                    required: false,
+                },
+                // Without area_uid, a save that sends the subtask back
+                // clears its area.
+                {
+                    model: Area,
                     attributes: ['id', 'name', 'uid', 'color'],
                     required: false,
                 },

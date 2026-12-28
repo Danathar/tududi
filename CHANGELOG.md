@@ -22,6 +22,10 @@ Notable changes to tududi. Versions match the git tags and the
 - Searching for several tags, or opening a saved view that uses them, shows
   nothing when one of the tags no longer exists. That tag was ignored, so items
   with only the other tags were shown.
+- You can change the status of a task you have edit rights on even when you
+  cannot edit the project, area, goal or parent task it is filed under.
+- Changing a subtask's status in the task window no longer removes the
+  subtask's area.
 
 ## 2.1.11
 

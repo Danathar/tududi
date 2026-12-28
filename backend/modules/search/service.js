@@ -2,7 +2,7 @@
 
 const { Op } = require('sequelize');
 const moment = require('moment-timezone');
-const { Task, Tag, Project, sequelize } = require('../../models');
+const { Task, Tag, Project, Area, sequelize } = require('../../models');
 const searchRepository = require('./repository');
 const scopeService = require('../../services/scopeService');
 const permissionsService = require('../../services/permissionsService');
@@ -268,6 +268,13 @@ class SearchService {
     buildTaskInclude(extras) {
         const include = [
             { model: Project, attributes: ['id', 'uid', 'name'] },
+            // Without it area_uid is null, and sending a result back to
+            // PATCH clears the task's area.
+            {
+                model: Area,
+                attributes: ['id', 'name', 'uid', 'color'],
+                required: false,
+            },
             {
                 model: Task,
                 as: 'Subtasks',
