@@ -2,6 +2,7 @@ const request = require('supertest');
 const app = require('../../app');
 const { Note, Role, Setting } = require('../../models');
 const { getConfig } = require('../../config/config');
+const { currentPricing } = require('../../services/pricingService');
 const { createTestUser } = require('../helpers/testUtils');
 
 const login = async (user) => {
@@ -197,7 +198,7 @@ describe('Blog', () => {
             );
             expect(res.body.links.register).toMatch(/\/register$/);
             expect(res.body.links.pricing.monthly).toBe(
-                getConfig().pricing.monthly
+                currentPricing().monthly
             );
         });
 

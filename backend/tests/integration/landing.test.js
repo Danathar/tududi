@@ -29,6 +29,12 @@ describe('Landing page', () => {
         config.landing.hosts = ['tududi.com', 'www.tududi.com'];
         config.landing.siteUrl = 'https://tududi.com';
         config.landing.appUrl = 'https://app.tududi.com';
+        // The built-in price rise starts on a real date; keep it ahead so the
+        // prices expected below do not depend on the day the tests run.
+        config.landing.pricing = {
+            ...config.landing.pricing,
+            next: { ...config.landing.pricing.next, from: '2999-01-01' },
+        };
     });
 
     afterAll(() => {
