@@ -228,9 +228,7 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
         });
 
         const rename = (agent, target) =>
-            agent
-                .patch(`/api/task/${target.uid}`)
-                .send({ name: 'Renamed' });
+            agent.patch(`/api/task/${target.uid}`).send({ name: 'Renamed' });
 
         const rowOnTask = () =>
             Permission.findOne({

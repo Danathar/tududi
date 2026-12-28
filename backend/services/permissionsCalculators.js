@@ -121,11 +121,7 @@ async function projectSubtreeChanges(
 ) {
     const descendants = await collectProjectDescendants(project.id);
     const { noteUids } = descendants;
-    const tasks = await tasksToChange(
-        action,
-        descendants.taskUids,
-        project.id
-    );
+    const tasks = await tasksToChange(action, descendants.taskUids, project.id);
 
     if (action.verb === 'share_grant') {
         pushUpsert(changes, {
