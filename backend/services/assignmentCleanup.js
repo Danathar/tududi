@@ -201,12 +201,13 @@ async function goalShareAbove(userId, topTask) {
 
 // A share row on a task can have replaced the one a share of a task further up,
 // or of the goal above them all, wrote, since there is one row per user and
-// task. Gives the row back to such a share, the task owner's first, else one by
-// someone `canOpen` says still holds the task, and says whether there was one.
-// Only the owner of a task or goal can share it directly, so that is who shared
-// it: the sharer on the row may be an area or goal owner whose share reached the
-// same row later. The row gets no more than the level that sharer holds on the
-// task.
+// task. Gives the row back to such a share and says whether there was one. It
+// has to be the task owner's or one by someone `canOpen` says still holds the
+// task. Only the owner of a task or goal can share it directly, so that is who
+// shared it: the sharer on the row may be an area or goal owner whose share
+// reached the same row later. A share gives no more than the level its sharer
+// holds on the task. An accepted share goes before a pending one, then the one
+// giving the most, then the task owner's.
 async function giveRowBackToShareAbove(row, task, canOpen) {
     const chain = await withParents(task);
     const top = chain[chain.length - 1];
@@ -230,20 +231,32 @@ async function giveRowBackToShareAbove(row, task, canOpen) {
             sharerId: top.user_id,
         })),
     ];
-    const found =
-        shares.find((s) => s.sharerId === task.user_id) ||
-        (await findAsync(shares, (s) => canOpen(s.sharerId)));
-    if (!found) return false;
-    const { share, sharerId } = found;
-    const held = await permissionsService.accessWithoutAssignment(
-        sharerId,
-        task.uid
-    );
-    await row.update({
-        access_level: permissionsService.levelPassedOn(
+    const usable = [];
+    for (const { share, sharerId } of shares) {
+        const byOwner = sharerId === task.user_id;
+        if (!byOwner && !(await canOpen(sharerId))) continue;
+        const held = await permissionsService.accessWithoutAssignment(
+            sharerId,
+            task.uid
+        );
+        const level = permissionsService.levelPassedOn(
             held,
             share.access_level
-        ),
+        );
+        usable.push({ share, sharerId, byOwner, level });
+    }
+    if (usable.length === 0) return false;
+    const isAccepted = (s) => s.share.status === 'accepted';
+    const isRw = (s) => s.level === permissionsService.ACCESS.RW;
+    usable.sort(
+        (a, b) =>
+            isAccepted(b) - isAccepted(a) ||
+            isRw(b) - isRw(a) ||
+            b.byOwner - a.byOwner
+    );
+    const [{ share, sharerId, level }] = usable;
+    await row.update({
+        access_level: level,
         status: share.status,
         granted_by_user_id: sharerId,
         source_action_id: share.source_action_id,

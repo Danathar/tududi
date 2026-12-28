@@ -386,6 +386,78 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             expect((await rowOnTask()).granted_by_user_id).toBe(owner.id);
         });
 
+        it('keeps the write access a member still gives when lowering (#922)', async () => {
+            const top = await Task.create({
+                name: 'Top',
+                user_id: owner.id,
+                project_id: shared.id,
+            });
+            await shareBothWithReadOnlyLast(
+                withUser(outsider),
+                async (above) => {
+                    await Task.update(
+                        { parent_task_id: top.id },
+                        { where: { id: above.id }, hooks: false }
+                    );
+                    await share(
+                        ownerAgent,
+                        'task',
+                        top.uid,
+                        withUser(outsider),
+                        'ro'
+                    );
+                }
+            );
+            const unrelated = await createTestUser({
+                email: `au_unrelated_${Date.now()}@test.com`,
+            });
+            await share(ownerAgent, 'project', shared.uid, withUser(unrelated));
+
+            await revoke(ownerAgent, 'project', shared.uid, {
+                target_user_id: unrelated.id,
+            });
+
+            expect((await rename(outsiderAgent, task)).status).toBe(200);
+            const row = await rowOnTask();
+            expect(row.granted_by_user_id).toBe(collab.id);
+            expect(row.access_level).toBe('rw');
+        });
+
+        it('does not go to a pending share over an accepted one (#922)', async () => {
+            const top = await Task.create({
+                name: 'Top',
+                user_id: owner.id,
+                project_id: shared.id,
+            });
+            await shareBothWithReadOnlyLast(
+                withUser(outsider),
+                async (above) => {
+                    await Task.update(
+                        { parent_task_id: top.id },
+                        { where: { id: above.id }, hooks: false }
+                    );
+                    await share(
+                        ownerAgent,
+                        'task',
+                        top.uid,
+                        withUser(outsider),
+                        'ro'
+                    );
+                }
+            );
+            // The collaborator's share gives more but was never accepted.
+            await Permission.update(
+                { status: 'pending' },
+                { where: { user_id: outsider.id, resource_uid: parent.uid } }
+            );
+
+            await unshareProject();
+
+            expect(await statusOf(outsiderAgent, task)).toBe(200);
+            expect((await rename(outsiderAgent, task)).status).toBe(403);
+            expect((await rowOnTask()).granted_by_user_id).toBe(owner.id);
+        });
+
         it('stays while the collaborator still has the project through a group', async () => {
             const group = await makeGroup(collab);
             await share(ownerAgent, 'project', shared.uid, {
