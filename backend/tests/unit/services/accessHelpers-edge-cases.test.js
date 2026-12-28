@@ -194,15 +194,16 @@ describe('applyPerms', () => {
             ],
         });
 
-        // A direct share stays direct when a container grant reaches it
+        // A direct share stays direct when a container grant reaches it, and
+        // keeps its own source
         expect(update).toHaveBeenCalledWith(
             expect.objectContaining({
                 status: 'pending',
                 propagation: 'direct',
-                source_action_id: 7,
             }),
             { transaction: tx }
         );
+        expect(update.mock.calls[0][0]).not.toHaveProperty('source_action_id');
     });
 });
 

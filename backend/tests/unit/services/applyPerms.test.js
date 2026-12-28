@@ -159,7 +159,7 @@ describe('applyPerms', () => {
             ['equal', 'inherited', 'rw', 'rw', ['rw', 'second', 2]],
             ['lower', 'direct', 'rw', 'ro', ['rw', 'first', 1]],
             ['higher', 'direct', 'ro', 'rw', ['rw', 'second', 2]],
-            ['equal', 'direct', 'rw', 'rw', ['rw', 'first', 2]],
+            ['equal', 'direct', 'rw', 'rw', ['rw', 'first', 1]],
         ])(
             'after a %s share over an %s row',
             async (_level, propagation, before, given, expected) => {
