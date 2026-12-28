@@ -21,6 +21,16 @@ Notable changes to tududi. Versions match the git tags and the
   nothing when one of the tags no longer exists. That tag was ignored, so items
   with only the other tags were shown.
 
+## 2.1.11
+
+### Security
+
+- Updated semver, postcss-selector-parser, css-select, htmlparser2 and
+  domutils, which are used only in development, to patched releases. Raised
+  the minimum versions of axios, hono, es-toolkit and unzipper to patched
+  releases that were already installed. Ported from upstream
+  chrisvel/tududi#2218.
+
 ## 2.1.10
 
 ### Fixed
