@@ -207,6 +207,8 @@ Tududi supports two transport modes for different deployment scenarios:
 
 Tududi exposes 65 MCP tools organized into 12 categories. All tools are scoped to the authenticated user — you can never access another user's data.
 
+`create_*`, `update_*`, `add_*` and `list_tasks` reject a parameter that is not in the tool's table. The other tools ignore it.
+
 ### Tasks Tools (12)
 
 #### `list_tasks`
@@ -217,7 +219,7 @@ List tasks with optional filtering by type, status, or project.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `type` | string | No | — | Filter: `today` (what the Today page shows: in progress, planned for today, due today, overdue), `upcoming` (due or deferred in the next 7 days), `completed`, `archived`, `all` |
-| `status` | string | No | — | Filter: `pending`, `in_progress`, `completed`, `archived` |
+| `status` | string | No | — | Filter: `not_started` (or `pending`), `in_progress`, `done` (or `completed`), `archived`, `waiting`, `cancelled`, `planned` |
 | `project_id` | number | No | — | Filter by project ID |
 | `blocked` | boolean | No | — | `true`: only tasks with an open blocker. `false`: only tasks without one |
 | `limit` | number | No | 50 | Maximum tasks to return |
@@ -265,9 +267,17 @@ Create a new task.
 | `note` | string | No | Task note (the same field REST calls `note`) |
 | `description` | string | No | Alias of `note`; `note` wins if both are sent |
 | `priority` | string | No | `none`, `low`, `medium`, or `high` (default: `medium`) |
-| `due_date` | string | No | ISO 8601 date |
+| `due_date` | string | No | Due date (`YYYY-MM-DD`), the whole day in your timezone |
+| `due_time` | string | No | Time of day (`HH:mm`, 24-hour, your timezone) for `due_date`; requires `due_date` |
+| `start_date` | string | No | Day work begins (`YYYY-MM-DD`, your timezone) |
+| `start_time` | string | No | Start time (`HH:mm`, 24-hour, your timezone); requires `start_date` |
+| `reminder_at` | string | No | ISO 8601 date/time to send a reminder notification |
+| `estimated_minutes` | number | No | Estimated duration, a whole number from 5 to 720 |
 | `defer_until` | string | No | ISO 8601 date/time; task is hidden from view until this point |
 | `project_id` | number | No | Assign to a project |
+| `project_uid` | string | No | Project UID, alternative to `project_id` |
+| `parent_task_id` | number/string | No | ID of the task to make this a subtask of (must be your own task) |
+| `goal_id` | number/string | No | Goal ID or UID to link the task to |
 | `area_id` | number | No | Assign directly to an area (tasks in a project take the project's area) |
 | `area_uid` | string | No | Area UID, alternative to `area_id` |
 | `assigned_to` | string | No | Person UID to assign the task to (from `list_people`) |
@@ -288,7 +298,8 @@ Create a new task.
     "name": "Review pull request #42",
     "description": "Check the MCP integration changes",
     "priority": "high",
-    "due_date": "2026-04-27T17:00:00Z",
+    "due_date": "2026-04-27",
+    "due_time": "17:00",
     "tags": ["code-review", "urgent"]
 }
 ```
@@ -318,14 +329,22 @@ Update an existing task.
 | `note` | string | No | New note (the same field REST calls `note`) |
 | `description` | string | No | Alias of `note`; `note` wins if both are sent |
 | `priority` | string | No | `none`, `low`, `medium`, `high` (none clears priority) |
-| `status` | string | No | `pending`, `in_progress`, `completed`, `archived` |
-| `due_date` | string | No | New due date (ISO 8601) |
+| `status` | string | No | `not_started` (or `pending`), `in_progress`, `done` (or `completed`), `archived`, `waiting`, `cancelled`, `planned` |
+| `due_date` | string | No | New due date (`YYYY-MM-DD`), the whole day in your timezone |
+| `due_time` | string | No | Time of day (`HH:mm`, 24-hour, your timezone) for the due date; `null` keeps the whole day |
+| `start_date` | string | No | Day work begins (`YYYY-MM-DD`, your timezone); `null` clears it |
+| `start_time` | string | No | Start time (`HH:mm`, 24-hour, your timezone); `null` keeps a whole-day start |
+| `reminder_at` | string | No | ISO 8601 date/time to send a reminder notification; `null` removes it |
+| `estimated_minutes` | number | No | Estimated duration, a whole number from 5 to 720 (`null` to clear) |
 | `defer_until` | string | No | New defer until date/time (ISO 8601); pass `null` or `""` to clear it |
 | `project_id` | number | No | Reassign to a project (`null` to remove) |
+| `project_uid` | string | No | Project UID, alternative to `project_id` |
+| `parent_task_id` | number/string | No | ID of the task to make this a subtask of (`null` to make it top-level) |
+| `goal_id` | number/string | No | Goal ID or UID to link the task to (`null` to unlink) |
 | `area_id` | number | No | Assign directly to an area (`null` to remove) |
 | `area_uid` | string | No | Area UID, alternative to `area_id` |
 | `assigned_to` | string | No | Person UID to assign the task to (`null` to unassign) |
-| `today` | boolean | No | Add to Today list |
+| `today` | boolean | No | `true` adds the task to today's plan, `false` takes it off |
 | `tags` | string[] | No | Array of tag names (replaces existing tags) |
 | `recurrence_type` | string | No | `none`, `daily`, `weekly`, `monthly`, `monthly_weekday`, or `monthly_last_day` |
 | `recurrence_interval` | number | No | Repeat every N days/weeks/months |
@@ -413,7 +432,7 @@ Add a subtask to a parent task.
 | `parent_id` | number/string | Yes | Parent task ID or UID |
 | `name` | string | Yes | Subtask name |
 | `priority` | string | No | `none`, `low`, `medium`, `high` (default: `medium`) |
-| `due_date` | string | No | ISO 8601 date |
+| `due_date` | string | No | Due date (`YYYY-MM-DD`), the whole day in your timezone |
 
 **Example:**
 
@@ -563,6 +582,10 @@ Create a new project. Refused for an account whose role does not allow creating 
 | `status` | string | No | `not_started`, `planned`, `in_progress`, `waiting`, `done`, `cancelled` |
 | `area_id` | number | No | Parent area ID |
 | `due_date_at` | string | No | Due date (ISO 8601) |
+| `color` | string | No | Hex color (e.g. `#ff6b6b`) |
+| `start_date` | string | No | Day the project begins (`YYYY-MM-DD`, your timezone) |
+| `start_time` | string | No | Start time (`HH:mm`, 24-hour, your timezone), used with `start_date` |
+| `image_url` | string | No | Cover image URL (upload with `POST /api/upload/project-image` first) |
 | `tags` | string[] | No | Array of tag names |
 | `goal_id` | number | No | Goal ID to link the project to (must be your own goal) |
 | `goal_uid` | string | No | Goal UID, as an alternative to `goal_id` |
@@ -584,6 +607,12 @@ Update an existing project.
 | `priority` | number | No | New priority |
 | `status` | string | No | New status |
 | `area_id` | number | No | New area ID (owner only) |
+| `due_date_at` | string | No | New due date (ISO 8601); `null` or empty string removes it |
+| `color` | string | No | New hex color; `null` or empty string removes it |
+| `tags` | string[] | No | Array of tag names (replaces existing tags) |
+| `start_date` | string | No | Day the project begins (`YYYY-MM-DD`, your timezone); `null` clears it |
+| `start_time` | string | No | Start time (`HH:mm`, 24-hour, your timezone); `null` keeps a whole-day start |
+| `image_url` | string | No | Cover image URL (upload with `POST /api/upload/project-image` first); empty string removes it |
 | `pinned` | boolean | No | Pin to sidebar |
 | `goal_id` | number | No | Link to a goal you own; `null` unlinks (owner only) |
 | `goal_uid` | string | No | Goal UID, as an alternative to `goal_id`; `null` or empty unlinks |
@@ -632,36 +661,36 @@ Add an item to the inbox.
 
 #### `get_inbox_item`
 
-Get a single inbox item by ID.
+Get a single inbox item by UID.
 
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | number | Yes | Inbox item ID |
+| `uid` | string | Yes | Inbox item UID |
 
 ---
 
 #### `update_inbox_item`
 
-Update an existing inbox item.
+Update an inbox item's content or status.
 
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | number | Yes | Inbox item ID |
+| `uid` | string | Yes | Inbox item UID |
 | `content` | string | No | New content |
+| `status` | string | No | New status (e.g. `added`, `processed`, `deleted`) |
 
 ---
 
 #### `process_inbox_item`
 
-Convert an inbox item into a task, note, or project.
+Mark an inbox item as processed. It does not convert the item: create the task, note or project with its own tool.
 
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | number | Yes | Inbox item ID |
-| `type` | string | Yes | `task`, `note`, or `project` |
+| `uid` | string | Yes | Inbox item UID |
 
 ---
 
@@ -672,7 +701,7 @@ Delete an inbox item.
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | number | Yes | Inbox item ID |
+| `uid` | string | Yes | Inbox item UID |
 
 ---
 
@@ -714,6 +743,7 @@ Create a new smart view (saved search).
 | `is_pinned` | boolean | No | Pin to sidebar (default: false) |
 | `priority` | string | No | Priority filter: `low`, `medium`, `high` |
 | `due` | string | No | Due date filter: `today`, `tomorrow`, `this_week`, `next_week`, `next_month`. `this_week` matches `next_week`: today through the end of the seventh day |
+| `task_status` | string | No | Task status filter: `not_started`, `planned`, `in_progress`, `waiting`, `done`, `cancelled`, `archived` |
 | `tags` | string[] | No | Tag filters |
 
 **Example:**
@@ -744,6 +774,7 @@ Update an existing smart view.
 | `is_pinned` | boolean | No | Pin or unpin from sidebar |
 | `priority` | string | No | New priority filter |
 | `due` | string | No | New due date filter: `today`, `tomorrow`, `this_week`, `next_week`, `next_month` |
+| `task_status` | string | No | New task status filter: `not_started`, `planned`, `in_progress`, `waiting`, `done`, `cancelled`, `archived` |
 | `tags` | string[] | No | New tag filters |
 
 ---
@@ -902,7 +933,13 @@ Delete an area. Projects are orphaned, not deleted.
 
 #### `list_notes`
 
-List notes with optional filtering. No required parameters.
+List notes with optional filtering.
+
+**Parameters:**
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `tag` | string | No | Filter by tag name |
+| `order_by` | string | No | `title`, `created_at` or `updated_at`, optionally followed by `:asc` or `:desc` (default: `title:asc`) |
 
 ---
 
@@ -926,7 +963,8 @@ Create a new note.
 |-----------|------|----------|-------------|
 | `title` | string | Yes | Note title |
 | `content` | string | No | Note body (Markdown supported) |
-| `project_id` | number | No | Link to a project |
+| `project_uid` | string | No | UID of a project to attach the note to |
+| `color` | string | No | Hex color |
 | `tags` | string[] | No | Array of tag names |
 
 ---
@@ -941,6 +979,9 @@ Update an existing note.
 | `uid` | string | Yes | Note UID |
 | `title` | string | No | New title |
 | `content` | string | No | New content |
+| `project_uid` | string | No | UID of a project to attach (empty string to detach) |
+| `color` | string | No | New hex color |
+| `tags` | string[] | No | Array of tag names (replaces existing tags) |
 
 ---
 
@@ -965,12 +1006,13 @@ List all tags. No parameters.
 
 #### `get_tag`
 
-Get a specific tag by ID.
+Get a specific tag by UID or name. Pass at least one of the two; `uid` wins if both are sent.
 
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | number | Yes | Tag ID |
+| `uid` | string | No | Tag UID |
+| `name` | string | No | Tag name |
 
 ---
 
@@ -992,7 +1034,7 @@ Rename a tag.
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | number | Yes | Tag ID |
+| `uid` | string | Yes | Tag UID or current name |
 | `name` | string | Yes | New tag name |
 
 ---
@@ -1004,7 +1046,7 @@ Delete a tag. Removes it from all entities.
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | number | Yes | Tag ID |
+| `uid` | string | Yes | Tag UID or name |
 
 ---
 
@@ -1042,6 +1084,8 @@ Create a new habit.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `name` | string | Yes | Habit name |
+| `note` | string | No | Description or notes |
+| `priority` | string | No | `low`, `medium` or `high` |
 | `habit_polarity` | string | No | `build` (default) or `quit` |
 | `habit_frequency_period` | string | No | `daily`, `weekly`, `monthly` or `interval` |
 | `habit_target_count` | number | No | Check-ins needed per period |
@@ -1051,6 +1095,7 @@ Create a new habit.
 | `habit_interval_days` | number | No | Length of an `interval` period in days |
 | `habit_time_of_day` | string | No | `morning`, `afternoon` or `evening` |
 | `habit_reminder_time` | string | No | Reminder time `HH:MM` in the user's timezone |
+| `habit_color` | string | No | Accent color as a hex value, e.g. `#1d4ed8` |
 
 ---
 
@@ -1064,6 +1109,18 @@ Update a habit, or archive / restore it. Accepts the same settings as `create_ha
 | `uid` | string | Yes | Habit UID |
 | `name` | string | No | New name |
 | `archived` | boolean | No | `true` archives (keeps history), `false` restores |
+| `note` | string | No | Description or notes |
+| `priority` | string | No | `low`, `medium` or `high` |
+| `habit_polarity` | string | No | `build` or `quit` |
+| `habit_frequency_period` | string | No | `daily`, `weekly`, `monthly` or `interval` |
+| `habit_target_count` | number | No | Check-ins needed per period |
+| `habit_target_value` | number | No | Makes the habit measurable: amount needed per period (`null` for a simple count) |
+| `habit_unit` | string | No | Unit for a measurable habit, e.g. `pages` |
+| `habit_schedule_days` | number[] | No | Daily habits only: weekdays it is due, 0 = Sunday (`null` for every day) |
+| `habit_interval_days` | number | No | Length of an `interval` period in days |
+| `habit_time_of_day` | string | No | `morning`, `afternoon` or `evening` |
+| `habit_reminder_time` | string | No | Reminder time `HH:MM` in the user's timezone |
+| `habit_color` | string | No | Accent color as a hex value, e.g. `#1d4ed8` |
 
 ---
 
@@ -1141,7 +1198,7 @@ List people (contacts) with optional filtering.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `archived` | boolean | No | `false` | Include archived contacts |
-| `relationship_type` | string | No | — | Filter by type: `colleague`, `friend`, `family`, `other` |
+| `relationship_type` | string | No | — | Filter by type: `family`, `work`, `friend`, `other` |
 | `sort` | string | No | `name` | Sort order: `name` or `created_at` |
 
 **Returns:** Contact objects with name, email, phone, relationship type, notes, and color.
@@ -1169,7 +1226,7 @@ Create a new person/contact. Refused for an account whose role does not allow ad
 | `name` | string | Yes | Full name |
 | `email` | string | No | Email address |
 | `phone` | string | No | Phone number |
-| `relationship_type` | string | No | `colleague`, `friend`, `family`, `other` (default: `other`) |
+| `relationship_type` | string | No | `family`, `work`, `friend`, `other` (default: `other`) |
 | `notes` | string | No | Free-text notes |
 | `color` | string | No | Hex color (e.g. `#4f9ef8`) |
 
@@ -1179,7 +1236,7 @@ Create a new person/contact. Refused for an account whose role does not allow ad
 {
     "name": "Alice Smith",
     "email": "alice@example.com",
-    "relationship_type": "colleague",
+    "relationship_type": "work",
     "color": "#4f9ef8"
 }
 ```
@@ -1197,7 +1254,7 @@ Update an existing person/contact.
 | `name` | string | No | New name |
 | `email` | string | No | New email |
 | `phone` | string | No | New phone |
-| `relationship_type` | string | No | New relationship type |
+| `relationship_type` | string | No | New relationship type: `family`, `work`, `friend` or `other` |
 | `notes` | string | No | New notes |
 | `color` | string | No | New hex color or empty string to remove |
 | `archived` | boolean | No | Archive or unarchive |
