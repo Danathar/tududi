@@ -5,18 +5,22 @@ const { Op, QueryTypes } = require('sequelize');
 
 class SearchRepository {
     /**
-     * Find tag IDs by names for a user.
+     * Find tag IDs by names for a user. Results must carry every requested
+     * tag, so a name that is not one of the user's tags matches nothing.
      */
     async findTagIdsByNames(userId, tagNames) {
-        if (tagNames.length === 0) return [];
+        const wanted = new Set(tagNames.filter(Boolean));
+        if (wanted.size === 0) return [];
 
         const tags = await Tag.findAll({
             where: {
                 user_id: userId,
-                name: { [Op.in]: tagNames },
+                name: { [Op.in]: [...wanted] },
             },
-            attributes: ['id'],
+            attributes: ['id', 'name'],
         });
+        tags.forEach((tag) => wanted.delete(tag.name));
+        if (wanted.size > 0) return [];
         return tags.map((tag) => tag.id);
     }
 
