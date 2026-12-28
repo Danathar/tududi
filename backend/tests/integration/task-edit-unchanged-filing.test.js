@@ -121,6 +121,21 @@ describe('Saving a task without moving it (#945)', () => {
         expect(task.status).toBe(1);
     });
 
+    it('keeps the area when a searched task is sent back', async () => {
+        const search = await memberAgent
+            .get('/api/search')
+            .query({ q: task.name, filters: 'Task' });
+        expect(search.status).toBe(200);
+        const found = search.body.results.find((r) => r.uid === task.uid);
+        expect(found.area_uid).toBe(filed.area.uid);
+
+        const res = await patch({ ...found, status: 1 });
+
+        expect(res.status).toBe(200);
+        await expectUnmoved();
+        expect(task.status).toBe(1);
+    });
+
     it('takes a moved subtask out from under its stored parent', async () => {
         const viewer = await createTestUser({
             email: `viewer_${Date.now()}@example.com`,
