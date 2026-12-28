@@ -25,6 +25,9 @@ Notable changes to tududi. Versions match the git tags and the
 - Saving someone else's task that you have edit rights on keeps the owner's
   tags. They were replaced by copies in your own tag list, including when you
   only changed the status. AI assistants connected over MCP had the same fault.
+- When you remove someone from a project, a person they gave edit rights on
+  your task no longer keeps those rights because someone else shared it with
+  them as view only. They keep view access.
 - Completing the last occurrence of a repeating task counts it once in the
   completed today list and in the weekly completion numbers, not twice.
 - The next dates listed on a task that repeats monthly now start from its due

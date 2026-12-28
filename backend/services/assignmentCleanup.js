@@ -201,8 +201,10 @@ async function goalShareAbove(userId, topTask) {
 
 // A share row on a task can have replaced the one a share of a task further up,
 // or of the goal above them all, wrote, since there is one row per user and
-// task. Gives the row back to such a share, the task owner's first, else one by
-// someone `canOpen` says still holds the task, and says whether there was one.
+// task. Gives the row back to such a share by the task owner or by someone
+// `canOpen` says still holds the task, and says whether there was one. An
+// accepted share goes first, then one that gives write access by someone who has
+// it without a share of the task, then the task owner's.
 // Only the owner of a task or goal can share it directly, so that is who shared
 // it: the sharer on the row may be an area or goal owner whose share reached the
 // same row later.
@@ -229,19 +231,42 @@ async function giveRowBackToShareAbove(row, task, canOpen) {
             sharerId: top.user_id,
         })),
     ];
-    const found =
-        shares.find((s) => s.sharerId === task.user_id) ||
-        (await findAsync(shares, (s) => canOpen(s.sharerId)));
-    if (!found) return false;
-    const { share, sharerId } = found;
+    const { RW } = permissionsService.ACCESS;
+    let best = null;
+    for (const { share, sharerId } of shares) {
+        const byOwner = sharerId === task.user_id;
+        if (!byOwner && !(await canOpen(sharerId))) continue;
+        const level = levelGivenBy(share, sharerId);
+        const writes =
+            level === RW &&
+            (byOwner ||
+                (await permissionsService.taskAccessWithoutShares(
+                    sharerId,
+                    task.uid
+                )) === RW);
+        const rank =
+            (share.status === 'accepted' ? 4 : 0) +
+            (writes ? 2 : 0) +
+            (byOwner ? 1 : 0);
+        if (!best || rank > best.rank) best = { share, sharerId, level, rank };
+    }
+    if (!best) return false;
+    const { share, sharerId, level } = best;
     await row.update({
-        access_level: share.access_level,
+        access_level: level,
         status: share.status,
         granted_by_user_id: sharerId,
         source_action_id: share.source_action_id,
     });
     return true;
 }
+
+// The level the owner of an item gave with a direct share of it. A share further
+// up can have raised the row, which then names that sharer (see applyPerms).
+const levelGivenBy = (share, ownerId) =>
+    share.granted_by_user_id === ownerId
+        ? share.access_level
+        : permissionsService.ACCESS.RO;
 
 async function findAsync(items, matches) {
     for (const item of items) {
@@ -255,6 +280,7 @@ const holderAndSharer = (row) => `${row.user_id}:${row.granted_by_user_id}`;
 // Removes the passed-on rows on one task that no longer lead back to someone
 // with access of their own. Two people can hold rows granted by each other, so
 // a sharer's own row is not enough: it has to be traced to its source too.
+// A direct row that such a person raised goes back to what the owner gave.
 async function dropUnbackedRows(task, rows, projectShares) {
     // Shared by the owner, on its own or along with the project.
     const isBacked = (row) =>
@@ -262,7 +288,13 @@ async function dropUnbackedRows(task, rows, projectShares) {
         row.granted_by_user_id === task.user_id ||
         projectShares.has(holderAndSharer(row));
     let open = rows.filter((row) => !isBacked(row));
-    if (open.length === 0) return;
+    const raised = rows.filter(
+        (row) =>
+            row.propagation === 'direct' &&
+            row.granted_by_user_id !== task.user_id &&
+            !projectShares.has(holderAndSharer(row))
+    );
+    if (open.length === 0 && raised.length === 0) return;
 
     const holders = new Set();
     const addHolder = (row) => {
@@ -300,6 +332,13 @@ async function dropUnbackedRows(task, rows, projectShares) {
         open = open.filter((row) => row !== backed);
     }
     for (const row of open) await row.destroy();
+    for (const row of raised) {
+        if (await canOpen(row.granted_by_user_id)) continue;
+        await row.update({
+            access_level: levelGivenBy(row, task.user_id),
+            granted_by_user_id: task.user_id,
+        });
+    }
 }
 
 // Who holds a share of the project, and from whom.
@@ -363,8 +402,8 @@ async function passedOnTasksThatLeft(userId, project, tasks) {
 // wrote on the tasks, once nobody who can still open the task stands
 // behind them. Every such row is checked, not only those the user who lost the
 // project granted, since a later share by someone else replaces the sharer.
-// Only the owner of a task can share it directly, so direct rows are left
-// alone.
+// Only the owner of a task can share it directly, so direct rows stay, at the
+// level the owner gave.
 async function dropOnwardShares(tasks, projectShares = new Set()) {
     const rowsByUid = new Map(tasks.map((t) => [t.uid, []]));
     for (const Model of [Permission, GroupPermission]) {

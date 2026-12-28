@@ -6,6 +6,31 @@ function maxAccess(a, b) {
     return 'none';
 }
 
+// The row holds the highest level anyone shared, so it names whoever gave that
+// level: naming someone who shared less would keep the level alive after the
+// one who gave it is gone. On an equal level the latest sharer is named, except
+// that a direct row keeps its sharer when a share further up reaches it. A
+// direct write row naming someone else than the item's owner therefore means
+// the owner shared it read only (see assignmentCleanup).
+function nextSharer(existing, u) {
+    const latest = {
+        granted_by_user_id: u.grantedByUserId,
+        source_action_id: u.sourceActionId || existing.source_action_id || null,
+    };
+    if (existing.granted_by_user_id === u.grantedByUserId) return latest;
+    if (maxAccess(existing.access_level, u.accessLevel) !== u.accessLevel) {
+        return {};
+    }
+    if (
+        existing.access_level === u.accessLevel &&
+        existing.propagation === 'direct' &&
+        u.propagation === 'inherited'
+    ) {
+        return { source_action_id: latest.source_action_id };
+    }
+    return latest;
+}
+
 async function applyPerms(tx, changes) {
     const { Permission } = require('../models');
     const upserts = changes.upserts || [];
@@ -42,9 +67,7 @@ async function applyPerms(tx, changes) {
                         existing.propagation === 'direct'
                             ? 'direct'
                             : u.propagation || existing.propagation,
-                    granted_by_user_id: u.grantedByUserId,
-                    source_action_id:
-                        u.sourceActionId || existing.source_action_id || null,
+                    ...nextSharer(existing, u),
                     status: nextStatus,
                 },
                 { transaction: tx }

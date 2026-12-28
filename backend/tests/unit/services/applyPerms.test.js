@@ -119,6 +119,69 @@ describe('applyPerms', () => {
         expect(perm.access_level).toBe('rw');
     });
 
+    describe('the sharer named on a row two people shared', () => {
+        const upsertOver = async (existing, upsert) => {
+            const key = { resource_type: 'task', resource_uid: 'task-two' };
+            await Permission.create({
+                user_id: target.id,
+                ...key,
+                propagation: 'inherited',
+                granted_by_user_id: owner.id,
+                source_action_id: 1,
+                ...existing,
+            });
+            await sequelize.transaction((tx) =>
+                applyPerms(tx, {
+                    upserts: [
+                        {
+                            userId: target.id,
+                            resourceType: key.resource_type,
+                            resourceUid: key.resource_uid,
+                            propagation: 'inherited',
+                            grantedByUserId: target.id,
+                            sourceActionId: 2,
+                            ...upsert,
+                        },
+                    ],
+                })
+            );
+            const row = await Permission.findOne({ where: key });
+            return [
+                row.access_level,
+                row.granted_by_user_id === owner.id ? 'first' : 'second',
+                row.source_action_id,
+            ];
+        };
+
+        it.each([
+            ['lower', 'inherited', 'rw', 'ro', ['rw', 'first', 1]],
+            ['higher', 'inherited', 'ro', 'rw', ['rw', 'second', 2]],
+            ['equal', 'inherited', 'rw', 'rw', ['rw', 'second', 2]],
+            ['lower', 'direct', 'rw', 'ro', ['rw', 'first', 1]],
+            ['higher', 'direct', 'ro', 'rw', ['rw', 'second', 2]],
+            ['equal', 'direct', 'rw', 'rw', ['rw', 'first', 2]],
+        ])(
+            'after a %s share over an %s row',
+            async (_level, propagation, before, given, expected) => {
+                expect(
+                    await upsertOver(
+                        { access_level: before, propagation },
+                        { accessLevel: given }
+                    )
+                ).toEqual(expected);
+            }
+        );
+
+        it('names the owner when they share an item directly at the same level', async () => {
+            expect(
+                await upsertOver(
+                    { access_level: 'rw' },
+                    { accessLevel: 'rw', propagation: 'direct' }
+                )
+            ).toEqual(['rw', 'second', 2]);
+        });
+    });
+
     it('should delete a permission', async () => {
         await Permission.create({
             user_id: target.id,
