@@ -144,7 +144,10 @@ class GoalsService {
             data;
         const updates = {};
         if (title !== undefined) updates.title = validateTitle(title);
-        if (area_id !== undefined) {
+        // Keeping the area the goal already has is always allowed, as for a
+        // project: the edit form sends it back even when the caller cannot
+        // use that area.
+        if (area_id !== undefined && `${area_id}` !== `${goal.area_id}`) {
             updates.area_id = await this.resolveAreaId(userId, area_id);
         }
         if (why !== undefined) updates.why = why;
