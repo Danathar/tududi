@@ -464,6 +464,136 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             expect(row.access_level).toBe('rw');
         });
 
+        it('is lowered when the sharer named last chose read only (#922)', async () => {
+            await share(ownerAgent, 'project', shared.uid, withUser(fourth));
+            const above = await Task.create({
+                name: 'Above',
+                user_id: fourth.id,
+                project_id: shared.id,
+            });
+            await nest(parent, above);
+            await share(collabAgent, 'task', parent.uid, withUser(outsider));
+            await share(
+                fourthAgent,
+                'task',
+                above.uid,
+                withUser(outsider),
+                'ro'
+            );
+            expect((await rename(outsiderAgent, task)).status).toBe(200);
+
+            await unshareProject();
+
+            expect(await statusOf(outsiderAgent, task)).toBe(200);
+            expect((await rename(outsiderAgent, task)).status).toBe(403);
+        });
+
+        it.each([
+            ['recipient', () => outsider.id],
+            ['sharer', (sharer) => sharer.id],
+        ])(
+            'keeps what a sharer gives when the %s’s row is read first (#922)',
+            async (_whose, readFirst) => {
+                await share(
+                    ownerAgent,
+                    'project',
+                    shared.uid,
+                    withUser(fourth),
+                    'ro'
+                );
+                const fifth = await createTestUser({
+                    email: `au_fifth_${Date.now()}@test.com`,
+                });
+                const fifthAgent = await login(fifth);
+                const top = await Task.create({
+                    name: 'Top',
+                    user_id: owner.id,
+                    project_id: shared.id,
+                });
+                const above = await Task.create({
+                    name: 'Above',
+                    user_id: fourth.id,
+                    project_id: shared.id,
+                    parent_task_id: top.id,
+                });
+                const fifths = await Task.create({
+                    name: 'Fifths',
+                    user_id: fifth.id,
+                    project_id: shared.id,
+                    parent_task_id: above.id,
+                });
+                await nest(parent, fifths);
+                await share(
+                    ownerAgent,
+                    'task',
+                    top.uid,
+                    withUser(outsider),
+                    'ro'
+                );
+                // The sharer also reads the task through the owner's group share,
+                // so either row can be checked first.
+                await share(
+                    ownerAgent,
+                    'task',
+                    top.uid,
+                    { target_group_uid: (await makeGroup(fifth)).uid },
+                    'ro'
+                );
+                await share(ownerAgent, 'task', top.uid, withUser(fifth));
+                await acceptAllInvitations(fifthAgent);
+                await share(collabAgent, 'task', parent.uid, withUser(fifth));
+                // The sharer passes it on with a project of theirs, which no
+                // hand-over to a share of a task can find again.
+                const theirs = await Project.create({
+                    name: 'Theirs',
+                    user_id: fifth.id,
+                });
+                await Task.update(
+                    { project_id: theirs.id },
+                    { where: { id: fifths.id }, hooks: false }
+                );
+                await share(
+                    fifthAgent,
+                    'project',
+                    theirs.uid,
+                    withUser(outsider)
+                );
+                await share(fourthAgent, 'task', above.uid, withUser(fifth));
+                const before = await rowOnTask();
+
+                // The rows come back in no set order, so put one of them first.
+                const findAll = Permission.findAll.bind(Permission);
+                const first = readFirst(fifth);
+                const spy = jest
+                    .spyOn(Permission, 'findAll')
+                    .mockImplementation(async (options) => {
+                        const found = await findAll(options);
+                        // findOne comes through here too, with a single row.
+                        if (!Array.isArray(found)) return found;
+                        return found.sort(
+                            (a, b) =>
+                                (b.user_id === first) - (a.user_id === first)
+                        );
+                    });
+                try {
+                    await unshareProject();
+                } finally {
+                    spy.mockRestore();
+                }
+
+                expect(await renameBy(fifthAgent)).toBe(200);
+                expect(await renameBy(outsiderAgent)).toBe(200);
+                // The clean-up ran: the sharer's own row went to the owner.
+                const own = await Permission.findOne({
+                    where: { user_id: fifth.id, resource_uid: task.uid },
+                });
+                expect(own.granted_by_user_id).toBe(owner.id);
+                const row = await rowOnTask();
+                expect(row.granted_by_user_id).toBe(fifth.id);
+                expect(row.source_action_id).toBe(before.source_action_id);
+            }
+        );
+
         it('stays accepted when the only other share is unanswered (#922)', async () => {
             await unshareProject();
             await share(

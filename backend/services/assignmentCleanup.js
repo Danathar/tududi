@@ -310,17 +310,83 @@ async function writesWithout(unproven, userId, task) {
     return false;
 }
 
+// Whether the sharer named on a person's row now only shares the task with them
+// read only. The row keeps the highest level anyone shared, so its write access
+// can be left from an earlier sharer. False when no share by the named sharer is
+// found, or when someone else's project share still gives write access, which
+// giveRowBackToShareAbove would not find.
+async function isSharedReadOnly(row, task) {
+    if (!(row instanceof Permission)) return false;
+    const { RW } = permissionsService.ACCESS;
+    const sharerId = row.granted_by_user_id;
+    const chain = await withParents(task);
+    const top = chain[chain.length - 1];
+    const ownUids = chain
+        .slice(1)
+        .filter((t) => t.user_id === sharerId)
+        .map((t) => t.uid);
+    const shares = await Permission.findAll({
+        where: {
+            user_id: row.user_id,
+            resource_type: 'task',
+            resource_uid: { [Op.in]: ownUids },
+            propagation: 'direct',
+        },
+    });
+    if (top.user_id === sharerId) {
+        shares.push(...(await goalShareAbove(row.user_id, top)));
+    }
+
+    const filed = await Task.findAll({
+        where: { id: { [Op.in]: chain.map((t) => t.id) } },
+        attributes: ['project_id'],
+        raw: true,
+    });
+    const projects = await Project.findAll({
+        where: {
+            id: { [Op.in]: filed.map((t) => t.project_id).filter(Boolean) },
+        },
+        attributes: ['uid'],
+        raw: true,
+    });
+    const projectShares = await Permission.findAll({
+        where: {
+            user_id: row.user_id,
+            resource_type: 'project',
+            resource_uid: { [Op.in]: projects.map((p) => p.uid) },
+        },
+    });
+    for (const share of projectShares) {
+        if (share.granted_by_user_id === sharerId) {
+            shares.push(share);
+        } else if (
+            share.access_level === RW &&
+            (await permissionsService.accessWithoutAssignment(
+                share.granted_by_user_id,
+                task.uid
+            )) === RW
+        ) {
+            return false;
+        }
+    }
+    return shares.length > 0 && shares.every((s) => s.access_level !== RW);
+}
+
 // The write rows among `rows`, all on one task, that do not lead back to anyone
 // who writes to it without them. Two people can name each other as sharer, so
-// writers are traced outwards from those who need none of these rows.
-async function unprovenWriteRows(task, rows) {
+// writers are traced outwards from those who need none of these rows. A row in
+// `readOnly` is never traced: its named sharer does not give write access.
+async function unprovenWriteRows(task, rows, readOnly) {
     let unproven = rows.filter(
         (row) => row.access_level === permissionsService.ACCESS.RW
     );
     let proven;
     do {
-        proven = await findAsync(unproven, (row) =>
-            writesWithout(unproven, row.granted_by_user_id, task)
+        proven = await findAsync(
+            unproven,
+            async (row) =>
+                !readOnly.has(row) &&
+                (await writesWithout(unproven, row.granted_by_user_id, task))
         );
         unproven = unproven.filter((row) => row !== proven);
     } while (proven);
@@ -328,39 +394,55 @@ async function unprovenWriteRows(task, rows) {
 }
 
 // A row keeps the highest level anyone shared but names only the latest sharer,
-// so the one left behind it may hold less than the row gives. Such rows are
-// lowered to read only first, so that none of them counts for another. A share
-// further up then takes a row over, at the level it gives; without one the row
-// stays read only. A row already accepted is not traded for an unanswered
-// share, which would close the task to its holder. A row goes back to read
-// write if its sharer turns out to hold that once another row is handed over.
-// One already handed to a share above is bound by the level of that share too,
-// so it is only ever handed over again, not raised to what its new sharer holds.
+// so the one left behind it may hold or give less than the row does. Such rows
+// are lowered to read only first, so that none of them counts for another. A
+// share further up then takes a row over, at the level it gives; without one the
+// row stays read only. A row already accepted is not traded for an unanswered
+// share, which would close the task to its holder. A row goes back to read write
+// and to the sharer it named before if that one turns out to hold write access
+// once another row is handed over, unless that would accept an unanswered share.
+// It is never raised to what a sharer it was handed to holds, since it is bound
+// by the level of that share too.
 async function capRowsOfTask(task, canOpen, rows) {
     const { RO, RW } = permissionsService.ACCESS;
-    let lowered = await unprovenWriteRows(task, rows);
-    for (const row of lowered) await row.update({ access_level: RO });
+    const readOnly = new Set();
+    for (const row of rows) {
+        if (row.access_level === RW && (await isSharedReadOnly(row, task))) {
+            readOnly.add(row);
+        }
+    }
+    let lowered = await unprovenWriteRows(task, rows, readOnly);
+    const before = new Map();
+    for (const row of lowered) {
+        before.set(row, {
+            granted_by_user_id: row.granted_by_user_id,
+            // Group rows have no source action.
+            ...(row instanceof Permission && {
+                source_action_id: row.source_action_id,
+            }),
+            status: row.status,
+        });
+        await row.update({ access_level: RO });
+    }
 
-    const handedOver = new Set();
     let raised = lowered.length > 0;
     while (raised) {
         raised = false;
         for (const row of lowered) {
-            const held =
-                !handedOver.has(row) &&
+            const original = before.get(row);
+            const restorable =
+                !readOnly.has(row) &&
+                row.status === original.status &&
                 (await permissionsService.accessWithoutAssignment(
-                    row.granted_by_user_id,
+                    original.granted_by_user_id,
                     task.uid
-                ));
-            if (held === RW) {
-                await row.update({ access_level: RW });
-            } else if (
-                row instanceof Permission &&
-                (await giveRowBackToShareAbove(row, task, canOpen, {
+                )) === RW;
+            if (restorable) {
+                await row.update({ ...original, access_level: RW });
+            } else if (row instanceof Permission) {
+                await giveRowBackToShareAbove(row, task, canOpen, {
                     acceptedOnly: row.status === 'accepted',
-                }))
-            ) {
-                handedOver.add(row);
+                });
             }
             if (row.access_level === RW) raised = true;
         }
