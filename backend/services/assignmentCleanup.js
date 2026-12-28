@@ -25,7 +25,8 @@ const { logError } = require('./logService');
 // tasks. The project owner gets one notification per project and user.
 //
 // The same people may have passed the project's tasks on, by sharing a task of
-// their own that had them as subtasks. That access ends with theirs.
+// their own that had them as subtasks. That access ends with theirs, also on
+// tasks that had left the project by then.
 
 const TASK_ATTRIBUTES = [
     'id',
@@ -61,13 +62,12 @@ async function projectUidsUnder(resourceType, resourceUid) {
     return projects.map((p) => p.uid);
 }
 
-// Every task in the project, subtasks included (they don't always carry
-// their own project_id).
-async function projectTasks(projectId) {
+// The tasks that match, with every subtask under them.
+async function tasksWithSubtasks(where) {
     const tasks = [];
     const seen = new Set();
     let level = await Task.findAll({
-        where: { project_id: projectId },
+        where,
         attributes: TASK_ATTRIBUTES,
         raw: true,
     });
@@ -84,6 +84,11 @@ async function projectTasks(projectId) {
     }
     return tasks;
 }
+
+// Every task in the project, subtasks included (they don't always carry
+// their own project_id).
+const projectTasks = (projectId) =>
+    tasksWithSubtasks({ project_id: projectId });
 
 // The task uids shared with the user on their own (not through the project),
 // which keep the task and its subtasks theirs.
@@ -297,20 +302,72 @@ async function dropUnbackedRows(task, rows, projectShares) {
     for (const row of open) await row.destroy();
 }
 
+// Who holds a share of the project, and from whom.
+async function sharesOfProject(project) {
+    const shares = new Set();
+    for (const Model of [Permission, GroupPermission]) {
+        const rows = await Model.findAll({
+            where: { resource_type: 'project', resource_uid: project.uid },
+        });
+        rows.forEach((row) => shares.add(holderAndSharer(row)));
+    }
+    return shares;
+}
+
+// Tasks outside the project that the user may have passed on: ones that were in
+// it before, by themselves or under a task that was, as their history says, and
+// other people's tasks with a row the user granted. Both are needed: a later
+// share by someone else replaces the sharer on a row, and a task can be put
+// under another parent after that one left the project.
+async function passedOnTasksThatLeft(userId, project, tasks) {
+    const moves = await TaskEvent.findAll({
+        where: {
+            event_type: 'project_id_changed',
+            old_value: JSON.stringify({ project_id: project.id }),
+        },
+        attributes: ['task_id'],
+        raw: true,
+    });
+    const moved = await tasksWithSubtasks({
+        id: { [Op.in]: moves.map((move) => move.task_id) },
+    });
+
+    const grantedUids = [];
+    for (const Model of [Permission, GroupPermission]) {
+        const rows = await Model.findAll({
+            where: {
+                granted_by_user_id: userId,
+                resource_type: 'task',
+                propagation: 'inherited',
+            },
+            attributes: ['resource_uid'],
+            raw: true,
+        });
+        grantedUids.push(...rows.map((row) => row.resource_uid));
+    }
+    const granted = await Task.findAll({
+        where: {
+            uid: { [Op.in]: grantedUids },
+            user_id: { [Op.ne]: userId },
+        },
+        attributes: TASK_ATTRIBUTES,
+        raw: true,
+    });
+
+    const left = new Map([...moved, ...granted].map((t) => [t.id, t]));
+    tasks.forEach((t) => left.delete(t.id));
+    return Array.from(left.values());
+}
+
 // Takes back what was passed on: rows a share by someone else than the owner
-// wrote on the project's tasks, once nobody who can still open the task stands
+// wrote on the tasks, once nobody who can still open the task stands
 // behind them. Every such row is checked, not only those the user who lost the
 // project granted, since a later share by someone else replaces the sharer.
 // Only the owner of a task can share it directly, so direct rows are left
 // alone.
-async function dropOnwardShares(project, tasks) {
-    const projectShares = new Set();
+async function dropOnwardShares(tasks, projectShares = new Set()) {
     const rowsByUid = new Map(tasks.map((t) => [t.uid, []]));
     for (const Model of [Permission, GroupPermission]) {
-        const onProject = await Model.findAll({
-            where: { resource_type: 'project', resource_uid: project.uid },
-        });
-        onProject.forEach((row) => projectShares.add(holderAndSharer(row)));
         const onTasks = await Model.findAll({
             where: {
                 resource_type: 'task',
@@ -354,7 +411,12 @@ async function cleanupUserProject(user, personUids, project) {
     if (access !== 'none') return;
 
     const tasks = await projectTasks(project.id);
-    await dropOnwardShares(project, tasks);
+    await dropOnwardShares(tasks, await sharesOfProject(project));
+    // Whoever holds the project such a task is in now opens it through that
+    // project, so its shares need no exception here.
+    await dropOnwardShares(
+        await passedOnTasksThatLeft(user.id, project, tasks)
+    );
     if (personUids.length === 0) return;
 
     const assigned = tasks.filter(
