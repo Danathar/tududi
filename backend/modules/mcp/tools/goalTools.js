@@ -83,14 +83,11 @@ function registerGoalTools(server, context, tools) {
             required: ['uid'],
         },
         handler: async (params) => {
-            const goal = await goalsRepository.findByUid(
+            // As GET /api/goals/:uid: goals shared with the user open too
+            const goal = await goalsService.getByUid(
                 context.userId,
                 params.uid
             );
-
-            if (!goal) {
-                throw new Error(`Goal not found: ${params.uid}`);
-            }
 
             const serialized = {
                 id: goal.id,
@@ -267,52 +264,32 @@ function registerGoalTools(server, context, tools) {
             required: ['uid'],
         },
         handler: async (params) => {
-            const goal = await goalsRepository.findByUid(
-                context.userId,
-                params.uid
-            );
-
-            if (!goal) {
-                throw new Error(`Goal not found: ${params.uid}`);
-            }
-
-            const updates = {};
-            if (params.title !== undefined) {
-                if (typeof params.title !== 'string' || !params.title.trim()) {
-                    throw new Error('Goal title is required');
-                }
-                updates.title = params.title.trim();
-            }
-            if (params.why !== undefined) updates.why = params.why;
-            if (params.horizon !== undefined) updates.horizon = params.horizon;
-            if (params.target_date !== undefined)
-                updates.target_date =
-                    params.target_date === '' ? null : params.target_date;
-            if (params.status !== undefined) updates.status = params.status;
-
-            await goalsRepository.update(goal, updates);
-
-            const reloaded = await goalsRepository.findByUid(
-                context.userId,
-                params.uid
-            );
+            // Same checks as PATCH /api/goals/:uid: edit access, title,
+            // horizon and status
+            const goal = await goalsService.update(context.userId, params.uid, {
+                title: params.title,
+                why: params.why,
+                horizon: params.horizon,
+                target_date: params.target_date,
+                status: params.status,
+            });
 
             const serialized = {
-                id: reloaded.id,
-                uid: reloaded.uid,
-                title: reloaded.title,
-                why: reloaded.why,
-                horizon: reloaded.horizon,
-                status: reloaded.status,
-                target_date: reloaded.target_date,
-                area: reloaded.Area
+                id: goal.id,
+                uid: goal.uid,
+                title: goal.title,
+                why: goal.why,
+                horizon: goal.horizon,
+                status: goal.status,
+                target_date: goal.target_date,
+                area: goal.Area
                     ? {
-                          id: reloaded.Area.id,
-                          uid: reloaded.Area.uid,
-                          name: reloaded.Area.name,
+                          id: goal.Area.id,
+                          uid: goal.Area.uid,
+                          name: goal.Area.name,
                       }
                     : null,
-                updated_at: reloaded.updated_at,
+                updated_at: goal.updated_at,
             };
 
             return {
@@ -348,16 +325,8 @@ function registerGoalTools(server, context, tools) {
             required: ['uid'],
         },
         handler: async (params) => {
-            const goal = await goalsRepository.findByUid(
-                context.userId,
-                params.uid
-            );
-
-            if (!goal) {
-                throw new Error(`Goal not found: ${params.uid}`);
-            }
-
-            await goalsRepository.delete(goal);
+            // Only the owner deletes a goal, as DELETE /api/goals/:uid
+            await goalsService.delete(context.userId, params.uid);
 
             return {
                 content: [

@@ -151,31 +151,6 @@ class AreasRepository extends BaseRepository {
     }
 
     /**
-     * Find an area by UID for a specific user.
-     */
-    async findByUid(userId, uid) {
-        return this.model.findOne({
-            where: {
-                uid,
-                user_id: userId,
-            },
-        });
-    }
-
-    /**
-     * Find an area by UID with public attributes only.
-     */
-    async findByUidPublic(userId, uid) {
-        return this.model.findOne({
-            where: {
-                uid,
-                user_id: userId,
-            },
-            attributes: PUBLIC_ATTRIBUTES,
-        });
-    }
-
-    /**
      * Find an area by UID whoever owns it; the caller checks access, so
      * areas shared with the user are found too.
      */

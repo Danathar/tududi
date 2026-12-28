@@ -1,6 +1,7 @@
 'use strict';
 
 const areasRepository = require('../../areas/repository');
+const areasService = require('../../areas/service');
 const { validateName } = require('../../areas/validation');
 const rolesService = require('../../../services/rolesService');
 
@@ -46,14 +47,11 @@ function registerAreaTools(server, context, tools) {
             required: ['uid'],
         },
         handler: async (params) => {
-            const area = await areasRepository.findByUidPublic(
+            // As GET /api/areas/:uid: areas shared with the user open too
+            const area = await areasService.getByUid(
                 context.userId,
                 params.uid
             );
-
-            if (!area) {
-                throw new Error(`Area not found: ${params.uid}`);
-            }
 
             return {
                 content: [
@@ -142,24 +140,12 @@ function registerAreaTools(server, context, tools) {
             required: ['uid'],
         },
         handler: async (params) => {
-            const area = await areasRepository.findByUid(
-                context.userId,
-                params.uid
-            );
-
-            if (!area) {
-                throw new Error(`Area not found: ${params.uid}`);
-            }
-
-            const updates = {};
-            if (params.name !== undefined)
-                updates.name = validateName(params.name);
-            if (params.description !== undefined)
-                updates.description = params.description;
-            if (params.color !== undefined)
-                updates.color = params.color === '' ? null : params.color;
-
-            await areasRepository.update(area, updates);
+            // Same checks as PATCH /api/areas/:uid: edit access and name
+            const area = await areasService.update(context.userId, params.uid, {
+                name: params.name,
+                description: params.description,
+                color: params.color,
+            });
 
             return {
                 content: [
@@ -191,16 +177,8 @@ function registerAreaTools(server, context, tools) {
             required: ['uid'],
         },
         handler: async (params) => {
-            const area = await areasRepository.findByUid(
-                context.userId,
-                params.uid
-            );
-
-            if (!area) {
-                throw new Error(`Area not found: ${params.uid}`);
-            }
-
-            await areasRepository.destroy(area);
+            // Only the owner deletes an area, as DELETE /api/areas/:uid
+            await areasService.delete(context.userId, params.uid);
 
             return {
                 content: [

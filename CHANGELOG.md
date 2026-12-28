@@ -14,6 +14,12 @@ Notable changes to tududi. Versions match the git tags and the
   lists dates counted from today, whatever its repeat type.
 - You can save changes to a goal you have edit rights on even when you cannot
   edit the area it is in. Every save failed with "Invalid area".
+- AI assistants connected over MCP can open and edit goals and areas shared
+  with you, following the same rules as the web app. They were listed, then
+  reported as not found. Only the owner can delete them.
+- Searching for several tags, or opening a saved view that uses them, shows
+  nothing when one of the tags no longer exists. That tag was ignored, so items
+  with only the other tags were shown.
 
 ## 2.1.10
 
