@@ -219,8 +219,9 @@ async function getAccess(
             if (
                 !ownsParent &&
                 current.user_id === userId &&
-                (await getAccess(t.user_id, 'task', current.uid, visited)) !==
-                    ACCESS.NONE
+                (await getAccess(t.user_id, 'task', current.uid, visited, {
+                    ignoreAssignment: true,
+                })) !== ACCESS.NONE
             ) {
                 ownsParent = true;
             }

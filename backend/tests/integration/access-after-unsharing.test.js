@@ -86,6 +86,62 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
         await share(ownerAgent, 'project', shared.uid, withUser(collab));
     });
 
+    describe('through a parent task the collaborator assigns to the owner', () => {
+        let ownerPerson, parent, task;
+
+        beforeEach(async () => {
+            ownerPerson = await peopleService.createSelfPerson(owner);
+            task = await Task.create({
+                name: 'Owned',
+                user_id: owner.id,
+                project_id: shared.id,
+            });
+        });
+
+        it('cannot move the task under their private task', async () => {
+            parent = await Task.create({
+                name: 'Private',
+                user_id: collab.id,
+            });
+            await collabAgent
+                .patch(`/api/task/${parent.uid}`)
+                .send({ assigned_to: ownerPerson.uid })
+                .expect(200);
+
+            await collabAgent
+                .patch(`/api/task/${task.uid}`)
+                .send({ parent_task_id: parent.id, project_id: null })
+                .expect(403);
+
+            await unshareProject();
+            expect(await statusOf(collabAgent, task)).toBe(403);
+        });
+
+        it('does not keep the task once the parent leaves the project', async () => {
+            parent = await Task.create({
+                name: 'Parent',
+                user_id: collab.id,
+                project_id: shared.id,
+            });
+            await collabAgent
+                .patch(`/api/task/${task.uid}`)
+                .send({ parent_task_id: parent.id })
+                .expect(200);
+            await collabAgent
+                .patch(`/api/task/${parent.uid}`)
+                .send({ project_id: null, assigned_to: ownerPerson.uid })
+                .expect(200);
+
+            await unshareProject();
+
+            expect(await statusOf(collabAgent, task)).toBe(403);
+            await collabAgent
+                .patch(`/api/task/${task.uid}`)
+                .send({ name: 'Taken' })
+                .expect(403);
+        });
+    });
+
     describe('for someone the collaborator shared a parent task with', () => {
         let parent, step, task;
 

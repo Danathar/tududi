@@ -45,7 +45,15 @@ async function ownerCanReach(ownerId, type, id, transaction) {
         return true;
     }
     const permissionsService = require('./permissionsService');
-    const access = await permissionsService.getAccess(ownerId, type, row.uid);
+    // Being assigned a task does not count: whoever controls the task sets
+    // that, and can change it.
+    const access = await permissionsService.getAccess(
+        ownerId,
+        type,
+        row.uid,
+        new Set(),
+        { ignoreAssignment: true }
+    );
     return access === 'rw' || access === 'admin';
 }
 
