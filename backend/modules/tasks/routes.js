@@ -901,10 +901,13 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             }
         }
 
-        if (parent_task_id !== undefined) {
-            if (await isStoredReference(parent_task_id, task.parent_task_id)) {
-                taskAttributes.parent_task_id = task.parent_task_id;
-            } else if (parent_task_id && parent_task_id.toString().trim()) {
+        // An unchanged parent is left unset, so that a project move still
+        // takes the subtask out from under it.
+        if (
+            parent_task_id !== undefined &&
+            !(await isStoredReference(parent_task_id, task.parent_task_id))
+        ) {
+            if (parent_task_id && parent_task_id.toString().trim()) {
                 try {
                     const validParentId = await validateParentTaskAccess(
                         parent_task_id,

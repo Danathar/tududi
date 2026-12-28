@@ -99,6 +99,89 @@ describe('Saving a task without moving it (#945)', () => {
         expect(task.status).toBe(0);
     });
 
+    const grant = (user, type, resource) =>
+        Permission.create({
+            user_id: user.id,
+            resource_type: type,
+            resource_uid: resource.uid,
+            access_level: 'rw',
+            propagation: 'direct',
+            granted_by_user_id: owner.id,
+        });
+
+    it('keeps the area when a listed subtask is sent back', async () => {
+        await grant(member, 'task', parent);
+        const list = await memberAgent.get(`/api/task/${parent.uid}/subtasks`);
+        expect(list.status).toBe(200);
+
+        const res = await patch({ ...list.body[0], status: 1 });
+
+        expect(res.status).toBe(200);
+        await expectUnmoved();
+        expect(task.status).toBe(1);
+    });
+
+    it('takes a moved subtask out from under its stored parent', async () => {
+        const viewer = await createTestUser({
+            email: `viewer_${Date.now()}@example.com`,
+        });
+        const ownerAgent = request.agent(app);
+        await ownerAgent
+            .post('/api/login')
+            .send({ email: owner.email, password: 'password123' });
+        const viewerAgent = request.agent(app);
+        await viewerAgent
+            .post('/api/login')
+            .send({ email: viewer.email, password: 'password123' });
+        await ownerAgent.post('/api/shares').send({
+            resource_type: 'task',
+            resource_uid: parent.uid,
+            target_user_email: viewer.email,
+            access_level: 'rw',
+        });
+        const invitations = await viewerAgent.get('/api/shares/invitations');
+        for (const invitation of invitations.body.invitations) {
+            await viewerAgent.post(
+                `/api/shares/invitations/${invitation.id}/accept`
+            );
+        }
+        const inherited = {
+            user_id: viewer.id,
+            resource_type: 'task',
+            resource_uid: task.uid,
+        };
+        expect(await Permission.count({ where: inherited })).toBe(1);
+        await grant(member, 'project', other.project);
+
+        const res = await patch({
+            project_id: other.project.id,
+            parent_task_id: parent.id,
+        });
+
+        expect(res.status).toBe(200);
+        await task.reload();
+        expect(task.project_id).toBe(other.project.id);
+        expect(task.parent_task_id).toBeNull();
+        expect(await Permission.count({ where: inherited })).toBe(0);
+    });
+
+    it('checks access when a task filed nowhere gets an area', async () => {
+        await task.update({ area_id: null });
+
+        const res = await patch({ area_id: other.area.id });
+
+        expect(res.status).toBe(400);
+        await task.reload();
+        expect(task.area_id).toBeNull();
+    });
+
+    it('refuses an area uid that names nothing', async () => {
+        const res = await patch({ area_uid: 'nosuchareauid' });
+
+        expect(res.status).toBe(400);
+        await expectUnmoved();
+    });
+
     it.each(['project_id', 'area_id', 'goal_id', 'parent_task_id'])(
         'still clears %s',
         async (field) => {
