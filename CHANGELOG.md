@@ -10,6 +10,8 @@ Notable changes to tududi. Versions match the git tags and the
 - Someone who can only read your task can no longer give another person write
   access to it by putting it under a task of their own and sharing that one.
   Your task is now passed on at no more than the level they hold on it.
+  Write access already passed on this way can also become read only, the next
+  time someone loses access to the project.
 - The next dates listed on a task that repeats monthly now start from its due
   date, so they match where the task moves when you complete it. A task due
   every 3 months could list the wrong months, and one due this month could

@@ -207,8 +207,14 @@ async function goalShareAbove(userId, topTask) {
 // shared it: the sharer on the row may be an area or goal owner whose share
 // reached the same row later. A share gives no more than the level its sharer
 // holds on the task. An accepted share goes before a pending one, then the one
-// giving the most, then the task owner's.
-async function giveRowBackToShareAbove(row, task, canOpen) {
+// giving the most, then the task owner's. `acceptedOnly` leaves pending shares
+// out.
+async function giveRowBackToShareAbove(
+    row,
+    task,
+    canOpen,
+    { acceptedOnly = false } = {}
+) {
     const chain = await withParents(task);
     const top = chain[chain.length - 1];
     const ownerByUid = new Map(chain.slice(1).map((t) => [t.uid, t.user_id]));
@@ -233,6 +239,7 @@ async function giveRowBackToShareAbove(row, task, canOpen) {
     ];
     const usable = [];
     for (const { share, sharerId } of shares) {
+        if (acceptedOnly && share.status !== 'accepted') continue;
         const byOwner = sharerId === task.user_id;
         if (!byOwner && !(await canOpen(sharerId))) continue;
         const held = await permissionsService.accessWithoutAssignment(
@@ -276,27 +283,41 @@ const holderAndSharer = (row) => `${row.user_id}:${row.granted_by_user_id}`;
 // A row keeps the highest level anyone shared but names only the latest sharer,
 // so the one left behind it may hold less than the row gives. A share further
 // up that gives more takes the row over, else it is lowered to what the sharer
-// holds.
+// holds. A row already accepted is not traded for an unanswered share, which
+// would close the task to its holder. Says whether the level went down.
 async function capToSharer(row, task, canOpen) {
     const { RO, RW } = permissionsService.ACCESS;
-    if (row.access_level !== RW) return;
+    if (row.access_level !== RW) return false;
     const held = await permissionsService.accessWithoutAssignment(
         row.granted_by_user_id,
         task.uid
     );
-    if (held !== RO) return;
-    if (
+    if (held !== RO) return false;
+    const handedOver =
         row instanceof Permission &&
-        (await giveRowBackToShareAbove(row, task, canOpen))
-    ) {
-        return;
+        (await giveRowBackToShareAbove(row, task, canOpen, {
+            acceptedOnly: row.status === 'accepted',
+        }));
+    if (!handedOver) await row.update({ access_level: RO });
+    return row.access_level === RO;
+}
+
+// Lowering one row can leave its holder with less to have passed on, so the
+// rows are gone over until no level changes. Levels only go down, so it ends.
+async function capKeptRows(kept) {
+    let lowered = true;
+    while (lowered) {
+        lowered = false;
+        for (const { row, task, canOpen } of kept) {
+            if (await capToSharer(row, task, canOpen)) lowered = true;
+        }
     }
-    await row.update({ access_level: RO });
 }
 
 // Removes the passed-on rows on one task that no longer lead back to someone
 // with access of their own. Two people can hold rows granted by each other, so
 // a sharer's own row is not enough: it has to be traced to its source too.
+// Returns the rows it kept by tracing them, still to be capped.
 async function dropUnbackedRows(task, rows, projectShares) {
     // Shared by the owner, on its own or along with the project.
     const isBacked = (row) =>
@@ -304,7 +325,8 @@ async function dropUnbackedRows(task, rows, projectShares) {
         row.granted_by_user_id === task.user_id ||
         projectShares.has(holderAndSharer(row));
     let open = rows.filter((row) => !isBacked(row));
-    if (open.length === 0) return;
+    if (open.length === 0) return [];
+    const kept = [];
 
     const holders = new Set();
     const addHolder = (row) => {
@@ -332,9 +354,7 @@ async function dropUnbackedRows(task, rows, projectShares) {
         let backed = await findAsync(open, (row) =>
             canOpen(row.granted_by_user_id)
         );
-        if (backed) {
-            await capToSharer(backed, task, canOpen);
-        } else {
+        if (!backed) {
             backed = await findAsync(
                 open,
                 (row) =>
@@ -344,9 +364,11 @@ async function dropUnbackedRows(task, rows, projectShares) {
         }
         if (!backed) break;
         addHolder(backed);
+        kept.push({ row: backed, task, canOpen });
         open = open.filter((row) => row !== backed);
     }
     for (const row of open) await row.destroy();
+    return kept;
 }
 
 // Who holds a share of the project, and from whom.
@@ -423,9 +445,12 @@ async function dropOnwardShares(tasks, projectShares = new Set()) {
         });
         onTasks.forEach((row) => rowsByUid.get(row.resource_uid).push(row));
     }
+    const kept = [];
     for (const task of tasks) {
-        await dropUnbackedRows(task, rowsByUid.get(task.uid), projectShares);
+        const rows = rowsByUid.get(task.uid);
+        kept.push(...(await dropUnbackedRows(task, rows, projectShares)));
     }
+    return kept;
 }
 
 async function notifyProjectOwner(project, user, taskUids) {
@@ -458,12 +483,14 @@ async function cleanupUserProject(user, personUids, project) {
     if (access !== 'none') return;
 
     const tasks = await projectTasks(project.id);
-    await dropOnwardShares(tasks, await sharesOfProject(project));
+    const kept = await dropOnwardShares(tasks, await sharesOfProject(project));
     // Whoever holds the project such a task is in now opens it through that
     // project, so its shares need no exception here.
-    await dropOnwardShares(
+    const keptElsewhere = await dropOnwardShares(
         await passedOnTasksThatLeft(user.id, project, tasks)
     );
+    // Only now is every row that no longer counts gone.
+    await capKeptRows([...kept, ...keptElsewhere]);
     if (personUids.length === 0) return;
 
     const assigned = tasks.filter(
