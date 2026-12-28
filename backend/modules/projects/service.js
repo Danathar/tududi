@@ -518,7 +518,7 @@ class ProjectsService {
 
         // Seeing the project does not open every subtask under its tasks.
         if (viewerId) {
-            await hideUnreadableSubtasks(viewerId, projectJson.Tasks || []);
+            await hideUnreadableSubtasks(viewerId, projectJson.Tasks);
         }
 
         const normalizedTasks = projectJson.Tasks

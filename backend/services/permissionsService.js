@@ -132,13 +132,14 @@ async function resourceExists(resourceType, resourceUid) {
 // `visited` holds the user and task pairs one call has already looked at, so
 // parent tasks that form a loop end the walk instead of repeating it.
 // `ignoreAssignment` asks what the user would hold on a task if it were not
-// assigned to them.
+// assigned to them, `ignoreShares` what they would hold without the shares on
+// the resource itself.
 async function getAccess(
     userId,
     resourceType,
     resourceUid,
     visited = new Set(),
-    { ignoreAssignment = false } = {}
+    { ignoreAssignment = false, ignoreShares = false } = {}
 ) {
     // A loose task's access through its area, kept so a direct share can
     // still raise it below.
@@ -315,6 +316,8 @@ async function getAccess(
         if (goal.user_id === userId) return ACCESS.RW;
     }
 
+    if (ignoreShares) return looseAccess;
+
     // shared
     const level = await permissionSources.findAcceptedAccessLevel(
         userId,
@@ -329,6 +332,16 @@ async function getAccess(
 async function holdsTaskWithoutAssignment(userId, taskUid) {
     const access = await getAccess(userId, 'task', taskUid, new Set(), {
         ignoreAssignment: true,
+    });
+    return access !== ACCESS.NONE;
+}
+
+// Whether the user can open the task by owning it or through its project, area
+// or a parent task of theirs, so not because someone passed it on to them.
+async function holdsTaskWithoutShares(userId, taskUid) {
+    const access = await getAccess(userId, 'task', taskUid, new Set(), {
+        ignoreAssignment: true,
+        ignoreShares: true,
     });
     return access !== ACCESS.NONE;
 }
@@ -453,6 +466,7 @@ module.exports = {
     ACCESS,
     getAccess,
     holdsTaskWithoutAssignment,
+    holdsTaskWithoutShares,
     getOwnedAreaIds,
     getAccessibleAreaIds,
     myWorkWhere,

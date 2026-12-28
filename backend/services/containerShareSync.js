@@ -47,28 +47,16 @@ async function findContainers(tx, { area_id, goal_id }) {
 // Only an area or goal the project's owner can edit passes its sharing on
 // to the project. A collaborator may have filed the project under a goal of
 // their own; that must not let them choose who else sees the project.
-async function ownerEditableContainers(tx, ownerId, containers) {
+async function ownerEditableContainers(ownerId, containers) {
     const permissionsService = require('./permissionsService');
     const editable = [];
     for (const container of containers) {
-        const Model = container.type === 'area' ? Area : Goal;
-        const row = await Model.findOne({
-            where: { uid: container.uid },
-            attributes: ['user_id'],
-            transaction: tx,
-            raw: true,
-        });
-        if (!row) continue;
-        if (row.user_id === ownerId) {
-            editable.push(container);
-            continue;
-        }
         const access = await permissionsService.getAccess(
             ownerId,
             container.type,
             container.uid
         );
-        if (access === 'rw' || access === 'admin') editable.push(container);
+        if (access === 'rw') editable.push(container);
     }
     return editable;
 }
@@ -157,7 +145,6 @@ async function syncProjectSharesFromContainer(projectId) {
             if (!project || project.visibility === 'restricted') return;
 
             const containers = await ownerEditableContainers(
-                tx,
                 project.user_id,
                 await findContainers(tx, project)
             );

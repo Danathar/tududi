@@ -96,6 +96,7 @@ describe('Where a collaborator may file the owner’s tasks, by path', () => {
             date_order: 'auto',
         });
         expect(res.status).toBe(200);
+        return job;
     };
 
     beforeEach(async () => {
@@ -156,6 +157,81 @@ describe('Where a collaborator may file the owner’s tasks, by path', () => {
         ]);
         await expectNotMoved();
         expect(task.name).toBe('Renamed');
+    });
+
+    describe('a step left behind when an import moves its parent', () => {
+        let priv, above;
+
+        beforeEach(async () => {
+            priv = await Project.create({ user_id: owner.id, name: 'Private' });
+            above = await Task.create({
+                user_id: owner.id,
+                name: 'Above',
+                project_id: shared.id,
+            });
+        });
+
+        // Not through the API, and without touching updated_at, so an undo
+        // does not take the task for one edited since the import.
+        const nestUnderAbove = () =>
+            Task.update(
+                { parent_task_id: above.id },
+                { where: { id: task.id }, hooks: false, silent: true }
+            );
+
+        // The collaborator's step under the task, open to an outsider only
+        // through the task above it.
+        const addSharedStep = async () => {
+            const step = await Task.create({
+                user_id: collab.id,
+                name: 'Step',
+                project_id: shared.id,
+                parent_task_id: task.id,
+            });
+            const outsider = await createTestUser({
+                email: `pp_outsider_${Date.now()}_${Math.random()}@test.com`,
+            });
+            const res = await ownerAgent.post('/api/shares').send({
+                resource_type: 'task',
+                resource_uid: above.uid,
+                target_user_email: outsider.email,
+                access_level: 'rw',
+            });
+            expect(res.status).toBe(204);
+            await acceptAllInvitations(await login(outsider));
+            expect(await getAccess(outsider.id, 'task', step.uid)).toBe('rw');
+            return { step, outsider };
+        };
+
+        const expectClosed = async ({ step, outsider }) => {
+            await step.reload();
+            expect(step.parent_task_id).toBeNull();
+            expect(await getAccess(outsider.id, 'task', step.uid)).toBe('none');
+        };
+
+        it('loses what the share above the parent gave', async () => {
+            await nestUnderAbove();
+            const left = await addSharedStep();
+            await importCsv(ownerAgent, [
+                'UID,Name,Project',
+                `${task.uid},Owned,${priv.uid}`,
+            ]);
+            await expectClosed(left);
+        });
+
+        it('loses it as well when undoing the import moves the parent', async () => {
+            await task.update({ project_id: priv.id });
+            const job = await importCsv(ownerAgent, [
+                'UID,Name,Project',
+                `${task.uid},Owned,${shared.uid}`,
+            ]);
+            await nestUnderAbove();
+            const left = await addSharedStep();
+            await ownerAgent.post(`/api/imports/${job.uid}/undo`).expect(200);
+            await task.reload();
+            expect(task.project_id).toBe(priv.id);
+            await expectClosed(left);
+        });
     });
 
     describe('a subtask moved to another project', () => {

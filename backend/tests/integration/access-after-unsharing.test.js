@@ -243,6 +243,144 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             expect((await rename()).status).toBe(403);
         });
 
+        const revoke = async (agent, type, uid, target) => {
+            const res = await agent
+                .delete('/api/shares')
+                .send({ resource_type: type, resource_uid: uid, ...target });
+            expect(res.status).toBe(204);
+        };
+
+        const renameBy = async (agent) =>
+            (
+                await agent
+                    .patch(`/api/task/${task.uid}`)
+                    .send({ name: 'Renamed' })
+            ).status;
+
+        const nest = (child, above) =>
+            Task.update(
+                { parent_task_id: above.id },
+                { where: { id: child.id }, hooks: false }
+            );
+
+        // The collaborator holds the project through a group only, so ending
+        // that leaves the rows shared with them personally.
+        const holdThroughGroup = async () => {
+            const group = await makeGroup(collab);
+            await share(ownerAgent, 'project', shared.uid, {
+                target_group_uid: group.uid,
+            });
+            await unshareProject();
+            expect(await statusOf(collabAgent, task)).toBe(200);
+            return () =>
+                revoke(ownerAgent, 'project', shared.uid, {
+                    target_group_uid: group.uid,
+                });
+        };
+
+        it('ends for the collaborator when someone passed the task back to them', async () => {
+            const endGroupShare = await holdThroughGroup();
+            await share(collabAgent, 'task', parent.uid, withUser(outsider));
+            const above = await Task.create({
+                name: 'Above',
+                user_id: outsider.id,
+            });
+            await share(outsiderAgent, 'task', above.uid, withUser(collab));
+            await outsiderAgent
+                .patch(`/api/task/${parent.uid}`)
+                .send({ parent_task_id: above.id })
+                .expect(200);
+            await revoke(outsiderAgent, 'task', above.uid, {
+                target_user_id: collab.id,
+            });
+            await share(outsiderAgent, 'task', above.uid, withUser(collab));
+            const passedBack = await Permission.findOne({
+                where: { user_id: collab.id, resource_uid: task.uid },
+            });
+            expect(passedBack.granted_by_user_id).toBe(outsider.id);
+
+            await endGroupShare();
+
+            expect(await statusOf(collabAgent, task)).toBe(403);
+            expect(await renameBy(collabAgent)).toBe(403);
+            expect(await statusOf(outsiderAgent, task)).toBe(403);
+        });
+
+        it('ends for two people who passed the task on to each other', async () => {
+            const middle = await Task.create({
+                name: 'Middle',
+                user_id: fourth.id,
+            });
+            const top = await Task.create({
+                name: 'Top',
+                user_id: outsider.id,
+            });
+            await nest(parent, middle);
+            await nest(middle, top);
+            await share(collabAgent, 'task', parent.uid, withUser(outsider));
+            await share(collabAgent, 'task', parent.uid, withUser(fourth));
+            await share(outsiderAgent, 'task', top.uid, withUser(fourth));
+            await share(fourthAgent, 'task', middle.uid, withUser(outsider));
+            const sharerFor = async (user) =>
+                (
+                    await Permission.findOne({
+                        where: { user_id: user.id, resource_uid: task.uid },
+                    })
+                ).granted_by_user_id;
+            expect(await sharerFor(fourth)).toBe(outsider.id);
+            expect(await sharerFor(outsider)).toBe(fourth.id);
+
+            await unshareProject();
+
+            for (const agent of [outsiderAgent, fourthAgent]) {
+                expect(await statusOf(agent, task)).toBe(403);
+                expect(await renameBy(agent)).toBe(403);
+                // The collaborator's own task stays shared.
+                expect(await statusOf(agent, parent)).toBe(200);
+            }
+        });
+
+        it('stays while the chain leads back to someone who has the project', async () => {
+            await share(ownerAgent, 'project', shared.uid, withUser(fourth));
+            const endGroupShare = await holdThroughGroup();
+            const middle = await Task.create({
+                name: 'Middle',
+                user_id: fourth.id,
+                project_id: shared.id,
+            });
+            const top = await Task.create({
+                name: 'Top',
+                user_id: outsider.id,
+            });
+            await nest(parent, middle);
+            await nest(middle, top);
+            await share(fourthAgent, 'task', middle.uid, withUser(outsider));
+            await share(outsiderAgent, 'task', top.uid, withUser(collab));
+
+            await endGroupShare();
+
+            expect(await statusOf(outsiderAgent, task)).toBe(200);
+            expect(await statusOf(collabAgent, task)).toBe(200);
+        });
+
+        it('ends when the goal above belongs to someone else than the top task', async () => {
+            const goal = (
+                await ownerAgent.post('/api/goals').send({ title: 'Outcome' })
+            ).body.goal;
+            const goalRow = await Goal.findOne({ where: { uid: goal.uid } });
+            await Task.update(
+                { goal_id: goalRow.id },
+                { where: { id: parent.id }, hooks: false }
+            );
+            await share(ownerAgent, 'goal', goal.uid, withUser(outsider));
+            await share(collabAgent, 'task', parent.uid, withUser(outsider));
+            expect(await statusOf(outsiderAgent, task)).toBe(200);
+
+            await unshareProject();
+
+            expect(await statusOf(outsiderAgent, task)).toBe(403);
+        });
+
         it('ends when the parent was shared with its whole project', async () => {
             const theirs = await Project.create({
                 name: 'Theirs',
@@ -316,6 +454,29 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
                 projectUid: shared.uid,
                 taskUids: [task.uid],
             });
+        });
+
+        it('ends in the project itself, but not on a task shared on its own', async () => {
+            const group = await makeGroup(collab);
+            await share(ownerAgent, 'project', shared.uid, {
+                target_group_uid: group.uid,
+            });
+            await unshareProject();
+            const own = await assigned();
+            await share(ownerAgent, 'task', own.uid, withUser(collab));
+            expect(await assigneeOf(task)).toBe(self.uid);
+
+            await ownerAgent
+                .delete('/api/shares')
+                .send({
+                    resource_type: 'project',
+                    resource_uid: shared.uid,
+                    target_group_uid: group.uid,
+                })
+                .expect(204);
+
+            expect(await assigneeOf(task)).toBeNull();
+            expect(await assigneeOf(own)).toBe(self.uid);
         });
 
         it('ends when the assignee took the task out of every project', async () => {
