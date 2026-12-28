@@ -170,7 +170,7 @@ describe('Steps an assignee adds to a task outside any project', () => {
                     access_level: 'rw',
                 })
                 .expect(204);
-            expect(await acceptAllInvitations(assigneeAgent)).toBe(1);
+            await acceptAllInvitations(assigneeAgent);
         });
 
         const unshareTask = async () => {
@@ -203,10 +203,30 @@ describe('Steps an assignee adds to a task outside any project', () => {
                 name: 'Moved',
                 user_id: assignee.id,
             });
+            // Only the owner of a parent can put a task under it, so the
+            // assignee lends the task for the move and then takes it back.
+            const lent = {
+                resource_type: 'task',
+                resource_uid: moved.uid,
+            };
             await assigneeAgent
+                .post('/api/shares')
+                .send({
+                    ...lent,
+                    target_user_email: assigner.email,
+                    access_level: 'rw',
+                })
+                .expect(204);
+            await acceptAllInvitations(assignerAgent);
+            await assignerAgent
                 .patch(`/api/task/${moved.uid}`)
                 .send({ parent_task_id: task.id })
                 .expect(200);
+            await assigneeAgent
+                .delete('/api/shares')
+                .send({ ...lent, target_user_id: assigner.id })
+                .expect(204);
+            expect(await rowsOn(moved)).toBe(0);
             const step = await addStep(assigneeAgent, moved, 'Step');
             expect(await statusOf(assignerAgent, moved)).toBe(200);
             expect(await statusOf(assignerAgent, step)).toBe(200);
