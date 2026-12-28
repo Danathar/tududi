@@ -3,6 +3,7 @@ const { Task, Tag, Project } = require('../../../models');
 const taskRepository = require('../repository');
 const permissionsService = require('../../../services/permissionsService');
 const { ownerCanFile } = require('../../../services/placementGuard');
+const { openNewStepsToOwnersAbove } = require('../../../services/stepAccess');
 const {
     revokeTaskSharesForMove,
 } = require('../../../services/containerShareSync');
@@ -275,7 +276,8 @@ async function createSubtasks(parentTaskId, subtasks, userId) {
             order: maxOrder + index + 1, // Assign sequential order values
         }));
 
-    await taskRepository.createMany(subtasksData);
+    const created = await taskRepository.createMany(subtasksData);
+    await openNewStepsToOwnersAbove(parentTaskId, created, userId);
 }
 
 async function updateSubtasks(taskId, subtasks, userId) {

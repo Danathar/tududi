@@ -45,6 +45,10 @@ Notable changes to tududi. Versions match the git tags and the
   tasks that had already left it, unless they can still open the task in
   another way. Task history now records a move that names the project by its
   uid, which this relies on.
+- When you assign a task that is not in a project to someone and they add steps
+  to it, you can open and edit those steps, on the web and over MCP. A
+  migration does the same for steps added before, if they have not changed
+  since they were added. For any other, whoever added it can add it again.
 
 ## 2.1.9
 

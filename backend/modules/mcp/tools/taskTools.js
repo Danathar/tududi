@@ -64,6 +64,7 @@ const {
     assertOwnerCanFile,
     leaveParentOnProjectMove,
 } = require('../../../services/placementGuard');
+const { openNewStepsToOwnersAbove } = require('../../../services/stepAccess');
 const { resolveTagsForTransaction } = require('./tagResolver');
 const relationsService = require('../../tasks/relations/service');
 const { deleteTask } = require('../../tasks/operations/deletion');
@@ -637,6 +638,11 @@ function registerTaskTools(server, context, tools) {
 
                 return task;
             });
+            await openNewStepsToOwnersAbove(
+                resolvedParentId,
+                [task],
+                context.userId
+            );
 
             const reloadedTask = await taskRepository.findByIdAndUser(
                 task.id,
@@ -1499,6 +1505,11 @@ function registerTaskTools(server, context, tools) {
 
             await entitlements.assertCanCreate(context.userId, 'task');
             const subtask = await taskRepository.create(subtaskData);
+            await openNewStepsToOwnersAbove(
+                parentTask.id,
+                [subtask],
+                context.userId
+            );
 
             // Adding a subtask edits the parent, so an example parent becomes
             // the user's own task, same as PATCH /api/task/:uid with subtasks

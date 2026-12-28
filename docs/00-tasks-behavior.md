@@ -166,6 +166,12 @@ This document explains how tasks work in tududi from a user behavior perspective
       what its owner can edit. One already in a different project from its
       parent keeps its own project, area and goal, and leaves the parent only
       if the parent moves to a project its owner cannot edit
+    - A step the assignee adds to a task that is not in a project is open to
+      the task's owner, who can edit it, also after the task is assigned to
+      someone else. That ends when the step leaves the task. Someone else's
+      task that was moved under a task is not opened this way: being assigned
+      the parent does not count as its owner's say
+      (`backend/services/stepAccess.js`)
 
 20. **Subtask visibility rules:**
     - Subtasks don't appear in main task lists (only under parent)

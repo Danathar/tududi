@@ -215,7 +215,9 @@ async function getAccess(
             // Owning a parent task opens someone else's subtask only while
             // that subtask's owner can still open the parent, as when they
             // added the subtask to a task shared with them. A task someone
-            // moved under a task of their own gives them nothing.
+            // moved under a task of their own gives them nothing. Being
+            // assigned the parent does not count; a step its assignee adds
+            // opens through the row stepAccess.js writes instead.
             if (
                 !ownsParent &&
                 current.user_id === userId &&

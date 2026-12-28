@@ -732,15 +732,25 @@ async function undoWrites(user, job) {
         if (doomedIds.length > 0) {
             // Subtasks that stay (added later, or kept above) move to the
             // top level rather than point at a deleted task.
+            const orphans = await Task.findAll({
+                where: {
+                    parent_task_id: doomedIds,
+                    id: { [Op.notIn]: doomedIds },
+                },
+                attributes: ['id', 'parent_task_id'],
+                raw: true,
+            });
             await Task.update(
                 { parent_task_id: null },
-                {
-                    where: {
-                        parent_task_id: doomedIds,
-                        id: { [Op.notIn]: doomedIds },
-                    },
-                }
+                { where: { id: orphans.map((task) => task.id) } }
             );
+            // While the parents still exist: access that came through them
+            // ends with them.
+            for (const orphan of orphans) {
+                await revokeTaskSharesForMove(orphan.id, {
+                    parent_task_id: orphan.parent_task_id,
+                });
+            }
         }
         doomed.sort(
             (a, b) => (b.parent_task_id ? 1 : 0) - (a.parent_task_id ? 1 : 0)

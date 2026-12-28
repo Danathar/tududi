@@ -41,6 +41,7 @@ const {
     revokeProjectSharesForItem,
     revokeTaskSharesForMove,
 } = require('../../services/containerShareSync');
+const { openNewStepsToOwnersAbove } = require('../../services/stepAccess');
 const habitService = require('../habits/habitService');
 
 // The board and matrix views ask for up to 10000 tasks in one request.
@@ -620,6 +621,11 @@ router.post(
                 // The task is saved even if its tags are not.
                 await emitCreated(task);
             }
+            await openNewStepsToOwnersAbove(
+                task.parent_task_id,
+                [task],
+                req.currentUser.id
+            );
             await createSubtasks(task.id, subtasks, req.currentUser.id);
             if (req.body.today === true) {
                 await dailyPlanService.setTaskOnToday(

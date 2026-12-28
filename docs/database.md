@@ -649,6 +649,8 @@ Then, before starting again, change `image:` in `docker-compose.yml` from `:late
 
 It leaves alone whatever changed since: a subtask that was moved or nested again, an item that was moved or shared again, and access through a goal that is no longer shared. It then drops both tables. Once you are sure you will not undo it, you can drop them yourself.
 
+`20261228100000-open-assignees-steps-to-task-owners.js` only adds rows: a share row, for the owner of a task outside any project, on each step its assignee had added. It covers only steps not updated since they were created, because an older version left no trace when someone else's task was moved under a parent, other than the update time. Its undo removes those rows again.
+
 ### Location
 
 `/backend/config/database.js` (sequelize-cli), `/backend/config/db.js` (shared options)
