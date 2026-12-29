@@ -467,9 +467,10 @@ async function sharesOfProject(project) {
 
 // Tasks outside the project that the user may have passed on: ones that were in
 // it before, by themselves or under a task that was, as their history says, and
-// other people's tasks with a row the user granted. Both are needed: a later
-// share by someone else replaces the sharer on a row, and a task can be put
-// under another parent after that one left the project.
+// other people's tasks with a row the user granted, among them a direct share
+// that the user's share had raised. Both are needed: a later share by someone
+// else replaces the sharer on a row, a task can be put under another parent
+// after that one left the project, and a move is not always in the history.
 async function passedOnTasksThatLeft(userId, project, tasks) {
     const moves = await TaskEvent.findAll({
         where: {
@@ -489,7 +490,6 @@ async function passedOnTasksThatLeft(userId, project, tasks) {
             where: {
                 granted_by_user_id: userId,
                 resource_type: 'task',
-                propagation: 'inherited',
             },
             attributes: ['resource_uid'],
             raw: true,

@@ -10,10 +10,18 @@ Notable changes to tududi. Versions match the git tags and the
 - When you remove someone from a project, a person they gave edit rights on
   your task no longer keeps those rights because someone else shared it with
   them as view only. They keep view access, and keep edit rights only if
-  someone else still gives them. Moving a task away from the item that gave
-  edit rights no longer ends a view-only share the task is still under, and
-  also ends edit rights on a task you had shared as view only. Moving many
-  shared tasks at once no longer stalls the app.
+  someone else still gives them. This also holds for a task that left the
+  project without the move being recorded in its history. Moving a task to
+  another parent task or goal, away from the one that gave edit rights, no
+  longer ends a view-only share the task is still under, and also ends edit
+  rights on a task you had shared as view only. A move that only changes the
+  project does not: edit rights the old project's share added to your view-only
+  share of a task stay. Moving many shared tasks at once no longer stalls the
+  app.
+
+  Shares made before this update are not corrected, so someone may still have
+  edit rights they should have lost. To fix one, remove that person from the
+  task's shares and share it again at the level you want.
 - Completing the last occurrence of a repeating task counts it once in the
   completed today list and in the weekly completion numbers, not twice.
 - The next dates listed on a task that repeats monthly now start from its due
