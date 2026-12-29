@@ -3,6 +3,7 @@
 const { Op } = require('sequelize');
 const moment = require('moment-timezone');
 const { Task, Project, Area, InboxItem } = require('../../models');
+const { findCompletions } = require('../tasks/queries/completions');
 
 const STALE_DAYS = 14;
 
@@ -154,18 +155,14 @@ async function computeCompletionTrends(userId, userTimezone) {
         .toDate();
     const rangeEnd = now.clone().endOf('day').utc().toDate();
 
-    const completedTasks = await Task.findAll({
-        where: {
-            user_id: userId,
-            status: Task.STATUS.DONE,
-            completed_at: { [Op.between]: [rangeStart, rangeEnd] },
-        },
-        attributes: ['completed_at'],
-        raw: true,
+    const completions = await findCompletions(userId, {
+        start: rangeStart,
+        end: rangeEnd,
+        timezone: userTimezone,
     });
 
     const weekMap = {};
-    completedTasks.forEach((t) => {
+    completions.forEach((t) => {
         const weekKey = moment(t.completed_at)
             .tz(userTimezone)
             .startOf('isoWeek')
@@ -212,16 +209,10 @@ async function computeAreaBalance(userId, userTimezone) {
     const areaIds = areas.map((a) => a.id);
     if (areaIds.length === 0) return [];
 
-    const [completedTasks, openTasks] = await Promise.all([
-        Task.findAll({
-            where: {
-                user_id: userId,
-                area_id: { [Op.in]: areaIds },
-                status: Task.STATUS.DONE,
-                completed_at: { [Op.gte]: rangeStart },
-            },
-            attributes: ['area_id'],
-            raw: true,
+    const [completions, openTasks] = await Promise.all([
+        findCompletions(userId, {
+            start: rangeStart,
+            timezone: userTimezone,
         }),
         Task.findAll({
             where: {
@@ -237,7 +228,7 @@ async function computeAreaBalance(userId, userTimezone) {
     ]);
 
     const completedByArea = {};
-    completedTasks.forEach((t) => {
+    completions.forEach((t) => {
         completedByArea[t.area_id] = (completedByArea[t.area_id] || 0) + 1;
     });
 

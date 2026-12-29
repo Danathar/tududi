@@ -24,7 +24,9 @@ module.exports = {
   // react-markdown and the unified packages under it ship only ES modules,
   // so Babel has to transform them for tests that render real markdown.
   transformIgnorePatterns: [
-    '/node_modules/(?!(react-markdown|remark-.*|rehype-.*|unified|unist-.*|mdast-.*|hast-.*|micromark.*|vfile.*|bail|ccount|character-entities.*|comma-separated-tokens|decode-named-character-reference|devlop|escape-string-regexp|estree-util-is-identifier-name|html-url-attributes|is-plain-obj|longest-streak|lowlight|markdown-table|property-information|space-separated-tokens|stringify-entities|trim-lines|trough|zwitch)/)'
+    '/node_modules/(?!(react-markdown|remark-.*|rehype-.*|unified|unist-.*|mdast-.*|hast-.*|micromark.*|vfile.*|bail|ccount|character-entities.*|comma-separated-tokens|decode-named-character-reference|devlop|escape-string-regexp|estree-util-is-identifier-name|html-url-attributes|is-plain-obj|longest-streak|lowlight|markdown-table|property-information|space-separated-tokens|stringify-entities|trim-lines|trough|zwitch)/)',
+    // Plain CommonJS shared with tailwind.config.js, nothing to transform.
+    '<rootDir>/tailwind.palettes.js'
   ],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
   setupFilesAfterEnv: ['<rootDir>/frontend/__tests__/setup.ts'],
