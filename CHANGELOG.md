@@ -41,6 +41,10 @@ Notable changes to tududi. Versions match the git tags and the
   cannot edit the project, area, goal or parent task it is filed under.
 - Changing a subtask's status in the task window no longer removes the
   subtask's area.
+- Completing a repeating task counts in Reports (completions per week and per
+  area), in the statistics AI assistants read over MCP and in the "Completed
+  Today" list of the Telegram summary. Only the last occurrence of a series
+  was counted there.
 
 ## 2.1.11
 

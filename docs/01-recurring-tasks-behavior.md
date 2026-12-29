@@ -125,6 +125,8 @@ When you complete a recurring task, the same task record is reused with an updat
 ### Completion History
 All past completions are tracked in a separate table (`recurring_completions`) to preserve your completion record even though the task itself advances. Skipped occurrences are stored there too, with `skipped = true`.
 
+Completion counts must read this table as well as `tasks`: a task that moved to its next date is open again and has no `completed_at`. `findCompletions` in `/backend/modules/tasks/queries/completions.js` does both.
+
 ---
 
 ## **Analogy**
