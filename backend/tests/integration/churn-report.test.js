@@ -10,6 +10,7 @@ const {
     sequelize,
 } = require('../../models');
 const { eraseUserAccount } = require('../../services/accountErasureService');
+const service = require('../../modules/churn-report/service');
 const { createTestUser } = require('../helpers/testUtils');
 
 const TOKEN = 'churn-report-test-token-0123456789';
@@ -87,12 +88,16 @@ describe('GET /api/churn-report', () => {
     describe('access', () => {
         it('refuses a missing or wrong token', async () => {
             expect((await get(null)).status).toBe(401);
-            expect((await get('nope')).status).toBe(401);
+            const res = await get('nope');
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({ error: 'Unauthorized' });
         });
 
         it('does not exist without a configured token', async () => {
             churnReport.token = '';
-            expect((await get()).status).toBe(404);
+            const res = await get();
+            expect(res.status).toBe(404);
+            expect(res.body).toEqual({ error: 'Not found' });
             expect((await get(null)).status).toBe(404);
         });
 
@@ -102,6 +107,17 @@ describe('GET /api/churn-report', () => {
                 .set('Authorization', `Bearer ${TOKEN}`);
             expect(res.status).toBe(401);
         });
+    });
+
+    it('answers with an error when the report cannot be built', async () => {
+        const spy = jest
+            .spyOn(service, 'report')
+            .mockRejectedValueOnce(new Error('boom'));
+        try {
+            expect((await get()).status).toBe(500);
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it('counts signups, trials, subscriptions and activity per window', async () => {
@@ -243,6 +259,17 @@ describe('GET /api/churn-report', () => {
                 subscribed: 2,
                 trial_unpaid: 0,
                 other: 1,
+            });
+        });
+
+        it('counts an account with no subscription or trial as other', async () => {
+            const user = await makeUser(daysAgo(3));
+
+            await eraseUserAccount(user.id);
+
+            expect(await counters()).toEqual({
+                [`${dayKey(daysAgo(3))} signups`]: 1,
+                [`${dayKey(daysAgo(0))} deleted_other`]: 1,
             });
         });
 
