@@ -118,7 +118,10 @@ run cover most of the backend integration suite, about 10 minutes on CI.
   Stryker run still fails after its test runner ran out of memory, that suite
   is reported the same way as a run the budget stopped: an "incomplete" notice
   in the log, a `::warning::` annotation and the step summary, none of its
-  mutants counted, and the other suites still run.
+  mutants counted, and the other suites still run. With `--budget-minutes` the
+  suite is stopped at the first such crash of its initial test run: Stryker
+  would start that run over once, and the same tests run out of memory again,
+  13 to 20 minutes later in CI.
 - A backend file with no unit test of its own, such as a module only the
   integration tests reach, stays in the `backend` suite. When that suite runs
   out of memory and the branch changes backend test files
