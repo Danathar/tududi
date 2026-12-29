@@ -7,6 +7,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- AI assistants connected over MCP that ask to include archived contacts get
+  active and archived contacts. They got only the archived ones.
 - Completing the last occurrence of a repeating task counts it once in the
   completed today list and in the weekly completion numbers, not twice.
 - The next dates listed on a task that repeats monthly now start from its due
