@@ -93,8 +93,9 @@ someone who signed up only to misuse them.
   day, midnight UTC, the marketing page, the blog and the subscription page
   show the new price by themselves (`currentPricing`), with no deploy or
   restart. What Paddle charges is set in Paddle and does not follow.
-  `TUDUDI_PRICING_JSON` is merged over the built-in values, so a site that
-  sets its own prices and has no rise planned must include `"next":null`.
+  `TUDUDI_PRICING_JSON`, or `TUDUDI_LANDING_PRICING_JSON` when that is unset,
+  is merged over the built-in values, so a site that sets its own prices and
+  has no rise planned must include `"next":null`.
 - **Then read-only.** With `TUDUDI_REQUIRE_SUBSCRIPTION`, an ended, never-paid
   trial can still `GET` everything (and export) for
   `TUDUDI_TRIAL_READ_ONLY_DAYS`; writes answer `402 TRIAL_ENDED`.
@@ -397,7 +398,7 @@ and is switched on per hostname:
 |---|---|
 | `TUDUDI_LANDING_HOSTS` | comma-separated hostnames that get the marketing page, e.g. `tududi.com,www.tududi.com`. Empty (default) means it is never served |
 | `TUDUDI_LANDING_URL` | canonical origin used in `hreflang` and canonical tags; defaults to `https://` plus the first host |
-| `TUDUDI_LANDING_PRICING_JSON` | overrides for the prices printed on the page: `{"monthly":5,"annual":49,"standard":99,"business":499,"launchActive":true}` |
+| `TUDUDI_LANDING_PRICING_JSON` | overrides for the prices printed on the page: `{"monthly":5,"annual":49,"standard":99,"business":499,"launchActive":true,"next":null}` |
 
 On a landing host, `/` and `/<locale>` render the page, `/landing-assets/*`
 serves its images, `/api/*` still works (so health checks do), and every
@@ -414,8 +415,10 @@ building at the top is sample data, written once per company and household in
 catalog. It has its own stylesheet, `partials/home/styles.ejs`; `/cloud`,
 `/contact` and the legal pages use `partials/styles.ejs`.
 
-The page carries its own `Content-Security-Policy` (Google Fonts, Font
-Awesome from cdnjs, Google Analytics, the GitHub API for the star count).
+The page carries its own `Content-Security-Policy`. The outside hosts it
+allows for scripts and connections are Google Tag Manager, Google Analytics
+and `dyneteq.com`; images may come from any `https:` address. Fonts and icons
+are self-hosted, and the server fetches the GitHub star count itself.
 `node backend/scripts/landing-i18n-check.js` reports locale keys that are
 missing or whose `{{placeholders}}` differ from English.
 
