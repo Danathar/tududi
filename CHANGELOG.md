@@ -5,6 +5,15 @@ Notable changes to tududi. Versions match the git tags and the
 
 ## Unreleased
 
+### Added
+
+- An instance that runs in hosted mode can offer a churn report: a read-only
+  summary at `GET /api/churn-report` with totals of sign-ups, trials,
+  subscriptions, cancellations and deleted accounts, and nothing that
+  identifies a person. It is off until `TUDUDI_CHURN_REPORT_TOKEN` is set.
+  In hosted mode, deleting an account now adds to anonymous daily totals.
+  Ported from upstream chrisvel/tududi#2222.
+
 ### Fixed
 
 - Completing the last occurrence of a repeating task counts it once in the
