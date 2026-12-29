@@ -1067,9 +1067,10 @@ function registerTaskTools(server, context, tools) {
                     { transaction, oldParentId: oldPosition.parent_task_id }
                 );
 
+                // Tags belong to the task's owner, whoever saves it.
                 tagInstances = await resolveTagsForTransaction(
                     params.tags,
-                    context.userId,
+                    task.user_id,
                     transaction
                 );
                 if (tagInstances !== undefined) {

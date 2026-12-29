@@ -2,7 +2,13 @@
 
 const request = require('supertest');
 const app = require('../../../app');
-const { Area, Project, Task, UserProjectArea } = require('../../../models');
+const {
+    Area,
+    Project,
+    Tag,
+    Task,
+    UserProjectArea,
+} = require('../../../models');
 const {
     createTestUser,
     acceptAllInvitations,
@@ -113,6 +119,26 @@ describe('MCP: area of a shared project', () => {
 
         ownerToken = await tokenFor(owner.id);
         viewerToken = await tokenFor(viewer.id);
+    });
+
+    it("keeps the owner's tags when a collaborator updates a task", async () => {
+        const ownerTag = await Tag.create({
+            name: 'errands',
+            user_id: owner.id,
+        });
+        await task.setTags([ownerTag]);
+
+        await callTool(viewerToken, 'update_task', {
+            id: task.uid,
+            tags: ['errands'],
+        });
+
+        const tags = await task.getTags();
+        expect(tags).toHaveLength(1);
+        expect(tags[0].id).toBe(ownerTag.id);
+        expect(
+            await Tag.count({ where: { user_id: viewer.id, name: 'errands' } })
+        ).toBe(0);
     });
 
     it('shows the viewer their own placement in list_tasks and get_task', async () => {
