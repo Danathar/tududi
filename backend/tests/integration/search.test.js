@@ -1,6 +1,15 @@
 const request = require('supertest');
 const app = require('../../app');
-const { Task, Project, Area, Note, Tag, User } = require('../../models');
+const {
+    Task,
+    Project,
+    Area,
+    Note,
+    Tag,
+    User,
+    UserProjectArea,
+} = require('../../models');
+const scopeService = require('../../services/scopeService');
 const { createTestUser } = require('../helpers/testUtils');
 const moment = require('moment-timezone');
 
@@ -1220,6 +1229,111 @@ describe('Universal Search Routes', () => {
                 const names = getTaskNames(response);
                 expect(names).toContain('Regular Task');
                 expect(names).not.toContain('Tagged Task');
+            });
+
+            it('should return only tasks without an area when extras include no_area', async () => {
+                const area = await Area.create({
+                    user_id: user.id,
+                    name: 'Home',
+                });
+                const areaProject = await Project.create({
+                    user_id: user.id,
+                    name: 'Area Project',
+                    area_id: area.id,
+                });
+                await Task.create({
+                    user_id: user.id,
+                    name: 'Area Task',
+                    area_id: area.id,
+                });
+                await Task.create({
+                    user_id: user.id,
+                    name: 'Area Project Task',
+                    project_id: areaProject.id,
+                });
+
+                const response = await agent.get('/api/search').query({
+                    filters: 'Task',
+                    extras: 'no_area',
+                });
+
+                expect(response.status).toBe(200);
+                const names = getTaskNames(response);
+                expect(names).toContain('Regular Task');
+                expect(names).toContain('Project Task');
+                expect(names).not.toContain('Area Task');
+                expect(names).not.toContain('Area Project Task');
+            });
+
+            it('should keep project tasks for no_area when no project has an area', async () => {
+                const response = await agent.get('/api/search').query({
+                    filters: 'Task',
+                    extras: 'no_area',
+                });
+
+                expect(response.status).toBe(200);
+                expect(getTaskNames(response)).toContain('Project Task');
+            });
+
+            it('should use the viewer placement of a shared project for no_area', async () => {
+                const owner = await createTestUser({
+                    email: 'no-area-owner@example.com',
+                });
+                const ownerArea = await Area.create({
+                    user_id: owner.id,
+                    name: 'Owner Area',
+                });
+                const viewerArea = await Area.create({
+                    user_id: user.id,
+                    name: 'Viewer Area',
+                });
+                const removed = await Project.create({
+                    user_id: owner.id,
+                    name: 'Removed From Area',
+                    area_id: ownerArea.id,
+                });
+                const added = await Project.create({
+                    user_id: owner.id,
+                    name: 'Added To Area',
+                });
+                await UserProjectArea.create({
+                    user_id: user.id,
+                    project_id: removed.id,
+                    area_id: null,
+                });
+                await UserProjectArea.create({
+                    user_id: user.id,
+                    project_id: added.id,
+                    area_id: viewerArea.id,
+                });
+
+                const ids = await scopeService.projectIdsInAnyArea(user.id);
+
+                expect(ids).toContain(added.id);
+                expect(ids).not.toContain(removed.id);
+            });
+
+            it('should combine no_project with no_area to find unfiled tasks', async () => {
+                const area = await Area.create({
+                    user_id: user.id,
+                    name: 'Home',
+                });
+                await Task.create({
+                    user_id: user.id,
+                    name: 'Area Task',
+                    area_id: area.id,
+                });
+
+                const response = await agent.get('/api/search').query({
+                    filters: 'Task',
+                    extras: 'no_project,no_area',
+                });
+
+                expect(response.status).toBe(200);
+                const names = getTaskNames(response);
+                expect(names).toContain('Regular Task');
+                expect(names).not.toContain('Project Task');
+                expect(names).not.toContain('Area Task');
             });
 
             it('should return only tasks without a due date when extras include no_due_date', async () => {

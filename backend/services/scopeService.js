@@ -90,6 +90,37 @@ async function projectIdsInArea(areaId, userId) {
     return [...ids];
 }
 
+// Projects that sit in any area as this user sees them, by the same placement
+// rule as projectIdsInArea.
+async function projectIdsInAnyArea(userId) {
+    const overrides = await UserProjectArea.findAll({
+        where: { user_id: userId },
+        attributes: ['project_id', 'area_id'],
+        raw: true,
+    });
+    const overrideByProject = new Map(
+        overrides.map((row) => [row.project_id, row.area_id])
+    );
+    const projects = await Project.findAll({
+        where: {
+            [Op.or]: [
+                { area_id: { [Op.ne]: null } },
+                { id: { [Op.in]: [...overrideByProject.keys()] } },
+            ],
+        },
+        attributes: ['id', 'user_id', 'area_id'],
+        raw: true,
+    });
+    return projects
+        .filter((project) => {
+            const override = overrideByProject.get(project.id);
+            return isAreaOverridden(project.user_id, userId, override)
+                ? override !== null
+                : project.area_id !== null;
+        })
+        .map((project) => project.id);
+}
+
 // Resolves the uids and names of a scope into ids the where builders use.
 // A scope that names something missing, inaccessible or contradictory
 // (a project outside the area, an unknown tag) matches nothing rather than
@@ -227,6 +258,7 @@ module.exports = {
     parseScopeParams,
     resolveScope,
     projectIdsInArea,
+    projectIdsInAnyArea,
     taskScopeWhere,
     projectScopeWhere,
     noteScopeWhere,
