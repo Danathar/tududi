@@ -55,6 +55,11 @@ Notable changes to tududi. Versions match the git tags and the
   area), in the statistics AI assistants read over MCP and in the "Completed
   Today" list of the Telegram summary. Only the last occurrence of a series
   was counted there.
+- Adding a subtask in the task window or on the task page no longer deletes
+  subtasks that screen had not loaded, such as ones added on another device.
+  New subtasks go to the end of the list and take the parent's priority, and
+  people who can edit a shared task can add subtasks to it. Reload open tabs
+  to get the fix.
 
 ## 2.1.11
 

@@ -98,8 +98,10 @@ const mockParentTaskInStore = {
 };
 
 const mockUpdateTask = jest.fn();
+const mockCreateTask = jest.fn();
 
 jest.mock('../../../utils/tasksService', () => ({
+    createTask: (...args: any[]) => mockCreateTask(...args),
     updateTask: (...args: any[]) => mockUpdateTask(...args),
     deleteTask: jest.fn(),
     // Deferred lookups (not `.mockResolvedValue(mockParentTaskInStore)`) so
@@ -126,8 +128,9 @@ jest.mock('../TaskDetails/', () => ({
     ),
     TaskTagsCard: () => null,
     TaskRelationsCard: () => null,
-    TaskSubtasksCard: ({ subtasks, onSubtaskUpdate }: any) => (
+    TaskSubtasksCard: ({ subtasks, onSubtaskUpdate, onQuickAdd }: any) => (
         <div>
+            <button onClick={() => onQuickAdd('Subtask B')}>Add subtask</button>
             {subtasks.map((s: any) => (
                 <button
                     key={s.uid}
@@ -227,6 +230,22 @@ describe('TaskDetails subtask status updates', () => {
                 expect.objectContaining({ status: 'in_progress' })
             );
         });
+    });
+
+    it('adds a subtask without sending the list it has loaded', async () => {
+        render(<TaskDetails />);
+
+        fireEvent.click(await screen.findByText('Add subtask'));
+
+        await waitFor(() =>
+            expect(mockCreateTask).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    name: 'Subtask B',
+                    parent_task_id: mockParentTaskInStore.id,
+                })
+            )
+        );
+        expect(mockUpdateTask).not.toHaveBeenCalled();
     });
 
     it('reflects the server-saved subtask in the tasks store after the update', async () => {

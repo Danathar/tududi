@@ -4,8 +4,10 @@ import '@testing-library/jest-dom';
 import TaskModal from '../TaskModal';
 import ConfirmDialog from '../../Shared/ConfirmDialog';
 import {
+    createTask,
     updateTask,
     fetchTaskByUid,
+    fetchSubtasks,
     deleteTask,
 } from '../../../utils/tasksService';
 import {
@@ -74,6 +76,7 @@ jest.mock('../../../utils/inboxService', () => ({
 }));
 
 jest.mock('../../../utils/tasksService', () => ({
+    createTask: jest.fn(),
     updateTask: jest.fn(),
     fetchTaskByUid: jest.fn(),
     fetchSubtasks: jest.fn().mockResolvedValue([]),
@@ -239,15 +242,22 @@ describe('TaskModal', () => {
 
         fireEvent.click(screen.getByTestId('add-subtask'));
         await waitFor(() =>
-            expect(updateTask).toHaveBeenCalledWith('t-1', {
-                subtasks: [
-                    expect.objectContaining({
-                        name: 'Buy hinges',
-                        parent_task_id: 1,
-                    }),
-                ],
-            })
+            expect(createTask).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    name: 'Buy hinges',
+                    parent_task_id: 1,
+                })
+            )
         );
+    });
+
+    it('never sends the subtask list when adding one, even if it did not load', async () => {
+        (fetchSubtasks as jest.Mock).mockRejectedValueOnce(new Error('down'));
+        renderPanel();
+
+        fireEvent.click(screen.getByTestId('add-subtask'));
+        await waitFor(() => expect(createTask).toHaveBeenCalled());
+        expect(updateTask).not.toHaveBeenCalled();
     });
 
     it('leaves untouched assignee, defer and recurrence out of the update', async () => {
