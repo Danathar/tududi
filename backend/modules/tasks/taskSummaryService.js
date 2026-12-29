@@ -4,6 +4,7 @@ const moment = require('moment-timezone');
 const { getSafeTimezone } = require('../../utils/timezone-utils');
 const TelegramPoller = require('../telegram/telegramPoller');
 const { notInTemplate } = require('../../services/templateTasks');
+const { findCompletions } = require('./queries/completions');
 
 // escape markdown special characters
 const escapeMarkdown = (text) => {
@@ -182,21 +183,22 @@ const fetchInProgressTasks = async (userId) =>
     });
 
 // Side effect function to fetch completed today tasks
-const fetchCompletedTodayTasks = async (userId, today, tomorrow) =>
-    await Task.findAll({
+const fetchCompletedTodayTasks = async (userId, today, tomorrow, timezone) => {
+    const completions = await findCompletions(userId, {
+        start: today,
+        end: new Date(tomorrow.getTime() - 1),
+        timezone,
+    });
+    return await Task.findAll({
         where: {
-            user_id: userId,
+            id: { [Op.in]: completions.map((c) => c.task_id) },
             [Op.and]: [notInTemplate()],
-            status: 2, // done
             parent_task_id: null,
-            completed_at: {
-                [Op.gte]: today,
-                [Op.lt]: tomorrow,
-            },
         },
         include: [{ model: Project, attributes: ['name'] }],
         order: [['name', 'ASC']],
     });
+};
 
 // Side effect function to fetch suggested tasks
 const fetchSuggestedTasks = async (userId, excludedIds) => {
@@ -261,7 +263,7 @@ const generateSummaryForUser = async (userId) => {
         const [dueToday, inProgress, completedToday] = await Promise.all([
             fetchDueTodayTasks(userId, today, tomorrow),
             fetchInProgressTasks(userId),
-            fetchCompletedTodayTasks(userId, today, tomorrow),
+            fetchCompletedTodayTasks(userId, today, tomorrow, user.timezone),
         ]);
 
         // Get suggested tasks (excluding already fetched ones)
