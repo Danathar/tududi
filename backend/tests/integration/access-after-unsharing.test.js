@@ -963,6 +963,27 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
             expect(await statusOf(outsiderAgent, task)).toBe(403);
         });
 
+        it('lowers a raised view-only share when the move is not in the task history (#979)', async () => {
+            await share(ownerAgent, 'task', task.uid, withUser(outsider), 'ro');
+            await share(collabAgent, 'task', parent.uid, withUser(outsider));
+            await Task.update(
+                { project_id: null },
+                { where: { id: [parent.id, task.id] }, hooks: false }
+            );
+            expect(await renameBy(outsiderAgent)).toBe(200);
+
+            await unshareProject();
+
+            expect(await statusOf(outsiderAgent, task)).toBe(200);
+            expect(await renameBy(outsiderAgent)).toBe(403);
+            const row = await Permission.findOne({
+                where: { user_id: outsider.id, resource_uid: task.uid },
+            });
+            expect(row.propagation).toBe('direct');
+            expect(row.access_level).toBe('ro');
+            expect(row.granted_by_user_id).toBe(owner.id);
+        });
+
         it('ends for two people who passed on a task that left the project', async () => {
             const middle = await Task.create({
                 name: 'Middle',
