@@ -210,7 +210,9 @@ const SearchResults: React.FC<SearchResultsProps> = ({
         !selectedPriority &&
         !selectedStatus &&
         !selectedDue &&
-        selectedTags.length === 0
+        !selectedDefer &&
+        selectedTags.length === 0 &&
+        selectedExtras.length === 0
     ) {
         return (
             <div
