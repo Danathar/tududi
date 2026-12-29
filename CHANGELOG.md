@@ -5,6 +5,21 @@ Notable changes to tududi. Versions match the git tags and the
 
 ## Unreleased
 
+### Added
+
+- Three color themes, Sage, Clay and Mulberry, next to the current look, now
+  called Classic. Appearance has its own page in the top-right user menu
+  instead of a tab in Profile Settings, and choices save when you click them.
+  Ported from upstream chrisvel/tududi#2225.
+
+### Changed
+
+- In light mode, text that sits on a background photo turns light on dark
+  photos and darker on the others, so titles are easier to read. Ported from
+  upstream chrisvel/tududi#2225.
+- Saving your profile no longer turns the System light or dark mode off.
+  Ported from upstream chrisvel/tududi#2225.
+
 ### Fixed
 
 - Completing the last occurrence of a repeating task counts it once in the
