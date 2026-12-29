@@ -55,6 +55,10 @@ Notable changes to tududi. Versions match the git tags and the
   area), in the statistics AI assistants read over MCP and in the "Completed
   Today" list of the Telegram summary. Only the last occurrence of a series
   was counted there.
+- The month arrows in the calendar and in the date and time picker no longer
+  skip a month or stay put when you are on the 29th to 31st.
+- Asking an AI assistant connected over MCP for habit check-ins or statistics
+  by date now covers whole days in your timezone, including the end day.
 
 ## 2.1.11
 
