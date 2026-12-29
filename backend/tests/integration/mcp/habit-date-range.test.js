@@ -214,6 +214,29 @@ describe('MCP habit date-only ranges (issue #2208)', () => {
         });
     });
 
+    describe('impossible dates', () => {
+        it('rejects them instead of dropping the bound', async () => {
+            const { token, uid } = await setupHabit('UTC', [
+                { day: '2026-03-15', time: '12:00', value: 3 },
+            ]);
+
+            for (const tool of ['get_habit_completions', 'get_habit_stats']) {
+                for (const range of [
+                    { start_date: '2026-02-31' },
+                    { end_date: '2026-02-31' },
+                ]) {
+                    const { content, isError } = getToolContent(
+                        await callMcpTool(token, tool, { uid, ...range })
+                    );
+                    expect(isError).toBe(true);
+                    expect(content._rawError).toMatch(
+                        /Invalid (start|end) date/
+                    );
+                }
+            }
+        });
+    });
+
     describe('full ISO timestamps', () => {
         it('still filters by the given instants for web UI / ISO callers', async () => {
             const tz = 'America/New_York';
