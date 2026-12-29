@@ -432,6 +432,14 @@ describe('Landing page', () => {
         expect(card).toContain('href="/contact"');
     });
 
+    it('keeps the team contact link visible on hover on the dark /cloud card', async () => {
+        const res = await request(app).get('/cloud').set('Host', 'tududi.com');
+
+        expect(res.text).toContain(
+            '.plan-selfhost-link:hover { color: #fff; }'
+        );
+    });
+
     it('sells Pro and every Team size from one card with a picker on /cloud', async () => {
         const res = await request(app).get('/cloud').set('Host', 'tududi.com');
         const from = res.text.indexOf('data-plan-picker>');

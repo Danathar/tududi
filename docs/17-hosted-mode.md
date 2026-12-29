@@ -92,7 +92,8 @@ someone who signed up only to misuse them.
   subscribing first keeps today's (`services/pricingService.js`). From that
   day, midnight UTC, the marketing page, the blog and the subscription page
   show the new price by themselves (`currentPricing`), with no deploy or
-  restart. What Paddle charges is set in Paddle and does not follow.
+  restart. What Stripe or Paddle charges is set at the provider and does not
+  follow.
   `TUDUDI_PRICING_JSON`, or `TUDUDI_LANDING_PRICING_JSON` when that is unset,
   is merged over the built-in values, so a site that sets its own prices and
   has no rise planned must include `"next":null`.
@@ -424,14 +425,13 @@ missing or whose `{{placeholders}}` differ from English.
 
 ### Release-notes signup
 
-The page's signup section and its footer take an email for release notes.
-Both post to `POST /waitlist` on the landing host, never to a third party,
-and write one `waitlist_subscribers` row per address (the name is older than
+The page's footer takes an email for release notes. It posts to
+`POST /waitlist` on the landing host, never to a third party, and writes one `waitlist_subscribers` row per address (the name is older than
 the feature), counting a repeat submission in `submission_count` rather than
 adding a row. The answer is the same redirect whether the address was new,
 already listed or malformed, so the form cannot be used to find out who has
-signed up. `source` records which form it was (`waitlist`, `footer`, and
-older rows may say `hero`, `cloud`, `pricing` or `app`).
+signed up. `source` records which form it was (`footer`; older rows may say
+`waitlist`, `hero`, `cloud`, `pricing` or `app`).
 
 Every Cloud call to action links to `/register` on the app. Registration on
 a hosted instance follows the admin toggle (`registration_enabled`) alone,
