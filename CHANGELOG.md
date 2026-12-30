@@ -5,10 +5,28 @@ Notable changes to tududi. Versions match the git tags and the
 
 ## Unreleased
 
+### Added
+
+- Three color themes, Sage, Clay and Mulberry, next to the current look, now
+  called Classic. Appearance has its own page in the top-right user menu
+  instead of a tab in Profile Settings, and choices save when you click them.
+  Ported from upstream chrisvel/tududi#2225.
+
+### Changed
+
+- In light mode, text that sits on a background photo turns light on dark
+  photos and darker on the others, so titles are easier to read. Ported from
+  upstream chrisvel/tududi#2225.
+- Saving your profile no longer turns the System light or dark mode off.
+  Ported from upstream chrisvel/tududi#2225.
+
 ### Fixed
 
 - AI assistants connected over MCP that ask to include archived contacts get
   active and archived contacts. They got only the archived ones.
+- Saving someone else's task that you have edit rights on keeps the owner's
+  tags. They were replaced by copies in your own tag list, including when you
+  only changed the status. AI assistants connected over MCP had the same fault.
 - Completing the last occurrence of a repeating task counts it once in the
   completed today list and in the weekly completion numbers, not twice.
 - The next dates listed on a task that repeats monthly now start from its due
@@ -28,6 +46,10 @@ Notable changes to tududi. Versions match the git tags and the
   cannot edit the project, area, goal or parent task it is filed under.
 - Changing a subtask's status in the task window no longer removes the
   subtask's area.
+- Completing a repeating task counts in Reports (completions per week and per
+  area), in the statistics AI assistants read over MCP and in the "Completed
+  Today" list of the Telegram summary. Only the last occurrence of a series
+  was counted there.
 
 ## 2.1.11
 

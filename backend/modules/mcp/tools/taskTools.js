@@ -74,6 +74,7 @@ const {
     computeTaskMetrics,
 } = require('../../tasks/queries/metrics-computation');
 const { filterTasksByParams } = require('../../tasks/queries/query-builders');
+const { findCompletions } = require('../../tasks/queries/completions');
 
 const RECURRENCE_TYPES = Object.values(Task.RECURRENCE_TYPE);
 
@@ -1067,9 +1068,10 @@ function registerTaskTools(server, context, tools) {
                     { transaction, oldParentId: oldPosition.parent_task_id }
                 );
 
+                // Tags belong to the task's owner, whoever saves it.
                 tagInstances = await resolveTagsForTransaction(
                     params.tags,
-                    context.userId,
+                    task.user_id,
                     transaction
                 );
                 if (tagInstances !== undefined) {
@@ -1732,17 +1734,15 @@ function registerTaskTools(server, context, tools) {
             // Days and weeks in the user's timezone, not the server's.
             const userTimezone = getSafeTimezone(context.user?.timezone);
             const startOfDay = getTodayBoundsInUTC(userTimezone).start;
-            const todayCompletions = await taskRepository.count({
-                user_id: context.userId,
-                status: 2,
-                completed_at: { [Op.gte]: startOfDay },
+            const todayCompletions = await findCompletions(context.userId, {
+                start: startOfDay,
+                timezone: userTimezone,
             });
 
             const startOfWeek = getStartOfWeekInUTC(userTimezone);
-            const weekCompletions = await taskRepository.count({
-                user_id: context.userId,
-                status: 2,
-                completed_at: { [Op.gte]: startOfWeek },
+            const weekCompletions = await findCompletions(context.userId, {
+                start: startOfWeek,
+                timezone: userTimezone,
             });
 
             const metrics = {
@@ -1750,8 +1750,8 @@ function registerTaskTools(server, context, tools) {
                 completed_tasks: completedCount,
                 overdue_tasks: overdueCount,
                 in_progress_tasks: inProgressCount,
-                completed_today: todayCompletions,
-                completed_this_week: weekCompletions,
+                completed_today: todayCompletions.length,
+                completed_this_week: weekCompletions.length,
             };
 
             return {
