@@ -409,6 +409,16 @@ describe('Project Sharing Integration Tests', () => {
             expect(response.status).toBe(404);
         });
 
+        // In progress, then done: the two events the duration is counted from
+        const startAndFinish = async (task) => {
+            for (const status of [1, 2]) {
+                const response = await ownerAgent
+                    .patch(`/api/task/${task.uid}`)
+                    .send({ status });
+                expect(response.status).toBe(200);
+            }
+        };
+
         test('shared user can access completion time analytics', async () => {
             // Create a task in the shared project
             const taskResponse = await ownerAgent.post('/api/task').send({
@@ -418,13 +428,42 @@ describe('Project Sharing Integration Tests', () => {
                 status: 0,
             });
             const taskInSharedProject = taskResponse.body;
+            const completionTime = () =>
+                sharedUserAgent.get(
+                    `/api/task/${taskInSharedProject.uid}/completion-time`
+                );
 
-            const response = await sharedUserAgent.get(
-                `/api/task/${taskInSharedProject.uid}/completion-time`
-            );
+            // No access is a 404 too, so the message has to be checked
+            const open = await completionTime();
+            expect(open.status).toBe(404);
+            expect(open.body.error).toBe('Task completion data not found');
 
-            // Should return 404 if not completed, or 200 with data if completed
-            expect([200, 404]).toContain(response.status);
+            await startAndFinish(taskInSharedProject);
+
+            const response = await completionTime();
+            expect(response.status).toBe(200);
+            expect(response.body.task_id).toBe(taskInSharedProject.id);
+        });
+
+        test('shared user cannot access completion time analytics in non-shared project', async () => {
+            const privateProjectResponse = await ownerAgent
+                .post('/api/project')
+                .send({ name: 'Private Project for Analytics' });
+            const privateTaskResponse = await ownerAgent
+                .post('/api/task')
+                .send({
+                    name: 'Private completed task',
+                    project_id: privateProjectResponse.body.id,
+                });
+            const privateTask = privateTaskResponse.body;
+            await startAndFinish(privateTask);
+            const url = `/api/task/${privateTask.uid}/completion-time`;
+            expect((await ownerAgent.get(url)).status).toBe(200);
+
+            const response = await sharedUserAgent.get(url);
+
+            expect(response.status).toBe(404);
+            expect(response.body).toEqual({ error: 'Task not found' });
         });
     });
 
