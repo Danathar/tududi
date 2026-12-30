@@ -19,6 +19,7 @@ const {
     TaskEvent,
 } = require('../../../models');
 const { createTestUser } = require('../../helpers/testUtils');
+const { getSubtasks } = require('../../../modules/tasks/operations/subtasks');
 const peopleService = require('../../../modules/people/service');
 const onboardingService = require('../../../modules/onboarding/service');
 const {
@@ -2813,6 +2814,53 @@ describe('MCP Tools Integration', () => {
                     '2026-08-09T04:59:59.999Z'
                 );
             });
+
+            it.each([
+                ['add_subtask', 'parent_id'],
+                ['create_task', 'parent_task_id'],
+            ])(
+                '%s puts the subtask after the ones already there',
+                async (tool, parentParam) => {
+                    const parent = await Task.create({
+                        user_id: user.id,
+                        name: 'Parent Task',
+                        status: 0,
+                    });
+                    await Task.create({
+                        user_id: user.id,
+                        name: 'First',
+                        parent_task_id: parent.id,
+                        order: 1,
+                    });
+                    await Task.create({
+                        user_id: user.id,
+                        name: 'Second',
+                        parent_task_id: parent.id,
+                        order: 2,
+                    });
+
+                    for (const name of ['Third', 'Fourth']) {
+                        const response = await callMcpTool(
+                            apiTokenValue,
+                            tool,
+                            { [parentParam]: parent.id, name }
+                        );
+                        expect(getToolContent(response).isError).toBe(false);
+                    }
+
+                    const { subtasks } = await getSubtasks(
+                        parent.id,
+                        user.id,
+                        'UTC'
+                    );
+                    expect(subtasks.map((subtask) => subtask.name)).toEqual([
+                        'First',
+                        'Second',
+                        'Third',
+                        'Fourth',
+                    ]);
+                }
+            );
 
             it('should create a subtask with none priority', async () => {
                 const parent = await Task.create({
