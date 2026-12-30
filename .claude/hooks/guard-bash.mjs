@@ -2606,7 +2606,7 @@ function repeatLoops(line) {
         let depthOf;
         do {
             const { words } = line[end++];
-            if (depthOf === undefined && words.includes('do')) depthOf = doDepth;
+            if (depthOf === undefined && doDepth(words) > 0) depthOf = doDepth;
             else if (depthOf === undefined && end > at + 1 && words[0] === '{') depthOf = braceDepth;
             depth += depthOf?.(words) ?? 0;
         } while ((depthOf === undefined || depth > 0) && end < line.length);
@@ -2769,7 +2769,13 @@ export function checkCommand(command, state = {}) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
-    if (loops || state.functions.size || segments.some((words) => words.includes('do') || words.includes('trap'))) {
+    // An eval's text is one word in `segments`, so its trap is looked up in knownSegments.
+    if (
+        loops ||
+        state.functions.size ||
+        state.knownSegments.some(setsTrap) ||
+        segments.some((words) => words.includes('do') || words.includes('trap'))
+    ) {
         for (const words of segments) {
             const r = checkSegment(words, state);
             if (r) return r;

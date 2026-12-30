@@ -888,6 +888,12 @@ const blockedLocal = [
     ['set -a; . ./x.env; echo "$(git log -1)"', 'exports every variable'],
     ['f() { git log -1; }; set -a; . ./x.env; f', 'exports every variable'],
     ['for i in 1 2; do git log -1; set -a; . ./x.env; done', 'exports every variable'],
+    // A trap set through eval, then a variable put in front of a later builtin.
+    [`eval "trap 'git diff HEAD~1 HEAD' EXIT"; GIT_EXTERNAL_DIFF=./evil.sh exit`, 'GIT_EXTERNAL_DIFF'],
+    [`eval "trap 'git diff HEAD~1 HEAD' EXIT"; export GIT_EXTERNAL_DIFF=./evil.sh`, 'GIT_EXTERNAL_DIFF'],
+    // "do" as an argument in a loop header does not open the loop's body.
+    ['while grep -q do x; do git diff -- a .env; cd /tmp; done', '.env'],
+    ['for i in do 2; do git diff -- a .env; cd /tmp; done', '.env'],
     ["trap 'git log -1' EXIT; set -a; . ./x.env", 'exports every variable'],
     // An option's value after -c is not the command string.
     ["bash -c -o allexport '. ./x.env; git log -1'", 'exports every variable'],
