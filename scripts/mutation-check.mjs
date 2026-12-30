@@ -359,6 +359,9 @@ export function ledgerEntry(s) {
 // It restarts the runner twice and then fails the whole run.
 const OUT_OF_MEMORY = /ran out of memory/;
 
+// What Stryker prints once its initial test run has passed.
+const INITIAL_RUN_PASSED = /Initial test run succeeded/;
+
 /**
  * The one-line notice for suites whose Stryker run ran out of memory.
  * @param {string[]} suites
@@ -576,11 +579,21 @@ async function runStryker(root, project, mutate, limitMs = null, jestTests = jes
     // out-of-memory message. `tail` keeps the end of the previous chunk, so a
     // message split between two chunks is still found.
     let outOfMemory = false;
+    let initialRunPassed = false;
+    let gaveUp = false;
     let tail = Buffer.alloc(0);
     const watch = (to) => (chunk) => {
         to.write(chunk);
         const text = Buffer.concat([tail, chunk]);
+        if (INITIAL_RUN_PASSED.test(text.toString())) initialRunPassed = true;
         if (OUT_OF_MEMORY.test(text.toString())) outOfMemory = true;
+        // Stryker starts the initial run over once. The same tests in the
+        // same memory run out again, so do not spend the budget on that.
+        // Once mutants are being tested a restart does recover.
+        if (detached && outOfMemory && !initialRunPassed && !gaveUp) {
+            gaveUp = true;
+            stop('SIGTERM');
+        }
         tail = text.subarray(-64);
     };
     try {
@@ -624,7 +637,7 @@ async function runStryker(root, project, mutate, limitMs = null, jestTests = jes
     }
     // A suite too big for one test runner process says nothing about the
     // change; report it as incomplete, like a run the budget stopped.
-    if (status !== 0 && outOfMemory) return { report: { files: {} }, cut, outOfMemory };
+    if (gaveUp || (status !== 0 && outOfMemory)) return { report: { files: {} }, cut, outOfMemory };
     if (status !== 0) fail(`Stryker (${project}) exited with ${status ?? signal}`);
     // Stryker writes no report when the ranges hold no mutable code.
     return { report: existsSync(report) ? readJson(report, 'Stryker report') : { files: {} }, cut };

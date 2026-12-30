@@ -256,7 +256,10 @@ test('exits 2 when the base ref does not exist', () => {
 // FAKE_OOM it prints Stryker's out-of-memory warning in two pieces and exits
 // 1, or with FAKE_OOM_RECOVERS writes its report and exits 0 as a Stryker run
 // whose restarted test runner finished would; FAKE_OOM may name several
-// suites, comma-separated. Nothing it starts lives longer
+// suites, comma-separated. With FAKE_OOM_RETRIES it keeps running after the
+// warning, as Stryker does while it starts the initial test run over, and logs
+// the SIGTERM that ends it. With FAKE_OOM_LATE the initial test run has passed
+// before the warning. Nothing it starts lives longer
 // than 30 s, so a broken kill cannot leave processes behind for long.
 const FAKE_STRYKER = `
 const { appendFileSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
@@ -312,11 +315,19 @@ if (project === process.env.FAKE_HANG) {
         process.exit(0);
     }, 30000);
 } else if ((process.env.FAKE_OOM ?? '').split(',').includes(project)) {
+    if (process.env.FAKE_OOM_LATE) process.stdout.write('INFO DryRunExecutor Initial test run succeeded. Ran 1 tests\\n');
     process.stdout.write('WARN ChildProcessProxy Child process [pid 1] ran out ');
+    if (process.env.FAKE_OOM_RETRIES) {
+        process.on('SIGTERM', () => {
+            appendFileSync('signals.log', 'SIGTERM\\n');
+            process.exit(Number(process.env.FAKE_OOM_RETRIES));
+        });
+        setTimeout(() => process.exit(1), 30000);
+    }
     setTimeout(() => {
         process.stdout.write('of memory.\\n');
-        if (process.env.FAKE_OOM_RECOVERS) writeReport();
-        else process.exitCode = 1;
+        if (process.env.FAKE_OOM_RECOVERS) setTimeout(writeReport, Number(process.env.FAKE_DELAY_MS ?? 0));
+        else if (!process.env.FAKE_OOM_RETRIES) process.exitCode = 1;
     }, 200);
 } else if (process.env.FAKE_EXIT) {
     process.stdout.write('ERROR Stryker Unexpected error occurred while running Stryker\\n');
@@ -874,6 +885,42 @@ test('a backend run out of memory is checked again against the backend test file
         assert.equal(clean.status, 0, clean.stdout + clean.stderr);
         assert.ok(clean.stdout.includes(`\n${notice}\n`), clean.stdout);
         assert.match(clean.stdout, /No new surviving mutants \(0 accepted in the ledger\)\./);
+    } finally {
+        cleanup(dir);
+    }
+});
+
+// Whatever status Stryker ends with, a stopped run is not a clean one.
+for (const status of ['143', '0']) {
+    test(`with a budget the first initial test run out of memory ends the suite (exit ${status})`, linuxOnly, () => {
+        const dir = strykerRepoWithTests();
+        try {
+            const began = Date.now();
+            const r = strykerRun(dir, '10', { FAKE_OOM: 'backend', FAKE_OOM_RETRIES: status, FAKE_CLEAN: '1' });
+            assert.equal(r.status, 0, r.stdout + r.stderr);
+            assert.ok(Date.now() - began < 20_000, 'waited for the second attempt');
+            assert.equal(signals(dir), 'SIGTERM\n');
+            assert.deepEqual(starts(dir), ['backend', 'backend-changed', 'frontend']);
+            assert.match(r.stdout, /backend ran out of memory running every related test/);
+            assert.doesNotMatch(r.stdout, /time budget/);
+        } finally {
+            cleanup(dir);
+        }
+    });
+}
+
+test('with a budget a test runner out of memory after the initial test run is left to recover', linuxOnly, () => {
+    const dir = strykerRepoWithTests();
+    try {
+        const r = strykerRun(dir, '10', {
+            FAKE_OOM: 'backend',
+            FAKE_OOM_LATE: '1',
+            FAKE_OOM_RECOVERS: '1',
+            FAKE_DELAY_MS: '500',
+        });
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.deepEqual(starts(dir), ['backend', 'frontend']);
+        assert.match(r.stdout, /backend\/services\/a\.js:2:12 EqualityOperator \(Survived\)/);
     } finally {
         cleanup(dir);
     }
