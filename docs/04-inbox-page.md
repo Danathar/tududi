@@ -196,7 +196,7 @@ Dates are also read in your interface language (Profile → Language) when it is
 | You write | Repeats |
 |-----------|---------|
 | `every day`, `daily` (at the end) | Every day |
-| `every 3 days`, `every other week`, `every 2 months` | That interval |
+| `every 3 days`, `every other week`, `every 2 months`, `every 2nd day`, `every third week` | That interval |
 | `every week`, `weekly` (at the end) | Every week |
 | `every weekday` | Monday to Friday |
 | `every mon, wed and fri` | Those weekdays |
@@ -206,6 +206,8 @@ Dates are also read in your interface language (Profile → Language) when it is
 | `every last day of the month` | The last day of each month |
 
 `daily`, `weekly` and `monthly` only count as the last word, so `Write weekly report` stays a plain name.
+
+There is no yearly repeat, so `every 4th of July` only sets the date, once.
 
 With the interface in German the same repeats can be written in German (the English phrases still work):
 

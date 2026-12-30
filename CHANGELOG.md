@@ -55,6 +55,10 @@ Notable changes to tududi. Versions match the git tags and the
   area), in the statistics AI assistants read over MCP and in the "Completed
   Today" list of the Telegram summary. Only the last occurrence of a series
   was counted there.
+- Typing "every 2nd day" or "every third week" when you add a task repeats it
+  at that interval. "Every 2nd day" made a task that repeated on the 2nd of
+  each month, and "every 4th of July" one that repeated on the 4th of each
+  month; that one now only sets the date.
 
 ## 2.1.11
 

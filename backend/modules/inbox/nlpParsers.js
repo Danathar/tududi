@@ -61,6 +61,9 @@ const DATE_LEAD_PATTERN =
 const WEEKDAY_PATTERN =
     '(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tues|tue|wed|thurs|thur|thu|fri|sat)';
 
+const MONTH_PATTERN =
+    '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+
 // Replace #tags, +projects, @people, ~areas and URLs with spaces of equal
 // length so the date parsers never match inside them and indexes stay aligned.
 const TOKEN_PATTERN = new RegExp(
@@ -163,8 +166,26 @@ const RECURRENCE_RULES = [
         }),
     },
     {
+        // "every 2nd day", "every third week". "Every 15th day of the month"
+        // is a day of the month, which the next rule reads.
         pattern:
-            /\bevery\s+month\s+on\s+the\s+(\d{1,2})(?:st|nd|rd|th)?\b|\bevery\s+(\d{1,2})(?:st|nd|rd|th)\b/i,
+            /\bevery\s+(second|third|fourth|(\d{1,2})(?:st|nd|rd|th))\s+(day|week|month)\b(?!\s+of\b)/i,
+        build: (m) => {
+            const interval = m[2] ? Number(m[2]) : ORDINALS[m[1].toLowerCase()];
+            if (interval < 1) return null;
+            return unitRecurrence(m[3], interval);
+        },
+    },
+    {
+        // A bare "every 15th" is a day of the month only when no unit or month
+        // name follows: "every 4th of July" is once a year, not every month.
+        pattern: new RegExp(
+            '\\bevery\\s+month\\s+on\\s+the\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b|' +
+                '\\bevery\\s+(\\d{1,2})(?:st|nd|rd|th)' +
+                '(?:(?:\\s+day)?\\s+of\\s+(?:the\\s+)?month\\b|' +
+                `\\b(?!\\s+(?:day|week|month|(?:of\\s+)?${MONTH_PATTERN})\\b))`,
+            'i'
+        ),
         build: (m) => {
             const day = Number(m[1] || m[2]);
             if (day < 1 || day > 31) return null;
