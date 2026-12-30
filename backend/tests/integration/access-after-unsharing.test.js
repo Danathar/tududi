@@ -1464,4 +1464,45 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
         expect(await statusOf(outsiderAgent, above)).toBe(403);
         expect(await statusOf(outsiderAgent, task)).toBe(403);
     });
+
+    it('opens a task moved while invitations were unanswered once they are accepted (#979)', async () => {
+        const mid = await Task.create({ name: 'Mid', user_id: owner.id });
+        const below = await Task.create({
+            name: 'Below',
+            user_id: owner.id,
+            parent_task_id: mid.id,
+        });
+        const task = await Task.create({
+            name: 'Owned',
+            user_id: owner.id,
+            parent_task_id: below.id,
+        });
+        const invite = (item, level) =>
+            ownerAgent
+                .post('/api/shares')
+                .send({
+                    resource_type: 'task',
+                    resource_uid: item.uid,
+                    access_level: level,
+                    ...withUser(outsider),
+                })
+                .expect(204);
+        await invite(mid, 'rw');
+        await invite(mid, 'ro');
+        await invite(below, 'rw');
+        await ownerAgent
+            .patch(`/api/task/${task.uid}`)
+            .send({ parent_task_id: mid.id })
+            .expect(200);
+        expect(await statusOf(outsiderAgent, task)).toBe(403);
+
+        await acceptAllInvitations(outsiderAgent);
+
+        expect(await statusOf(outsiderAgent, task)).toBe(200);
+        // The level is that of the owner's last share of the item above.
+        const res = await outsiderAgent
+            .patch(`/api/task/${task.uid}`)
+            .send({ name: 'Renamed' });
+        expect(res.status).toBe(403);
+    });
 });

@@ -234,6 +234,23 @@ const latestGrant = (resourceType, resourceUid, userId, transaction) =>
         transaction,
     });
 
+// Accepting an invitation finds the waiting rows by the source on the shared
+// item's own row, which a later share of the item at a lower level leaves
+// alone. A row handed to a share still waiting takes that source, or accepting
+// would miss it. A source from a share further up is not one of the item's.
+async function invitationSource(share) {
+    if (share.status !== 'pending' || !share.source_action_id) return null;
+    const action = await Action.findOne({
+        where: {
+            id: share.source_action_id,
+            resource_type: share.resource_type,
+            resource_uid: share.resource_uid,
+        },
+        attributes: ['id'],
+    });
+    return action ? action.id : null;
+}
+
 // The best share of a task further up, or of the goal above them all, that
 // still reaches the row's user, or null: one by the task owner or by someone
 // `canOpen` says still holds the task. An accepted share goes first, then one
@@ -242,7 +259,8 @@ const latestGrant = (resourceType, resourceUid, userId, transaction) =>
 // Only the owner of a task or goal can share it directly, so that is who shared
 // it: the sharer on the row may be an area or goal owner whose share reached the
 // same row later. For the same reason the level and source are those of the
-// share's own last grant, not the ones on its row.
+// share's own last grant, not the ones on its row, except for the source of a
+// waiting invitation (see invitationSource).
 async function bestShareAbove(row, task, canOpen, counts = () => true) {
     const chain = await withParents(task);
     const top = chain[chain.length - 1];
@@ -280,7 +298,9 @@ async function bestShareAbove(row, task, canOpen, counts = () => true) {
         const level = grant
             ? grant.access_level
             : levelGivenBy(share, sharerId);
-        const sourceActionId = grant ? grant.id : share.source_action_id;
+        const sourceActionId =
+            (await invitationSource(share)) ??
+            (grant ? grant.id : share.source_action_id);
         const writes =
             level === RW &&
             (byOwner || (await writesByOwnRight(sharerId, task)));

@@ -40,7 +40,8 @@ Notable changes to tududi. Versions match the git tags and the
   rights on a task you had shared as view only. A move that only changes the
   project does not: edit rights the old project's share added to your view-only
   share of a task stay. Moving many shared tasks at once no longer stalls the
-  app.
+  app. Accepting your invitations also opens a task that was moved while they
+  were unanswered.
 
   Shares made before this update are not corrected, so someone may still have
   edit rights they should have lost. To fix one, remove that person from the
