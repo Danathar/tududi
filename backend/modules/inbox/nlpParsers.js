@@ -64,6 +64,9 @@ const WEEKDAY_PATTERN =
 const MONTH_PATTERN =
     '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 
+const UNIT_PATTERN =
+    '(?:day|week|month|year|quarter|hour|weekday|workday|weekend)s?';
+
 // Replace #tags, +projects, @people, ~areas and URLs with spaces of equal
 // length so the date parsers never match inside them and indexes stay aligned.
 const TOKEN_PATTERN = new RegExp(
@@ -182,8 +185,8 @@ const RECURRENCE_RULES = [
         pattern: new RegExp(
             '\\bevery\\s+month\\s+on\\s+the\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b|' +
                 '\\bevery\\s+(\\d{1,2})(?:st|nd|rd|th)' +
-                '(?:(?:\\s+day)?\\s+of\\s+(?:the\\s+)?month\\b|' +
-                `\\b(?!\\s+(?:day|week|month|(?:of\\s+)?${MONTH_PATTERN})\\b))`,
+                '(?:(?:\\s+day)?\\s+of\\s+(?:(?:the|each|every)\\s+)?month\\b|' +
+                `\\b(?!\\s+(?:${UNIT_PATTERN}|(?:of\\s+)?${MONTH_PATTERN})\\b))`,
             'i'
         ),
         build: (m) => {

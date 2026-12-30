@@ -197,6 +197,10 @@ describe('inbox natural-language parsing', () => {
             'Pay rent every 5th of the month',
             'Pay rent every 5th of month',
             'Pay rent every 5th day of the month',
+            'Pay rent every 5th of each month',
+            'Pay rent every 5th of every month',
+            'Pay rent every 5th day of each month',
+            'Pay rent every 5th day of every month',
         ])('reads "%s" as a day of the month', (text) => {
             const result = processInboxItem(text, options);
             expect(result.parsed_recurrence).toEqual({
@@ -215,6 +219,21 @@ describe('inbox natural-language parsing', () => {
             const result = processInboxItem(text, options);
             expect(result.parsed_recurrence).toBeNull();
             expect(result.parsed_due_date).toBe(date);
+        });
+
+        it.each([
+            'year',
+            'quarter',
+            'hour',
+            'weekday',
+            'workday',
+            'weekend',
+            'days',
+            'weeks',
+        ])('does not read "every 2nd %s" as a day of the month', (unit) => {
+            expect(
+                parseRecurrence(`Call mum every 2nd ${unit}`, options)
+            ).toBeNull();
         });
 
         it('leaves "weekly" alone inside a title', () => {

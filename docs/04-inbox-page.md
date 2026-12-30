@@ -207,7 +207,7 @@ Dates are also read in your interface language (Profile → Language) when it is
 
 `daily`, `weekly` and `monthly` only count as the last word, so `Write weekly report` stays a plain name.
 
-There is no yearly repeat, so `every 4th of July` only sets the date, once.
+A yearly repeat cannot be typed here, so `every 4th of July` only sets the date, once.
 
 With the interface in German the same repeats can be written in German (the English phrases still work):
 
