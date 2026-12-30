@@ -475,6 +475,7 @@ describe('MCP Tools Integration', () => {
                 expect(task.order).toBeNull();
             });
 
+            it('should create a task with priority', async () => {
                 const response = await callMcpTool(
                     apiTokenValue,
                     'create_task',
