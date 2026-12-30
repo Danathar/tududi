@@ -1162,8 +1162,8 @@ Get check-ins (with value and note) and skipped days for a habit.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `uid` | string | Yes | Habit UID |
-| `start_date` | string | No | ISO 8601, defaults to 30 days ago |
-| `end_date` | string | No | ISO 8601, defaults to now |
+| `start_date` | string | No | `YYYY-MM-DD` (from the start of that day in your timezone) or ISO 8601, defaults to 30 days ago |
+| `end_date` | string | No | `YYYY-MM-DD` (through the end of that day in your timezone) or ISO 8601, defaults to now |
 
 ---
 
@@ -1187,8 +1187,8 @@ Get streaks, strength, the completion rate over judged periods and totals.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `uid` | string | Yes | Habit UID |
-| `start_date` | string | No | ISO 8601 |
-| `end_date` | string | No | ISO 8601 |
+| `start_date` | string | No | `YYYY-MM-DD` (from the start of that day in your timezone) or ISO 8601 |
+| `end_date` | string | No | `YYYY-MM-DD` (through the end of that day in your timezone) or ISO 8601 |
 
 ---
 
