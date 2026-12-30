@@ -1315,6 +1315,32 @@ describe('Universal Search Routes', () => {
                 expect(ids).not.toContain(removed.id);
             });
 
+            it('should ignore another user placement of a project for no_area', async () => {
+                const owner = await createTestUser({
+                    email: 'no-area-shared-owner@example.com',
+                });
+                const other = await createTestUser({
+                    email: 'no-area-other-viewer@example.com',
+                });
+                const otherArea = await Area.create({
+                    user_id: other.id,
+                    name: 'Other Area',
+                });
+                const project = await Project.create({
+                    user_id: owner.id,
+                    name: 'Placed By Someone Else',
+                });
+                await UserProjectArea.create({
+                    user_id: other.id,
+                    project_id: project.id,
+                    area_id: otherArea.id,
+                });
+
+                const ids = await scopeService.projectIdsInAnyArea(user.id);
+
+                expect(ids).not.toContain(project.id);
+            });
+
             it('should combine no_project with no_area to find unfiled tasks', async () => {
                 const area = await Area.create({
                     user_id: user.id,
