@@ -345,6 +345,23 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
                 expect(row.granted_by_user_id).toBe(owner.id);
             });
 
+            // Earlier versions put the latest sharer's name on a row, also on
+            // one the owner had shared with edit rights.
+            it('names the owner again on their edit share that carries the collaborator’s name', async () => {
+                await share(ownerAgent, 'task', task.uid, withUser(outsider));
+                await Permission.update(
+                    { granted_by_user_id: collab.id },
+                    { where: { user_id: outsider.id, resource_uid: task.uid } }
+                );
+
+                await unshareProject();
+
+                expect(await renameBy(outsiderAgent)).toBe(200);
+                const row = await rowOf(outsider);
+                expect(row.access_level).toBe('rw');
+                expect(row.granted_by_user_id).toBe(owner.id);
+            });
+
             it('stays when another member who can edit still gives edit rights', async () => {
                 await share(
                     ownerAgent,

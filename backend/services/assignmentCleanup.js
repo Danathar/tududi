@@ -620,7 +620,7 @@ async function passedOnTasksThatLeft(userId, project, tasks) {
 // write access only if someone who can edit the task stands behind them.
 async function dropOnwardShares(
     tasks,
-    { projectShares = new Set(), writesOnly = false } = {}
+    { projectShares = new Set(), writesOnly } = {}
 ) {
     const steps = writesOnly
         ? [lowerUnbackedWrites]
