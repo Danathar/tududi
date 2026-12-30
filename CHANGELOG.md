@@ -93,6 +93,8 @@ Notable changes to tududi. Versions match the git tags and the
   New subtasks go to the end of the list and take the parent's priority, and
   people who can edit a shared task can add subtasks to it. Reload open tabs
   to get the fix.
+- A subtask added by an AI assistant connected over MCP goes to the end of the
+  list instead of the top.
 
 ## 2.1.11
 

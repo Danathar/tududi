@@ -40,6 +40,7 @@ const {
     placementOf,
     moveSubtasksWithParent,
     hideUnreadableSubtasks,
+    nextSubtaskOrder,
 } = require('../../tasks/operations/subtasks');
 const {
     handleParentChildOnStatusChange,
@@ -615,6 +616,10 @@ function registerTaskTools(server, context, tools) {
                         : null,
                 completion_based: params.completion_based || false,
             };
+
+            if (resolvedParentId) {
+                taskData.order = await nextSubtaskOrder(resolvedParentId);
+            }
 
             if (params.estimated_minutes !== undefined) {
                 taskData.estimated_minutes = parseEstimatedMinutes(
@@ -1502,6 +1507,7 @@ function registerTaskTools(server, context, tools) {
                     params.due_date,
                     context.user.timezone
                 ),
+                order: await nextSubtaskOrder(parentTask.id),
                 ...placementOf(parentTask),
             };
 
