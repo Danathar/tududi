@@ -2571,11 +2571,14 @@ function functionBodies(line, names) {
     return bodies;
 }
 
-/** Whether the segment `words` starts a loop: `while`, `until`, `for` or `select`. */
+const LOOP_WORDS = new Set(['while', 'until', 'for', 'select']);
+
+/**
+ * Whether the segment `words` starts a loop, also behind words that may stand in
+ * front of one (`! time -p while`, `coproc NAME for`).
+ */
 function opensLoop(words) {
-    if (['for', 'select'].includes(barePrinter(words)[0])) return true;
-    const command = words.findIndex((w) => !KEYWORDS.has(w) || w === 'while' || w === 'until');
-    return ['while', 'until'].includes(words[command]);
+    return LOOP_WORDS.has(words.find((w, i) => LOOP_WORDS.has(w) || (!BEFORE_BRACE.has(w) && words[i - 1] !== 'coproc')));
 }
 
 /** Whether the segment `words` sets a trap. */
