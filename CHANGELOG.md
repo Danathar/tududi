@@ -11,6 +11,9 @@ Notable changes to tududi. Versions match the git tags and the
   called Classic. Appearance has its own page in the top-right user menu
   instead of a tab in Profile Settings, and choices save when you click them.
   Ported from upstream chrisvel/tududi#2225.
+- Search has a "has no Area" filter. It finds tasks that have no area of their
+  own and are not in a project that has one. Add "has no Project" to list only
+  the tasks that are not filed anywhere.
 
 ### Changed
 
@@ -22,6 +25,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- AI assistants connected over MCP that ask to include archived contacts get
+  active and archived contacts. They got only the archived ones.
 - Saving someone else's task that you have edit rights on keeps the owner's
   tags. They were replaced by copies in your own tag list, including when you
   only changed the status. AI assistants connected over MCP had the same fault.
@@ -32,6 +37,8 @@ Notable changes to tududi. Versions match the git tags and the
   edit rights no longer ends a view-only share the task is still under, and
   also ends edit rights on a task you had shared as view only. Moving many
   shared tasks at once no longer stalls the app.
+- Search no longer shows results for text you have since changed or cleared
+  when an older search answers late.
 - Completing the last occurrence of a repeating task counts it once in the
   completed today list and in the weekly completion numbers, not twice.
 - The next dates listed on a task that repeats monthly now start from its due

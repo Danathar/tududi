@@ -88,7 +88,8 @@ class SearchService {
         dueDateCondition,
         deferDateCondition,
         nowDate,
-        scopeWhere = null
+        scopeWhere = null,
+        areaProjectIds = []
     ) {
         const {
             searchQuery,
@@ -257,6 +258,20 @@ class SearchService {
             extraConditions.push({ project_id: null });
         }
 
+        // A task is in an area when it carries one or its project does.
+        if (extras.has('no_area')) {
+            extraConditions.push({ area_id: null });
+            // Skipped when empty: an empty NOT IN would reject every project.
+            if (areaProjectIds.length > 0) {
+                extraConditions.push({
+                    [Op.or]: [
+                        { project_id: null },
+                        { project_id: { [Op.notIn]: areaProjectIds } },
+                    ],
+                });
+            }
+        }
+
         conditions[Op.and] = extraConditions;
 
         return conditions;
@@ -329,7 +344,10 @@ class SearchService {
             dueDateCondition,
             deferDateCondition,
             nowDate,
-            await scopeService.taskScopeWhere(scope)
+            await scopeService.taskScopeWhere(scope),
+            params.extras.has('no_area')
+                ? await scopeService.projectIdsInAnyArea(userId)
+                : []
         );
         if (matchingIds) {
             conditions.id = { [Op.in]: matchingIds };
