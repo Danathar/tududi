@@ -2575,10 +2575,15 @@ const LOOP_WORDS = new Set(['while', 'until', 'for', 'select']);
 
 /**
  * Whether the segment `words` starts a loop, also behind words that may stand in
- * front of one (`! time -p while`, `coproc NAME for`).
+ * front of one (`! time -p while`, `coproc NAME for`, `function f { for`).
  */
 function opensLoop(words) {
-    return LOOP_WORDS.has(words.find((w, i) => LOOP_WORDS.has(w) || (!BEFORE_BRACE.has(w) && words[i - 1] !== 'coproc')));
+    const first = words.find(
+        (w, i) =>
+            LOOP_WORDS.has(w) ||
+            (!BEFORE_BRACE.has(w) && w !== 'function' && words[i - 1] !== 'coproc' && words[i - 1] !== 'function'),
+    );
+    return LOOP_WORDS.has(first);
 }
 
 /** Whether the segment `words` sets a trap. */

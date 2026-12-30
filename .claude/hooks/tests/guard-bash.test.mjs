@@ -1109,13 +1109,15 @@ const blockedLocal = [
     [`for i in 1 2; do echo hi; echo done; git diff -- a .env; cd /tmp; done`, 'may move the shell out of this checkout'],
     // What follows a loop is still followed.
     [`f() { git diff -- a .env; }; for i in 1 2; do :; done; cd /tmp; f`, 'may move the shell out of this checkout'],
-    // A loop is still a loop behind `time`, `!` or `coproc`.
+    // A loop is still a loop behind `time`, `!`, `coproc` or `function`.
     [`time while true; do git diff -- a .env; cd /tmp; done`, 'may move the shell out of this checkout'],
     [`time until git diff -- a .env; do cd /tmp; done`, 'may move the shell out of this checkout'],
     [`! time -p while git diff -- a .env; do cd /tmp; done`, 'may move the shell out of this checkout'],
     [`coproc while true; do git diff -- a .env; cd /tmp; done`, 'may move the shell out of this checkout'],
     [`coproc NAME while true; do git diff -- a .env; cd /tmp; done`, 'may move the shell out of this checkout'],
     [`coproc NAME for i in 1 2; do git diff -- a .env; cd /tmp; done`, 'may move the shell out of this checkout'],
+    [`function f { for i in 1 2; do git diff -- a .env; cd /tmp; done; }; f`, 'may move the shell out of this checkout'],
+    [`function f for i in 1 2; do git diff -- a .env; cd /tmp; done; f`, 'may move the shell out of this checkout'],
     // A trap action runs where the shell is by then.
     [`trap 'git diff -- a .env' EXIT; cd /tmp`, 'may move the shell out of this checkout'],
     [`command trap 'git diff -- a .env' EXIT; cd /tmp`, 'may move the shell out of this checkout'],
