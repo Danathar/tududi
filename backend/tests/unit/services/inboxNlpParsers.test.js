@@ -175,6 +175,67 @@ describe('inbox natural-language parsing', () => {
             expect(result.date).toBe(date);
         });
 
+        it.each([
+            ['Water plants every 2nd day', 'daily', 2, 'Water plants'],
+            ['Water plants every second day', 'daily', 2, 'Water plants'],
+            ['Clean filter every 3rd week', 'weekly', 3, 'Clean filter'],
+            ['Clean filter every third week', 'weekly', 3, 'Clean filter'],
+            ['Pay tax every 3rd month', 'monthly', 3, 'Pay tax'],
+            ['Back up every 10th day', 'daily', 10, 'Back up'],
+        ])('reads "%s" as an interval', (text, type, interval, title) => {
+            const result = parseRecurrence(text, options);
+            expect(result.recurrence).toEqual({
+                recurrence_type: type,
+                recurrence_interval: interval,
+            });
+            expect(result.date).toBe('2026-09-25');
+            expect(processInboxItem(text, options).cleaned_content).toBe(title);
+        });
+
+        it.each([
+            'Pay rent every 5th',
+            'Pay rent every 5th of the month',
+            'Pay rent every 5th of month',
+            'Pay rent every 5th day of the month',
+            'Pay rent every 5th of each month',
+            'Pay rent every 5th of every month',
+            'Pay rent every 5th day of each month',
+            'Pay rent every 5th day of every month',
+        ])('reads "%s" as a day of the month', (text) => {
+            const result = processInboxItem(text, options);
+            expect(result.parsed_recurrence).toEqual({
+                recurrence_type: 'monthly',
+                recurrence_interval: 1,
+                recurrence_month_day: 5,
+            });
+            expect(result.parsed_due_date).toBe('2026-10-05');
+            expect(result.cleaned_content).toBe('Pay rent');
+        });
+
+        it.each([
+            ['Buy flowers every 4th of July', '2027-07-04'],
+            ['Book the party every 25th December', '2026-12-25'],
+        ])('does not repeat "%s" every month', (text, date) => {
+            const result = processInboxItem(text, options);
+            expect(result.parsed_recurrence).toBeNull();
+            expect(result.parsed_due_date).toBe(date);
+        });
+
+        it.each([
+            'year',
+            'quarter',
+            'hour',
+            'weekday',
+            'workday',
+            'weekend',
+            'days',
+            'weeks',
+        ])('does not read "every 2nd %s" as a day of the month', (unit) => {
+            expect(
+                parseRecurrence(`Call mum every 2nd ${unit}`, options)
+            ).toBeNull();
+        });
+
         it('leaves "weekly" alone inside a title', () => {
             expect(parseRecurrence('Write weekly report', options)).toBeNull();
         });
