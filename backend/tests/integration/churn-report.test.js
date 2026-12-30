@@ -251,8 +251,12 @@ describe('GET /api/churn-report', () => {
                     count: 2,
                 },
                 { day: dayKey(daysAgo(1)), metric: 'deleted_other', count: 1 },
+                // The week before, and today, which is not a complete day
+                { day: dayKey(daysAgo(9)), metric: 'deleted_other', count: 4 },
+                { day: dayKey(daysAgo(0)), metric: 'deleted_other', count: 8 },
             ]);
-            const { current } = (await get()).body.last_7_days;
+            const { current, previous } = (await get()).body.last_7_days;
+            expect(previous.accounts_deleted.total).toBe(4);
             expect(current.subscriptions_canceled).toBe(2);
             expect(current.accounts_deleted).toEqual({
                 total: 3,
