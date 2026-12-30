@@ -462,7 +462,19 @@ describe('MCP Tools Integration', () => {
                 expect(content.task.status).toBe(0); // pending
             });
 
-            it('should create a task with priority', async () => {
+            it('leaves the order of a task without a parent unset', async () => {
+                const response = await callMcpTool(
+                    apiTokenValue,
+                    'create_task',
+                    { name: 'Top Level Task' }
+                );
+
+                const { content } = getToolContent(response);
+                const task = await Task.findByPk(content.task.id);
+                expect(task.parent_task_id).toBeNull();
+                expect(task.order).toBeNull();
+            });
+
                 const response = await callMcpTool(
                     apiTokenValue,
                     'create_task',
