@@ -7,6 +7,12 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Added
 
+- An instance that runs in hosted mode can offer a churn report: a read-only
+  summary at `GET /api/churn-report` with totals of sign-ups, trials,
+  subscriptions, cancellations and deleted accounts, and nothing that
+  identifies a person. It is off until `TUDUDI_CHURN_REPORT_TOKEN` is set.
+  In hosted mode, deleting an account now adds to anonymous daily totals.
+  Ported from upstream chrisvel/tududi#2222.
 - Three color themes, Sage, Clay and Mulberry, next to the current look, now
   called Classic. Appearance has its own page in the top-right user menu
   instead of a tab in Profile Settings, and choices save when you click them.
