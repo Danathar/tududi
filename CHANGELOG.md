@@ -7,27 +7,9 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Added
 
-- An instance that runs in hosted mode can offer a churn report: a read-only
-  summary at `GET /api/churn-report` with totals of sign-ups, trials,
-  subscriptions, cancellations and deleted accounts, and nothing that
-  identifies a person. It is off until `TUDUDI_CHURN_REPORT_TOKEN` is set.
-  In hosted mode, deleting an account now adds to anonymous daily totals.
-  Ported from upstream chrisvel/tududi#2222.
-- Three color themes, Sage, Clay and Mulberry, next to the current look, now
-  called Classic. Appearance has its own page in the top-right user menu
-  instead of a tab in Profile Settings, and choices save when you click them.
-  Ported from upstream chrisvel/tududi#2225.
 - Search has a "has no Area" filter. It finds tasks that have no area of their
   own and are not in a project that has one. Add "has no Project" to list only
   the tasks that are not filed anywhere.
-
-### Changed
-
-- In light mode, text that sits on a background photo turns light on dark
-  photos and darker on the others, so titles are easier to read. Ported from
-  upstream chrisvel/tududi#2225.
-- Saving your profile no longer turns the System light or dark mode off.
-  Ported from upstream chrisvel/tududi#2225.
 
 ### Fixed
 
@@ -103,6 +85,33 @@ Notable changes to tududi. Versions match the git tags and the
   to get the fix.
 - A subtask added by an AI assistant connected over MCP goes to the end of the
   list instead of the top.
+
+## 2.2.0
+
+### Added
+
+- An instance that runs in hosted mode can offer a churn report: a read-only
+  summary at `GET /api/churn-report` with totals of sign-ups, trials,
+  subscriptions, cancellations and deleted accounts, and nothing that
+  identifies a person. It is off until `TUDUDI_CHURN_REPORT_TOKEN` is set.
+  In hosted mode, deleting an account now adds to anonymous daily totals.
+  Ported from upstream chrisvel/tududi#2222.
+- Three color themes, Sage, Clay and Mulberry, next to the current look, now
+  called Classic. Appearance has its own page in the top-right user menu
+  instead of a tab in Profile Settings, and choices save when you click them.
+  Ported from upstream chrisvel/tududi#2225.
+
+### Changed
+
+- Links to the Cloud marketing homepage show a new preview picture, and a
+  title and description written for sharing, in all 26 languages. The homepage
+  is served only on the hostnames in `TUDUDI_LANDING_HOSTS`. Ported from
+  upstream chrisvel/tududi#2224.
+- In light mode, text that sits on a background photo turns light on dark
+  photos and darker on the others, so titles are easier to read. Ported from
+  upstream chrisvel/tududi#2225.
+- Saving your profile no longer turns the System light or dark mode off.
+  Ported from upstream chrisvel/tududi#2225.
 
 ## 2.1.12
 
