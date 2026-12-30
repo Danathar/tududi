@@ -45,7 +45,8 @@ Notable changes to tududi. Versions match the git tags and the
 
   Shares made before this update are not corrected, so someone may still have
   edit rights they should have lost. To fix one, remove that person from the
-  task's shares and share it again at the level you want.
+  shares of the task, or of the parent task, project or goal you shared with
+  them, and share it again at the level you want.
 - Search no longer shows results for text you have since changed or cleared
   when an older search answers late.
 - Completing the last occurrence of a repeating task counts it once in the
@@ -62,8 +63,12 @@ Notable changes to tududi. Versions match the git tags and the
   reported as not found. Only the owner can delete them.
 - When someone's access to your project drops from edit to view only, people
   they gave edit rights on your tasks drop to view only too, unless someone who
-  can edit the task still gives them edit rights. If the person gets edit rights
-  back, they have to share again.
+  can edit the task still gives them edit rights. A share you made of the task
+  itself goes back to the level you gave. The same applies when someone loses
+  your project completely, to people left with view only who had given others
+  edit rights. If the person gets edit rights back, they have to share again.
+  Rights passed on by someone who had already dropped to view only before this
+  update are not corrected.
 - Searching for several tags, or opening a saved view that uses them, shows
   nothing when one of the tags no longer exists. That tag was ignored, so items
   with only the other tags were shown.
