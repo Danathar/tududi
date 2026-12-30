@@ -142,6 +142,11 @@ const allowed = [
     "trap 'rm -f out.txt' EXIT; git log -1; cd /tmp",
     'git log --grep trap; cd /tmp',
     'git log --grep while; cd /tmp',
+    // Where a loop ends: a group around it or in it does not move that, and one left open is read to the end.
+    '{ for i in 1 2; do echo hi; done; git log -1; cd /tmp; }',
+    'for i in 1 2; { for j in 1 2; do echo hi; done; }; git log -1; cd /tmp',
+    'for i in 1 2; do :; { echo hi; }; done; git log -1; cd /tmp',
+    'while true; do cd /tmp',
     // A variable in front of a special builtin that no git, or a harmless one, can get.
     'GIT_EXTERNAL_DIFF=./m :',
     'X=1 eval true; git log -1',
@@ -149,6 +154,8 @@ const allowed = [
     "sh -c 'echo hi'; GIT_EXTERNAL_DIFF=./m :; git diff HEAD~1 HEAD",
     'GIT_PAGER=cat eval true; git log -1',
     'GIT_EXTERNAL_DIFF=./m true; git diff HEAD~1 HEAD',
+    // bash outside POSIX mode drops the variable when the builtin returns.
+    "bash -c 'GIT_EXTERNAL_DIFF=./m :; git diff HEAD~1 HEAD'",
     "trap 'git diff HEAD~1 HEAD' EXIT; GIT_EXTERNAL_DIFF=./m true",
     'set -a; . ./x.env; set +a; npm test',
     'set -a; . ./x.env; set +a; node scripts/check-policies.mjs',
@@ -1093,6 +1100,14 @@ const blockedLocal = [
     [`if true; then for i in 1 2; do git diff -- a .env; cd /tmp; done; fi`, 'may move the shell out of this checkout'],
     [`f() { for i in 1 2; do git diff -- a .env; cd /tmp; done; }; f`, 'may move the shell out of this checkout'],
     [`for i in 1 2; do x=$(git diff a b); cd /tmp; done`, 'may move the shell out of this checkout'],
+    // A loop after a reserved word, a condition of two commands, and "done" as an argument.
+    [`if true; then while git diff -- a .env; do cd /tmp; done; fi`, 'may move the shell out of this checkout'],
+    [`while true; git diff -- a .env; do cd /tmp; done`, 'may move the shell out of this checkout'],
+    [`for i in 1 2; do echo hi; echo done; git diff -- a .env; cd /tmp; done`, 'may move the shell out of this checkout'],
+    // What follows a loop is still followed.
+    [`f() { git diff -- a .env; }; for i in 1 2; do :; done; cd /tmp; f`, 'may move the shell out of this checkout'],
+    // A loop behind `time` is read again after an export, for its "do".
+    [`time while true; do git diff HEAD~1 HEAD; export GIT_EXTERNAL_DIFF=./m; done`, 'with GIT_EXTERNAL_DIFF= in its environment'],
     // A trap action runs where the shell is by then.
     [`trap 'git diff -- a .env' EXIT; cd /tmp`, 'may move the shell out of this checkout'],
     [`command trap 'git diff -- a .env' EXIT; cd /tmp`, 'may move the shell out of this checkout'],
@@ -1114,6 +1129,20 @@ const blockedLocal = [
     [`bash --posix -c 'GIT_EXTERNAL_DIFF=./m :; git diff HEAD~1 HEAD'`, 'with GIT_EXTERNAL_DIFF= in its environment'],
     [`sh -c 'GIT_EXTERNAL_DIFF=./m :; git diff HEAD~1 HEAD'`, 'with GIT_EXTERNAL_DIFF= in its environment'],
     [`export POSIXLY_CORRECT=1; GIT_EXTERNAL_DIFF=./m :; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    // Every special builtin keeps the variable in POSIX mode.
+    [`set -o posix; GIT_EXTERNAL_DIFF=./m break; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    [`set -o posix; GIT_EXTERNAL_DIFF=./m continue; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    [`set -o posix; GIT_EXTERNAL_DIFF=./m readonly; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    [`set -o posix; GIT_EXTERNAL_DIFF=./m return; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    [`set -o posix; GIT_EXTERNAL_DIFF=./m set; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    [`set -o posix; GIT_EXTERNAL_DIFF=./m shift; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    [`set -o posix; GIT_EXTERNAL_DIFF=./m times; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    [`set -o posix; GIT_EXTERNAL_DIFF=./m trap; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    [`set -o posix; GIT_EXTERNAL_DIFF=./m unset; git diff HEAD~1 HEAD`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    // The option is read after quote removal, where the line's text no longer spells it.
+    [`bash --po''six -c 'GIT_EXTERNAL_DIFF=./m :; git diff HEAD~1 HEAD'`, 'with GIT_EXTERNAL_DIFF= in its environment'],
+    // A value that is harmless to git is still recorded when it is the first one.
+    [`set -o posix; PATH=true :; npm test`, 'with PATH= set'],
     // A harmless value that may not last does not hide the one before it.
     [`set -o posix; GIT_PAGER=./m :; GIT_PAGER=cat :; git log -1`, 'with GIT_PAGER= in its environment'],
     // The brace body of a for loop runs again after the export at its end.

@@ -813,7 +813,7 @@ const SPECIAL_BUILTINS = new Set([
  */
 function exportBeforeBuiltin(cmd, inlineEnv, state) {
     if (!SPECIAL_BUILTINS.has(cmd) || !Object.keys(inlineEnv).length) return;
-    if (!state.posix && !state.knownSegments?.some(setsTrap)) return;
+    if (!state.posix && !state.knownSegments.some(setsTrap)) return;
     for (const [name, value] of Object.entries(inlineEnv)) {
         if (state.exportedEnv && Object.hasOwn(state.exportedEnv, name) && NOOP_PROGRAMS.has(value)) continue;
         (state.exportedEnv ??= {})[name] = value;
@@ -2583,7 +2583,7 @@ const setsTrap = (words) => barePrinter(words)[0] === 'trap';
 
 /** How many more `do ... done` bodies are open after the segment `words` than before it. */
 function doDepth(words) {
-    const command = words.findIndex((w) => !BEFORE_BRACE.has(w) && w !== '}');
+    const command = words.findIndex((w) => !BEFORE_BRACE.has(w));
     const reserved = command === -1 ? words : words.slice(0, command);
     return reserved.filter((w) => w === 'do').length - reserved.filter((w) => w === 'done').length;
 }
