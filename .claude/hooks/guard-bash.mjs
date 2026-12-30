@@ -90,8 +90,12 @@
 //     line that mentions ln, mv or cp, which can turn the folder into a link
 //     out of the checkout first; on such a line `git -C` is refused too. Git
 //     in a substitution after the cd (`cd /tmp; x=$(git diff a b)`) counts, and
-//     so does git in the body of a function called after it; one that runs
-//     before the cd does not.
+//     so does git in the body of a function called after it, in a trap action
+//     and in a loop whose earlier pass ran the cd; one that runs before the cd
+//     does not.
+//   - git after such a variable in front of a special builtin (`X=1 exit`,
+//     `source`, `eval`, `:`) on a line with a trap, whose action gets it, or in
+//     POSIX mode, where every later command does: it is read as an export.
 //   - git, node, npm or a shell run through xargs: xargs appends words read at
 //     run time (`printf '%s\n' --output=FILE | xargs git log`), so none of the
 //     argument checks here could see them.
@@ -792,6 +796,28 @@ function withPrefixEnv(env, state, check) {
     const refusal = check();
     state.prefixEnv = outer;
     return refusal;
+}
+
+// The special builtins. bash keeps an assignment in front of one for what the
+// builtin itself sets off, such as a trap action that runs as `X=1 exit` ends
+// the shell, and in POSIX mode for every later command too.
+const SPECIAL_BUILTINS = new Set([
+    ':', '.', 'break', 'continue', 'eval', 'exec', 'exit', 'export', 'readonly',
+    'return', 'set', 'shift', 'source', 'times', 'trap', 'unset',
+]);
+
+/**
+ * Record the assignments in front of the special builtin `cmd` as exported when
+ * a trap or a later command may get them, so checkCommand() reads the line again
+ * with them. A harmless value never replaces the one on record: it may not last.
+ */
+function exportBeforeBuiltin(cmd, inlineEnv, state) {
+    if (!SPECIAL_BUILTINS.has(cmd) || !Object.keys(inlineEnv).length) return;
+    if (!state.posix && !state.knownSegments?.some(setsTrap)) return;
+    for (const [name, value] of Object.entries(inlineEnv)) {
+        if (state.exportedEnv && Object.hasOwn(state.exportedEnv, name) && NOOP_PROGRAMS.has(value)) continue;
+        (state.exportedEnv ??= {})[name] = value;
+    }
 }
 
 // bash's long options whose value is the next word.
@@ -2229,6 +2255,7 @@ function checkSegment(words, state) {
         // bash's `exec -c` clears the environment just as `env -i` does. The
         // options are already one letter each (`exec -cl` is `-c -l`).
         if (cmd === 'exec') {
+            exportBeforeBuiltin(cmd, inlineEnv, state);
             // `exec <.env` and `exec 3<.env` keep the file open as stdin (or a
             // descriptor) for every later command in the shell, and `exec >FILE`
             // sends all later output into FILE, so they are refused here whether
@@ -2257,6 +2284,7 @@ function checkSegment(words, state) {
 
     const cmd = basename(w[0]);
     const args = w.slice(1);
+    exportBeforeBuiltin(cmd, inlineEnv, state);
     // `printf '%s\n' --output=FILE | xargs git log` and
     // `printf '%s\n' /dev/null .env | xargs git diff` reach git with options
     // and operands this hook never sees, under the git allow rules.
@@ -2431,10 +2459,13 @@ function checkSegment(words, state) {
     }
     if (SHELLS.has(cmd)) {
         // `bash -a -c '...'` exports what the string assigns, in that shell only.
-        const outer = state.allexport;
+        // sh is bash in POSIX mode on many systems.
+        const { allexport: outer, posix } = state;
         if (readShellOptions(args).allexport) state.allexport = true;
+        if (cmd === 'sh' || args.some((a) => /posix/i.test(a))) state.posix = true;
         const refusal = withPrefixEnv(inlineEnv, state, () => checkShellScripts(cmd, args, words, state));
         state.allexport = outer;
+        state.posix = posix;
         return refusal;
     }
     // bash opens a redirection written on eval before eval runs its text, so
@@ -2540,17 +2571,63 @@ function functionBodies(line, names) {
     return bodies;
 }
 
+/** Whether the segment `words` starts a loop: `while`, `until`, `for` or `select`. */
+function opensLoop(words) {
+    if (['for', 'select'].includes(barePrinter(words)[0])) return true;
+    const command = words.findIndex((w) => !KEYWORDS.has(w) || w === 'while' || w === 'until');
+    return ['while', 'until'].includes(words[command]);
+}
+
+/** Whether the segment `words` sets a trap. */
+const setsTrap = (words) => barePrinter(words)[0] === 'trap';
+
+/** How many more `do ... done` bodies are open after the segment `words` than before it. */
+function doDepth(words) {
+    const command = words.findIndex((w) => !BEFORE_BRACE.has(w) && w !== '}');
+    const reserved = command === -1 ? words : words.slice(0, command);
+    return reserved.filter((w) => w === 'do').length - reserved.filter((w) => w === 'done').length;
+}
+
 /**
- * The refusal for git, node or npm that a substitution or a function call on
- * `line` runs after a `cd` that may leave the checkout, or null. checkCommand()
- * reads every substitution before the segments and a function body where it is
- * written, so neither saw a `cd` that stands between. Here the line is followed
+ * `line` with each outermost loop written twice, the second time marked `again`:
+ * what a loop's first pass did to the shell holds for all of its second. The
+ * body is `do ... done` or, after `for` and `select`, `{ ... }`. A loop whose end
+ * is not found runs to the end of the line, which can only refuse more.
+ */
+function repeatLoops(line) {
+    const out = [];
+    for (let at = 0; at < line.length; at++) {
+        if (!opensLoop(line[at].words)) {
+            out.push(line[at]);
+            continue;
+        }
+        let end = at;
+        let depth = 0;
+        let depthOf;
+        do {
+            const { words } = line[end++];
+            if (depthOf === undefined && words.includes('do')) depthOf = doDepth;
+            else if (depthOf === undefined && end > at + 1 && words[0] === '{') depthOf = braceDepth;
+            depth += depthOf?.(words) ?? 0;
+        } while ((depthOf === undefined || depth > 0) && end < line.length);
+        const loop = line.slice(at, end);
+        out.push(...loop, ...loop.map((part) => ({ ...part, again: true })));
+        at = end - 1;
+    }
+    return out;
+}
+
+/**
+ * The refusal for git, node or npm that a substitution, a loop's next pass or a
+ * function call on `line` runs after a `cd` that may leave the checkout, or
+ * null. checkCommand() reads every substitution before the segments, and a loop
+ * or function body where it is written, so none saw a `cd` that runs between. Here the line is followed
  * in the order it runs: `shell.leftCheckout` starts as the line did and is set
  * by the segment that moves the shell, a call's body included. Outside a body
  * the segments themselves were checked already, so only their `cd` counts.
  */
 function checkAfterDirectoryChange(line, shell, inBody = false) {
-    for (const { words, subs } of line) {
+    for (const { words, subs, again } of repeatLoops(line)) {
         spend();
         if (shell.leftCheckout !== undefined) {
             for (const sub of subs) {
@@ -2558,9 +2635,9 @@ function checkAfterDirectoryChange(line, shell, inBody = false) {
                 if (r) return r;
             }
         }
-        if (inBody || shell.leftCheckout === undefined) {
+        if (inBody || again || shell.leftCheckout === undefined) {
             const r = checkSegment(words, shell);
-            if (r && inBody) return r;
+            if (r && (inBody || again)) return r;
         }
         const name = commandWord(words[0] === 'function' ? words.slice(3) : words);
         const body = shell.functionBodies?.get(name);
@@ -2587,6 +2664,8 @@ export function checkCommand(command, state = {}) {
     // statement sets it (`export CDPATH=...`, `declare`, `readonly`, an array)
     // and wherever the cd stands, a substitution before the assignment included.
     if (command.includes('CDPATH')) state.cdpath = true;
+    // POSIX mode has several spellings: `set -o posix`, `shopt -so posix`, POSIXLY_CORRECT.
+    if (/posix/i.test(command)) state.posix = true;
     const arithmetic = checkArithmeticAssignments(command);
     if (arithmetic) return arithmetic;
     // tokenize() reads a line holding an extended glob group both ways: Claude
@@ -2652,10 +2731,14 @@ export function checkCommand(command, state = {}) {
         const r = checkSegment(words, state);
         if (r) return r;
     }
-    // Substitutions and function bodies were read without the `cd` before them.
-    // On a line that started outside the checkout only a call is left to read:
-    // its substitutions were checked as outside already.
-    if (state.leftCheckout !== undefined && (state.functionBodies?.size || (leftBefore === undefined && substitutions.length))) {
+    // Substitutions, function bodies and loops were read without the `cd` that
+    // runs before them. On a line that started outside the checkout only a call
+    // is left to read: the rest was checked as outside already.
+    const loops = segments.some(opensLoop);
+    if (
+        state.leftCheckout !== undefined &&
+        (state.functionBodies?.size || (leftBefore === undefined && (substitutions.length || loops)))
+    ) {
         line ??= placed();
         const runs = line
             .filter((part) => !part.defines)
@@ -2664,6 +2747,13 @@ export function checkCommand(command, state = {}) {
         const shell = Object.assign(Object.create(state), { leftCheckout: leftBefore, rechecking: true });
         const r = checkAfterDirectoryChange(runs, shell);
         if (r) return r;
+    }
+    // A trap action runs wherever the shell is by then, so after any `cd` on the line.
+    if (state.leftCheckout !== undefined && leftBefore === undefined) {
+        for (const words of state.knownSegments.filter(setsTrap)) {
+            const r = checkSegment(words, state);
+            if (r) return r;
+        }
     }
     if ((!state.allexport || exporting) && exported() === exportedBefore) return null;
     // This line turned allexport on or exported a variable. A substitution was
@@ -2679,7 +2769,7 @@ export function checkCommand(command, state = {}) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
-    if (state.functions.size || segments.some((words) => words.includes('do') || words.includes('trap'))) {
+    if (loops || state.functions.size || segments.some((words) => words.includes('do') || words.includes('trap'))) {
         for (const words of segments) {
             const r = checkSegment(words, state);
             if (r) return r;
