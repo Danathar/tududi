@@ -17,6 +17,9 @@ Notable changes to tududi. Versions match the git tags and the
   called Classic. Appearance has its own page in the top-right user menu
   instead of a tab in Profile Settings, and choices save when you click them.
   Ported from upstream chrisvel/tududi#2225.
+- Search has a "has no Area" filter. It finds tasks that have no area of their
+  own and are not in a project that has one. Add "has no Project" to list only
+  the tasks that are not filed anywhere.
 
 ### Changed
 
@@ -28,8 +31,34 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
-- Completing the last occurrence of a repeating task counts it once in the
-  completed today list and in the weekly completion numbers, not twice.
+- You can check habits on and off from the Today page. A planned habit's row
+  has the same check-in control as the Habits page, and clicking the tick of a
+  done habit takes back the day's latest check-in. Ported from upstream
+  chrisvel/tududi#2229.
+- AI assistants connected over MCP that ask to include archived contacts get
+  active and archived contacts. They got only the archived ones.
+- Saving someone else's task that you have edit rights on keeps the owner's
+  tags. They were replaced by copies in your own tag list, including when you
+  only changed the status. AI assistants connected over MCP had the same fault.
+- When you remove someone from a project, a person they gave edit rights on
+  your task no longer keeps those rights because someone else shared it with
+  them as view only. They keep view access, and keep edit rights only if
+  someone else still gives them. This also holds for a task that left the
+  project without the move being recorded in its history. Moving a task to
+  another parent task or goal, away from the one that gave edit rights, no
+  longer ends a view-only share the task is still under, and also ends edit
+  rights on a task you had shared as view only. A move that only changes the
+  project does not: edit rights the old project's share added to your view-only
+  share of a task stay. Moving many shared tasks at once no longer stalls the
+  app. Accepting your invitations also opens a task that was moved while they
+  were unanswered.
+
+  Shares made before this update are not corrected, so someone may still have
+  edit rights they should have lost. To fix one, remove that person from the
+  shares of the task, or of the parent task, project or goal you shared with
+  them, and share it again at the level you want.
+- Search no longer shows results for text you have since changed or cleared
+  when an older search answers late.
 - The next dates listed on a task that repeats monthly now start from its due
   date, so they match where the task moves when you complete it. A task due
   every 3 months could list the wrong months, and one due this month could
@@ -40,6 +69,14 @@ Notable changes to tududi. Versions match the git tags and the
 - AI assistants connected over MCP can open and edit goals and areas shared
   with you, following the same rules as the web app. They were listed, then
   reported as not found. Only the owner can delete them.
+- When someone's access to your project drops from edit to view only, people
+  they gave edit rights on your tasks drop to view only too, unless someone who
+  can edit the task still gives them edit rights. A share you made of the task
+  itself goes back to the level you gave. The same applies when someone loses
+  your project completely, to people left with view only who had given others
+  edit rights. If the person gets edit rights back, they have to share again.
+  Rights passed on by someone who had already dropped to view only before this
+  update are not corrected.
 - Searching for several tags, or opening a saved view that uses them, shows
   nothing when one of the tags no longer exists. That tag was ignored, so items
   with only the other tags were shown.
@@ -51,6 +88,40 @@ Notable changes to tududi. Versions match the git tags and the
   area), in the statistics AI assistants read over MCP and in the "Completed
   Today" list of the Telegram summary. Only the last occurrence of a series
   was counted there.
+- The month arrows in the calendar and in the date and time picker no longer
+  skip a month or stay put when you are on the 29th to 31st.
+- Asking an AI assistant connected over MCP for habit check-ins or statistics
+  by date now covers whole days in your timezone, including the end day.
+- Typing "every 2nd day" or "every third week" when you add a task repeats it
+  at that interval. "Every 2nd day" made a task that repeated on the 2nd of
+  each month, and "every 4th of July" one that repeated on the 4th of each
+  month; that one now only sets the date.
+- Adding a subtask in the task window or on the task page no longer deletes
+  subtasks that screen had not loaded, such as ones added on another device.
+  New subtasks go to the end of the list and take the parent's priority, and
+  people who can edit a shared task can add subtasks to it. Reload open tabs
+  to get the fix.
+- A subtask added by an AI assistant connected over MCP goes to the end of the
+  list instead of the top.
+
+## 2.1.12
+
+### Changed
+
+- The Cloud marketing homepage has a new design built around a building, in
+  all 26 languages. It is served only on the hostnames in
+  `TUDUDI_LANDING_HOSTS`. Ported from upstream chrisvel/tududi#2221.
+- When a decided price rise starts, the marketing pages, the blog and the
+  subscription page show the new price by themselves. The built-in rise
+  starts on 1 January 2027 (UTC). What the payment provider charges is set
+  there and does not follow. A site that sets its own prices in
+  `TUDUDI_PRICING_JSON` and plans no rise must include `"next":null`. Ported
+  from upstream chrisvel/tududi#2221.
+
+### Fixed
+
+- Completing the last occurrence of a repeating task counts it once in the
+  completed today list and in the weekly completion numbers, not twice.
 
 ## 2.1.11
 

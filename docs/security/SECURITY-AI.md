@@ -106,7 +106,14 @@ that leaves the checkout comes before them on the line
 `NAME() { ...; }` or `function NAME { ...; }` function that runs them. What runs
 before the `cd` is not affected (`x=$(git describe); cd /tmp`). A function whose
 body is not written in braces (`NAME() ( ... )`) is read only where it is
-defined.
+defined. Two more places run after a `cd` written below them, and are refused
+the same way: a loop whose next pass follows it
+(`for i in 1 2; do git diff a b; cd /tmp; done`) and a `trap` action.
+
+A variable git must not get is also refused in front of a shell builtin such as
+`exit`, `source` or `eval` when the line sets a `trap` that runs git, since bash
+hands it to the trap action (`GIT_EXTERNAL_DIFF=x exit`). In POSIX mode, or in
+`sh`, it stays set for every later command, so git after it is refused too.
 
 The guard refuses `HOME`, `PATH`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` name
 assigned without a `NAME=value` word, too: `read`, `printf -v`, `let`, `(( ))`,

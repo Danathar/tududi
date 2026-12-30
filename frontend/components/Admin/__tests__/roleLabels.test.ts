@@ -1,7 +1,8 @@
 import { TFunction } from 'i18next';
 import { roleDescription, roleName } from '../roleLabels';
 
-const t = ((_key: string, fallback: string) => fallback) as unknown as TFunction;
+const t = ((_key: string, fallback: string) =>
+    fallback) as unknown as TFunction;
 
 describe('roleLabels', () => {
     it('calls the instance admin the superadmin on a hosted instance', () => {

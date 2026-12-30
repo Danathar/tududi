@@ -40,6 +40,7 @@ const {
     placementOf,
     moveSubtasksWithParent,
     hideUnreadableSubtasks,
+    nextSubtaskOrder,
 } = require('../../tasks/operations/subtasks');
 const {
     handleParentChildOnStatusChange,
@@ -616,6 +617,10 @@ function registerTaskTools(server, context, tools) {
                 completion_based: params.completion_based || false,
             };
 
+            if (resolvedParentId) {
+                taskData.order = await nextSubtaskOrder(resolvedParentId);
+            }
+
             if (params.estimated_minutes !== undefined) {
                 taskData.estimated_minutes = parseEstimatedMinutes(
                     params.estimated_minutes
@@ -1068,9 +1073,10 @@ function registerTaskTools(server, context, tools) {
                     { transaction, oldParentId: oldPosition.parent_task_id }
                 );
 
+                // Tags belong to the task's owner, whoever saves it.
                 tagInstances = await resolveTagsForTransaction(
                     params.tags,
-                    context.userId,
+                    task.user_id,
                     transaction
                 );
                 if (tagInstances !== undefined) {
@@ -1501,6 +1507,7 @@ function registerTaskTools(server, context, tools) {
                     params.due_date,
                     context.user.timezone
                 ),
+                order: await nextSubtaskOrder(parentTask.id),
                 ...placementOf(parentTask),
             };
 

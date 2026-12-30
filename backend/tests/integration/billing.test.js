@@ -217,6 +217,8 @@ describe('Billing with hosted mode on', () => {
                 pricing.next = { ...pricing.next, from: '2000-01-01' };
                 const after = await agent.get('/api/billing');
                 expect(after.body.pricing.next).toBeNull();
+                expect(after.body.pricing.monthly).toBe(7);
+                expect(after.body.pricing.annual).toBe(70);
             } finally {
                 pricing.next = next;
             }
