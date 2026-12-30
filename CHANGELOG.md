@@ -53,8 +53,6 @@ Notable changes to tududi. Versions match the git tags and the
   them, and share it again at the level you want.
 - Search no longer shows results for text you have since changed or cleared
   when an older search answers late.
-- Completing the last occurrence of a repeating task counts it once in the
-  completed today list and in the weekly completion numbers, not twice.
 - The next dates listed on a task that repeats monthly now start from its due
   date, so they match where the task moves when you complete it. A task due
   every 3 months could list the wrong months, and one due this month could
@@ -99,6 +97,25 @@ Notable changes to tududi. Versions match the git tags and the
   to get the fix.
 - A subtask added by an AI assistant connected over MCP goes to the end of the
   list instead of the top.
+
+## 2.1.12
+
+### Changed
+
+- The Cloud marketing homepage has a new design built around a building, in
+  all 26 languages. It is served only on the hostnames in
+  `TUDUDI_LANDING_HOSTS`. Ported from upstream chrisvel/tududi#2221.
+- When a decided price rise starts, the marketing pages, the blog and the
+  subscription page show the new price by themselves. The built-in rise
+  starts on 1 January 2027 (UTC). What the payment provider charges is set
+  there and does not follow. A site that sets its own prices in
+  `TUDUDI_PRICING_JSON` and plans no rise must include `"next":null`. Ported
+  from upstream chrisvel/tududi#2221.
+
+### Fixed
+
+- Completing the last occurrence of a repeating task counts it once in the
+  completed today list and in the weekly completion numbers, not twice.
 
 ## 2.1.11
 

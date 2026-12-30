@@ -89,9 +89,14 @@ someone who signed up only to misuse them.
 - **Price rises are announced.** While `pricing.next` in `config/config.js`
   (or `TUDUDI_PRICING_JSON`) names a later day, the marketing page, the
   subscription page and the reminder emails all quote the new price and that
-  subscribing first keeps today's (`services/pricingService.js`).
-  `TUDUDI_PRICING_JSON` is merged over the built-in values, so a site that
-  sets its own prices and has no rise planned must include `"next":null`.
+  subscribing first keeps today's (`services/pricingService.js`). From that
+  day, midnight UTC, the marketing page, the blog and the subscription page
+  show the new price by themselves (`currentPricing`), with no deploy or
+  restart. What Stripe or Paddle charges is set at the provider and does not
+  follow.
+  `TUDUDI_PRICING_JSON`, or `TUDUDI_LANDING_PRICING_JSON` when that is unset,
+  is merged over the built-in values, so a site that sets its own prices and
+  has no rise planned must include `"next":null`.
 - **Then read-only.** With `TUDUDI_REQUIRE_SUBSCRIPTION`, an ended, never-paid
   trial can still `GET` everything (and export) for
   `TUDUDI_TRIAL_READ_ONLY_DAYS`; writes answer `402 TRIAL_ENDED`.
@@ -394,7 +399,7 @@ and is switched on per hostname:
 |---|---|
 | `TUDUDI_LANDING_HOSTS` | comma-separated hostnames that get the marketing page, e.g. `tududi.com,www.tududi.com`. Empty (default) means it is never served |
 | `TUDUDI_LANDING_URL` | canonical origin used in `hreflang` and canonical tags; defaults to `https://` plus the first host |
-| `TUDUDI_LANDING_PRICING_JSON` | overrides for the prices printed on the page: `{"monthly":5,"annual":49,"standard":99,"business":499,"launchActive":true}` |
+| `TUDUDI_LANDING_PRICING_JSON` | overrides for the prices printed on the page: `{"monthly":5,"annual":49,"standard":99,"business":499,"launchActive":true,"next":null}` |
 
 On a landing host, `/` and `/<locale>` render the page, `/landing-assets/*`
 serves its images, `/api/*` still works (so health checks do), and every
@@ -403,21 +408,30 @@ pages exist on exactly one hostname. On any other host the middleware is a
 no-op. The Free plan limits printed on the page come from the plan catalog,
 so `TUDUDI_PLANS_JSON` changes the copy too.
 
-The page carries its own `Content-Security-Policy` (Google Fonts, Font
-Awesome from cdnjs, Google Analytics, the GitHub API for the star count).
+The homepage (`views/landing.ejs`, `views/partials/home/`) is built from
+switches: a button with `data-set="group:value"` shows the elements whose
+`data-show` lists that pair, and everything is in the HTML from the start. The
+building at the top is sample data, written once per company and household in
+`partials/home/building.ejs` with its words under `home.sample` in each
+catalog. It has its own stylesheet, `partials/home/styles.ejs`; `/cloud`,
+`/contact` and the legal pages use `partials/styles.ejs`.
+
+The page carries its own `Content-Security-Policy`. The outside hosts it
+allows for scripts and connections are Google Tag Manager, Google Analytics
+and `dyneteq.com`; images may come from any `https:` address. Fonts and icons
+are self-hosted, and the server fetches the GitHub star count itself.
 `node backend/scripts/landing-i18n-check.js` reports locale keys that are
 missing or whose `{{placeholders}}` differ from English.
 
 ### Release-notes signup
 
-The page's signup section and its footer take an email for release notes.
-Both post to `POST /waitlist` on the landing host, never to a third party,
-and write one `waitlist_subscribers` row per address (the name is older than
+The page's footer takes an email for release notes. It posts to
+`POST /waitlist` on the landing host, never to a third party, and writes one `waitlist_subscribers` row per address (the name is older than
 the feature), counting a repeat submission in `submission_count` rather than
 adding a row. The answer is the same redirect whether the address was new,
 already listed or malformed, so the form cannot be used to find out who has
-signed up. `source` records which form it was (`waitlist`, `footer`, and
-older rows may say `hero`, `cloud`, `pricing` or `app`).
+signed up. `source` records which form it was (`footer`; older rows may say
+`waitlist`, `hero`, `cloud`, `pricing` or `app`).
 
 Every Cloud call to action links to `/register` on the app. Registration on
 a hosted instance follows the admin toggle (`registration_enabled`) alone,
