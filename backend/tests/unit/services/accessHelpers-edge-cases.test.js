@@ -141,6 +141,9 @@ describe('applyPerms', () => {
                 access_level: existingLevel,
                 status: 'pending',
                 propagation: 'direct',
+                // The same person sharing again. What a row keeps after a
+                // share by someone else is covered in applyPerms.test.js.
+                granted_by_user_id: 2,
                 source_action_id: null,
                 update,
             });
@@ -161,7 +164,6 @@ describe('applyPerms', () => {
                 expect.objectContaining({
                     access_level: expected,
                     status: 'accepted',
-                    source_action_id: null,
                 }),
                 { transaction: tx }
             );
@@ -192,15 +194,16 @@ describe('applyPerms', () => {
             ],
         });
 
-        // A direct share stays direct when a container grant reaches it
+        // A direct share stays direct when a container grant reaches it, and
+        // keeps its own source
         expect(update).toHaveBeenCalledWith(
             expect.objectContaining({
                 status: 'pending',
                 propagation: 'direct',
-                source_action_id: 7,
             }),
             { transaction: tx }
         );
+        expect(update.mock.calls[0][0]).not.toHaveProperty('source_action_id');
     });
 });
 

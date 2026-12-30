@@ -49,7 +49,7 @@ async function collectProjectDescendants(projectId) {
     };
 }
 
-async function collectTaskSubtree(taskId, seedUid) {
+async function collectTaskSubtree(taskId, seedUid, { transaction } = {}) {
     const taskUids = new Set(seedUid ? [seedUid] : []);
     const queue = [{ id: taskId }];
     while (queue.length) {
@@ -58,6 +58,7 @@ async function collectTaskSubtree(taskId, seedUid) {
             where: { parent_task_id: node.id },
             attributes: ['id', 'uid'],
             raw: true,
+            transaction,
         });
         for (const c of children) {
             if (!taskUids.has(c.uid)) {
