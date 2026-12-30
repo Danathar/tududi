@@ -2574,16 +2574,16 @@ function functionBodies(line, names) {
 const LOOP_WORDS = new Set(['while', 'until', 'for', 'select']);
 
 /**
- * Whether the segment `words` starts a loop, also behind words that may stand in
- * front of one (`! time -p while`, `coproc NAME for`, `function f { for`).
+ * The word that starts a loop in the segment `words`, or undefined, also behind
+ * words that may stand in front of one (`! time -p while`, `coproc NAME for`, `function f { for`).
  */
-function opensLoop(words) {
+function loopWord(words) {
     const first = words.find(
         (w, i) =>
             LOOP_WORDS.has(w) ||
             (!BEFORE_BRACE.has(w) && w !== 'function' && words[i - 1] !== 'coproc' && words[i - 1] !== 'function'),
     );
-    return LOOP_WORDS.has(first);
+    return LOOP_WORDS.has(first) ? first : undefined;
 }
 
 /** Whether the segment `words` sets a trap. */
@@ -2599,23 +2599,25 @@ function doDepth(words) {
 /**
  * `line` with each outermost loop written twice, the second time marked `again`:
  * what a loop's first pass did to the shell holds for all of its second. The
- * body is `do ... done` or, after `for` and `select`, `{ ... }`. A loop whose end
- * is not found runs to the end of the line, which can only refuse more.
+ * body is `do ... done` or, after `for` and `select`, `{ ... }`; a brace group in
+ * a `while` or `until` condition is not a body. A loop whose end is not found runs to the end of the line, which can only refuse more.
  */
 function repeatLoops(line) {
     const out = [];
     for (let at = 0; at < line.length; at++) {
-        if (!opensLoop(line[at].words)) {
+        const loopKind = loopWord(line[at].words);
+        if (!loopKind) {
             out.push(line[at]);
             continue;
         }
         let end = at;
         let depth = 0;
         let depthOf;
+        const braceBody = loopKind === 'for' || loopKind === 'select';
         do {
             const { words } = line[end++];
             if (depthOf === undefined && doDepth(words) > 0) depthOf = doDepth;
-            else if (depthOf === undefined && end > at + 1 && words[0] === '{') depthOf = braceDepth;
+            else if (depthOf === undefined && braceBody && end > at + 1 && words[0] === '{') depthOf = braceDepth;
             depth += depthOf?.(words) ?? 0;
         } while ((depthOf === undefined || depth > 0) && end < line.length);
         const loop = line.slice(at, end);
@@ -2742,7 +2744,7 @@ export function checkCommand(command, state = {}) {
     // Substitutions, function bodies and loops were read without the `cd` that
     // runs before them. On a line that started outside the checkout only a call
     // is left to read: the rest was checked as outside already.
-    const loops = segments.some(opensLoop);
+    const loops = segments.some(loopWord);
     if (
         state.leftCheckout !== undefined &&
         (state.functionBodies?.size || (leftBefore === undefined && (substitutions.length || loops)))

@@ -1103,6 +1103,9 @@ const blockedLocal = [
     [`if true; then for i in 1 2; do git diff -- a .env; cd /tmp; done; fi`, 'may move the shell out of this checkout'],
     [`f() { for i in 1 2; do git diff -- a .env; cd /tmp; done; }; f`, 'may move the shell out of this checkout'],
     [`for i in 1 2; do x=$(git diff a b); cd /tmp; done`, 'may move the shell out of this checkout'],
+    // A brace group in a while or until condition is not the loop's body.
+    [`while true; { git diff -- a .env; }; do cd /tmp; done`, 'may move the shell out of this checkout'],
+    [`until false; { git diff -- a .env; }; do cd /tmp; done`, 'may move the shell out of this checkout'],
     // A loop after a reserved word, a condition of two commands, and "done" as an argument.
     [`if true; then while git diff -- a .env; do cd /tmp; done; fi`, 'may move the shell out of this checkout'],
     [`while true; git diff -- a .env; do cd /tmp; done`, 'may move the shell out of this checkout'],
