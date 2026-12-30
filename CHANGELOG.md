@@ -25,6 +25,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- You can check habits on and off from the Today page. A planned habit's row
+  has the same check-in control as the Habits page, and clicking the tick of a
+  done habit takes back the day's latest check-in. Ported from upstream
+  chrisvel/tududi#2229.
 - AI assistants connected over MCP that ask to include archived contacts get
   active and archived contacts. They got only the archived ones.
 - Saving someone else's task that you have edit rights on keeps the owner's
