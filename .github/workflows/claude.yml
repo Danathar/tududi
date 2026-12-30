@@ -163,6 +163,19 @@ jobs:
           sed -i 's/^          //' "$RUNNER_TEMP/gh-review-read.sh"
           chmod 0755 "$RUNNER_TEMP/gh-review-read.sh"
 
+      # The env scrub set on the Claude step below needs bubblewrap, and Claude
+      # Code exits at startup without it. The action installs it only when
+      # allowed_non_write_users is set, so install it here.
+      - name: Install subprocess isolation dependencies
+        if: steps.target.outputs.proceed == 'true' && steps.auth.outputs.configured == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          # Ubuntu 24.04+ restricts unprivileged user namespaces via AppArmor.
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       # anthropics/claude-code-action v1.0.248 (annotated tag dereferenced to
       # its commit). Input names checked against that release's action.yml.
       - name: Run Claude Code
