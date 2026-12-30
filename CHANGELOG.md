@@ -84,6 +84,10 @@ Notable changes to tududi. Versions match the git tags and the
   skip a month or stay put when you are on the 29th to 31st.
 - Asking an AI assistant connected over MCP for habit check-ins or statistics
   by date now covers whole days in your timezone, including the end day.
+- Typing "every 2nd day" or "every third week" when you add a task repeats it
+  at that interval. "Every 2nd day" made a task that repeated on the 2nd of
+  each month, and "every 4th of July" one that repeated on the 4th of each
+  month; that one now only sets the date.
 - Adding a subtask in the task window or on the task page no longer deletes
   subtasks that screen had not loaded, such as ones added on another device.
   New subtasks go to the end of the list and take the parent's priority, and

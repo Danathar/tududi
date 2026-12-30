@@ -343,6 +343,13 @@
             "original": "task?.id",
             "replacement": "task.id",
             "reason": "Equivalent in handleQuickAddSubtask: its only caller is the subtasks card, which the page renders only after returning early when there is no task, so task is always defined there."
+        },
+        {
+            "file": "scripts/mutation-check.mjs",
+            "mutator": "StringLiteral",
+            "original": "'SIGTERM'",
+            "replacement": "\"\"",
+            "reason": "Equivalent: stop() only passes the signal to process.kill, which reads an empty string as SIGTERM."
         }
     ]
 }
