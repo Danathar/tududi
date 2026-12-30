@@ -25,6 +25,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- AI assistants connected over MCP that ask to include archived contacts get
+  active and archived contacts. They got only the archived ones.
 - Saving someone else's task that you have edit rights on keeps the owner's
   tags. They were replaced by copies in your own tag list, including when you
   only changed the status. AI assistants connected over MCP had the same fault.
