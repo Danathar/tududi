@@ -30,6 +30,13 @@ Notable changes to tududi. Versions match the git tags and the
 - Saving someone else's task that you have edit rights on keeps the owner's
   tags. They were replaced by copies in your own tag list, including when you
   only changed the status. AI assistants connected over MCP had the same fault.
+- When you remove someone from a project, a person they gave edit rights on
+  your task no longer keeps those rights because someone else shared it with
+  them as view only. They keep view access, and keep edit rights only if
+  someone else still gives them. Moving a task away from the item that gave
+  edit rights no longer ends a view-only share the task is still under, and
+  also ends edit rights on a task you had shared as view only. Moving many
+  shared tasks at once no longer stalls the app.
 - Search no longer shows results for text you have since changed or cleared
   when an older search answers late.
 - Completing the last occurrence of a repeating task counts it once in the
