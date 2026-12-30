@@ -150,4 +150,18 @@ describe('Adding one subtask with POST /api/task', () => {
         expect(res.body).toEqual({ error: 'Invalid parent task.' });
         expect(await names()).toEqual(['First', 'Second']);
     });
+
+    it('does not let a shared parent take in an existing task', async () => {
+        const otherAgent = await shareParent('rw');
+        const own = await otherAgent
+            .post('/api/task')
+            .send({ name: 'Own' })
+            .expect(201);
+        const res = await otherAgent
+            .patch(`/api/task/${own.body.uid}`)
+            .send({ parent_task_id: parent.id })
+            .expect(400);
+        expect(res.body).toEqual({ error: 'Invalid parent task.' });
+        expect(await names()).toEqual(['First', 'Second']);
+    });
 });

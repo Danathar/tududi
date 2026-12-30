@@ -9,7 +9,11 @@ import {
 import '@testing-library/jest-dom';
 import TaskDetails from '../TaskDetails';
 import { TASK_PANEL_DELETED_EVENT } from '../../../store/taskPanelStore';
-import { deleteTask, fetchTaskByUid } from '../../../utils/tasksService';
+import {
+    deleteTask,
+    fetchSubtasks,
+    fetchTaskByUid,
+} from '../../../utils/tasksService';
 
 jest.mock('../../Shared/MarkdownRenderer', () => ({
     __esModule: true,
@@ -458,5 +462,130 @@ describe('TaskDetails side panel delete', () => {
         panelDeletes('task-1');
 
         expect(mockNavigate).not.toHaveBeenCalled();
+    });
+});
+
+describe('TaskDetails adding a subtask', () => {
+    const other = { id: 7, uid: 'other-1', name: 'Other Task' };
+    const another = { id: 8, uid: 'other-2', name: 'Another Task' };
+    const added = { ...mockSubtaskInStore, id: 3, uid: 'subtask-2' };
+    const saved = {
+        ...mockParentTaskInStore,
+        subtasks: [mockSubtaskInStore, added],
+    };
+
+    beforeEach(() => {
+        mockLocationState = {};
+        mockTasksInStore = [{ ...mockParentTaskInStore }];
+        mockCreateTask.mockReset();
+        mockCreateTask.mockResolvedValue(added);
+        mockSetTasks.mockClear();
+        (fetchTaskByUid as jest.Mock).mockImplementation(() =>
+            Promise.resolve(saved)
+        );
+        (fetchSubtasks as jest.Mock).mockReset();
+        (fetchSubtasks as jest.Mock).mockResolvedValue([]);
+    });
+
+    const renderSettled = async () => {
+        render(<TaskDetails />);
+        await screen.findByText('Add subtask');
+        await act(async () => {});
+        mockSetTasks.mockClear();
+        (fetchSubtasks as jest.Mock).mockClear();
+    };
+
+    const addSubtask = () =>
+        act(async () => {
+            fireEvent.click(screen.getByText('Add subtask'));
+        });
+
+    it('adds nothing while the task has no id', async () => {
+        mockTasksInStore = [{ ...mockParentTaskInStore, id: undefined }];
+        await renderSettled();
+
+        await addSubtask();
+
+        expect(mockCreateTask).not.toHaveBeenCalled();
+    });
+
+    it('replaces the task at the start of the store and keeps the rest', async () => {
+        mockTasksInStore = [{ ...mockParentTaskInStore }, other];
+        await renderSettled();
+
+        await addSubtask();
+
+        expect(mockSetTasks).toHaveBeenLastCalledWith([saved, other]);
+    });
+
+    it('replaces only its own task further down the store', async () => {
+        mockTasksInStore = [other, { ...mockParentTaskInStore }, another];
+        await renderSettled();
+
+        await addSubtask();
+
+        expect(mockSetTasks).toHaveBeenLastCalledWith([other, saved, another]);
+    });
+
+    it('leaves the store alone when the task has left it meanwhile', async () => {
+        mockCreateTask.mockImplementation(async () => {
+            mockTasksInStore = [other];
+            return added;
+        });
+        await renderSettled();
+
+        await addSubtask();
+
+        expect(mockSetTasks).not.toHaveBeenCalled();
+    });
+
+    it('stores a reply that carries no subtask list', async () => {
+        const bare = { ...mockParentTaskInStore, subtasks: undefined };
+        (fetchTaskByUid as jest.Mock).mockImplementation(() =>
+            Promise.resolve(bare)
+        );
+        await renderSettled();
+
+        await addSubtask();
+
+        expect(mockSetTasks).toHaveBeenCalledWith([bare]);
+    });
+
+    it('loads the subtasks again if the list is dropped straight after', async () => {
+        mockTasksInStore = [{ ...mockParentTaskInStore, subtasks: [] }];
+        await renderSettled();
+        // Another refresh writes the task without its subtasks over the reply
+        mockSetTasks.mockImplementationOnce(() => {
+            mockTasksInStore = [{ ...mockParentTaskInStore, subtasks: [] }];
+        });
+
+        await addSubtask();
+
+        expect(fetchSubtasks).toHaveBeenCalledWith('task-1');
+    });
+
+    it('does not load the subtasks again when the reply has none', async () => {
+        mockTasksInStore = [{ ...mockParentTaskInStore, subtasks: [] }];
+        (fetchTaskByUid as jest.Mock).mockImplementation(() =>
+            Promise.resolve({ ...mockParentTaskInStore, subtasks: [] })
+        );
+        await renderSettled();
+
+        await addSubtask();
+
+        expect(mockSetTasks).toHaveBeenCalled();
+        expect(fetchSubtasks).not.toHaveBeenCalled();
+    });
+
+    it('logs why a subtask could not be added', async () => {
+        const failure = new Error('down');
+        mockCreateTask.mockRejectedValue(failure);
+        const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+        await renderSettled();
+
+        await addSubtask();
+
+        expect(log).toHaveBeenCalledWith('Error adding subtask:', failure);
+        log.mockRestore();
     });
 });
