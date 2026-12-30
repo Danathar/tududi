@@ -986,13 +986,15 @@ const TaskDetails: React.FC = () => {
 
             const updatedTask = await fetchTaskByUid(uid);
             lastKnownSubtaskCount.current = updatedTask.subtasks?.length || 0;
-            const existingIndex = tasksStore.tasks.findIndex(
+            // Read again: the list captured at render predates the awaits.
+            const latest = useStore.getState().tasksStore;
+            const existingIndex = latest.tasks.findIndex(
                 (t: Task) => t.uid === uid
             );
             if (existingIndex >= 0) {
-                const updatedTasks = [...tasksStore.tasks];
+                const updatedTasks = [...latest.tasks];
                 updatedTasks[existingIndex] = updatedTask;
-                tasksStore.setTasks(updatedTasks);
+                latest.setTasks(updatedTasks);
             }
 
             setTimelineRefreshKey((prev) => prev + 1);

@@ -178,9 +178,9 @@ jest.mock('../../../store/useStore', () => {
                 loadTags: jest.fn(),
             },
             tasksStore: {
-                get tasks() {
-                    return mockTasksInStore;
-                },
+                // A snapshot, as in the real store: a list read at render
+                // does not change under the handler.
+                tasks: mockTasksInStore,
                 setTasks: mockSetTasks,
             },
             areasStore: {
