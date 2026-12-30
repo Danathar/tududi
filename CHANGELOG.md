@@ -33,10 +33,20 @@ Notable changes to tududi. Versions match the git tags and the
 - When you remove someone from a project, a person they gave edit rights on
   your task no longer keeps those rights because someone else shared it with
   them as view only. They keep view access, and keep edit rights only if
-  someone else still gives them. Moving a task away from the item that gave
-  edit rights no longer ends a view-only share the task is still under, and
-  also ends edit rights on a task you had shared as view only. Moving many
-  shared tasks at once no longer stalls the app.
+  someone else still gives them. This also holds for a task that left the
+  project without the move being recorded in its history. Moving a task to
+  another parent task or goal, away from the one that gave edit rights, no
+  longer ends a view-only share the task is still under, and also ends edit
+  rights on a task you had shared as view only. A move that only changes the
+  project does not: edit rights the old project's share added to your view-only
+  share of a task stay. Moving many shared tasks at once no longer stalls the
+  app. Accepting your invitations also opens a task that was moved while they
+  were unanswered.
+
+  Shares made before this update are not corrected, so someone may still have
+  edit rights they should have lost. To fix one, remove that person from the
+  shares of the task, or of the parent task, project or goal you shared with
+  them, and share it again at the level you want.
 - Search no longer shows results for text you have since changed or cleared
   when an older search answers late.
 - Completing the last occurrence of a repeating task counts it once in the
@@ -51,6 +61,14 @@ Notable changes to tududi. Versions match the git tags and the
 - AI assistants connected over MCP can open and edit goals and areas shared
   with you, following the same rules as the web app. They were listed, then
   reported as not found. Only the owner can delete them.
+- When someone's access to your project drops from edit to view only, people
+  they gave edit rights on your tasks drop to view only too, unless someone who
+  can edit the task still gives them edit rights. A share you made of the task
+  itself goes back to the level you gave. The same applies when someone loses
+  your project completely, to people left with view only who had given others
+  edit rights. If the person gets edit rights back, they have to share again.
+  Rights passed on by someone who had already dropped to view only before this
+  update are not corrected.
 - Searching for several tags, or opening a saved view that uses them, shows
   nothing when one of the tags no longer exists. That tag was ignored, so items
   with only the other tags were shown.
@@ -66,6 +84,10 @@ Notable changes to tududi. Versions match the git tags and the
   skip a month or stay put when you are on the 29th to 31st.
 - Asking an AI assistant connected over MCP for habit check-ins or statistics
   by date now covers whole days in your timezone, including the end day.
+- Typing "every 2nd day" or "every third week" when you add a task repeats it
+  at that interval. "Every 2nd day" made a task that repeated on the 2nd of
+  each month, and "every 4th of July" one that repeated on the 4th of each
+  month; that one now only sets the date.
 - Adding a subtask in the task window or on the task page no longer deletes
   subtasks that screen had not loaded, such as ones added on another device.
   New subtasks go to the end of the list and take the parent's priority, and
