@@ -5,12 +5,6 @@ Notable changes to tududi. Versions match the git tags and the
 
 ## Unreleased
 
-### Added
-
-- Search has a "has no Area" filter. It finds tasks that have no area of their
-  own and are not in a project that has one. Add "has no Project" to list only
-  the tasks that are not filed anywhere.
-
 ### Fixed
 
 - The API's completion time numbers include tasks you tick off without first
@@ -22,8 +16,6 @@ Notable changes to tududi. Versions match the git tags and the
   has the same check-in control as the Habits page, and clicking the tick of a
   done habit takes back the day's latest check-in. Ported from upstream
   chrisvel/tududi#2229.
-- AI assistants connected over MCP that ask to include archived contacts get
-  active and archived contacts. They got only the archived ones.
 - Saving someone else's task that you have edit rights on keeps the owner's
   tags. They were replaced by copies in your own tag list, including when you
   only changed the status. AI assistants connected over MCP had the same fault.
@@ -44,8 +36,6 @@ Notable changes to tududi. Versions match the git tags and the
   edit rights they should have lost. To fix one, remove that person from the
   shares of the task, or of the parent task, project or goal you shared with
   them, and share it again at the level you want.
-- Search no longer shows results for text you have since changed or cleared
-  when an older search answers late.
 - The next dates listed on a task that repeats monthly now start from its due
   date, so they match where the task moves when you complete it. A task due
   every 3 months could list the wrong months, and one due this month could
@@ -75,10 +65,6 @@ Notable changes to tududi. Versions match the git tags and the
   area), in the statistics AI assistants read over MCP and in the "Completed
   Today" list of the Telegram summary. Only the last occurrence of a series
   was counted there.
-- The month arrows in the calendar and in the date and time picker no longer
-  skip a month or stay put when you are on the 29th to 31st.
-- Asking an AI assistant connected over MCP for habit check-ins or statistics
-  by date now covers whole days in your timezone, including the end day.
 - Typing "every 2nd day" or "every third week" when you add a task repeats it
   at that interval. "Every 2nd day" made a task that repeated on the 2nd of
   each month, and "every 4th of July" one that repeated on the 4th of each
@@ -90,6 +76,25 @@ Notable changes to tududi. Versions match the git tags and the
   to get the fix.
 - A subtask added by an AI assistant connected over MCP goes to the end of the
   list instead of the top.
+
+## 2.2.1
+
+### Added
+
+- Search has a "has no Area" filter. It finds tasks that have no area of their
+  own and are not in a project that has one. Add "has no Project" to list only
+  the tasks that are not filed anywhere.
+
+### Fixed
+
+- AI assistants connected over MCP that ask to include archived contacts get
+  active and archived contacts. They got only the archived ones.
+- Search no longer shows results for text you have since changed or cleared
+  when an older search answers late.
+- The month arrows in the calendar and in the date and time picker no longer
+  skip a month or stay put when you are on the 29th to 31st.
+- Asking an AI assistant connected over MCP for habit check-ins or statistics
+  by date now covers whole days in your timezone, including the end day.
 
 ## 2.2.0
 
