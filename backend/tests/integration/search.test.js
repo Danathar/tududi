@@ -10,6 +10,8 @@ const {
     UserProjectArea,
 } = require('../../models');
 const scopeService = require('../../services/scopeService');
+const searchService = require('../../modules/search/service');
+const { Op } = require('sequelize');
 const { createTestUser } = require('../helpers/testUtils');
 const moment = require('moment-timezone');
 
@@ -2232,5 +2234,19 @@ describe('Universal Search Routes', () => {
             expect(response.body.pagination.limit).toBe(20);
             expect(response.body.results.length).toBe(20);
         });
+    });
+});
+
+describe('searchService.buildTaskConditions', () => {
+    it('adds no project exclusion for no_area without area project ids', () => {
+        const conditions = searchService.buildTaskConditions(
+            {},
+            { extras: new Set(['no_area']) },
+            null,
+            null,
+            new Date()
+        );
+
+        expect(conditions[Op.and]).toEqual([{}, { area_id: null }]);
     });
 });

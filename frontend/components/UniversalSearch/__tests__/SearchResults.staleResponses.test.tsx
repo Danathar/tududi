@@ -28,14 +28,17 @@ const mockSearchUniversal = searchUniversal as jest.MockedFunction<
 interface Deferred {
     promise: Promise<any>;
     resolve: (value: any) => void;
+    reject: (reason: Error) => void;
 }
 
 const deferred = (): Deferred => {
     let resolve!: (value: any) => void;
-    const promise = new Promise<any>((res) => {
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<any>((res, rej) => {
         resolve = res;
+        reject = rej;
     });
-    return { promise, resolve };
+    return { promise, resolve, reject };
 };
 
 const result = (name: string) => ({
@@ -174,5 +177,96 @@ describe('SearchResults stale responses', () => {
 
         expect(screen.queryByText('Apple task')).not.toBeInTheDocument();
         expect(screen.getByTestId('search-empty')).toBeInTheDocument();
+    });
+
+    it('sends only the last query typed within the debounce delay', () => {
+        jest.useFakeTimers();
+        try {
+            mockSearchUniversal.mockReturnValue(deferred().promise);
+
+            const { rerender } = renderResults('App');
+            rerender(
+                <MemoryRouter>
+                    <SearchResults {...props('Apple')} />
+                </MemoryRouter>
+            );
+            act(() => {
+                jest.advanceTimersByTime(300);
+            });
+
+            expect(mockSearchUniversal).toHaveBeenCalledTimes(1);
+            expect(mockSearchUniversal).toHaveBeenCalledWith(
+                expect.objectContaining({ query: 'Apple' })
+            );
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it.each([
+        ['the newest', 'Banana'],
+        ['an older', 'Apple'],
+    ])('handles a failure of %s search', async (_label, failing) => {
+        const consoleError = jest
+            .spyOn(console, 'error')
+            .mockImplementation(() => {});
+        const apple = deferred();
+        const banana = deferred();
+        mockSearchUniversal
+            .mockReturnValueOnce(apple.promise)
+            .mockReturnValueOnce(banana.promise);
+
+        const { rerender } = renderResults('Apple');
+        await waitFor(
+            () => expect(mockSearchUniversal).toHaveBeenCalledTimes(1),
+            WAIT
+        );
+        // The older search has answered first only when it is not the one failing
+        if (failing === 'Banana') {
+            await act(async () => {
+                apple.resolve({ results: [result('Apple task')] });
+                await apple.promise;
+            });
+        }
+
+        rerender(
+            <MemoryRouter>
+                <SearchResults {...props('Banana')} />
+            </MemoryRouter>
+        );
+        await waitFor(
+            () => expect(mockSearchUniversal).toHaveBeenCalledTimes(2),
+            WAIT
+        );
+
+        if (failing === 'Banana') {
+            await act(async () => {
+                banana.reject(new Error('offline'));
+                await banana.promise.catch(() => {});
+            });
+
+            // The failed search must not leave the previous results on screen
+            expect(screen.getByTestId('search-no-results')).toBeInTheDocument();
+            expect(consoleError).toHaveBeenCalledWith(
+                'Search failed:',
+                expect.any(Error)
+            );
+        } else {
+            await act(async () => {
+                banana.resolve({ results: [result('Banana task')] });
+                await banana.promise;
+            });
+            await act(async () => {
+                apple.reject(new Error('offline'));
+                await apple.promise.catch(() => {});
+            });
+
+            expect(screen.getByText('Banana task')).toBeInTheDocument();
+            expect(consoleError).not.toHaveBeenCalledWith(
+                'Search failed:',
+                expect.any(Error)
+            );
+        }
+        consoleError.mockRestore();
     });
 });

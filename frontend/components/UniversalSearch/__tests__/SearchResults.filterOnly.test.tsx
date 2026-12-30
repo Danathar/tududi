@@ -36,6 +36,7 @@ describe('SearchResults with only a filter selected', () => {
     it.each([
         ['has no Area', { selectedExtras: ['no_area'] }],
         ['defer', { selectedDefer: 'today' }],
+        ['a tag', { selectedTags: ['work'] }],
     ])('shows results when only %s is selected', async (_label, selection) => {
         render(
             <MemoryRouter>
