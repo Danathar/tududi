@@ -377,6 +377,59 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
                 );
             });
 
+            it('keeps view access to a task that left the project', async () => {
+                await share(
+                    collabAgent,
+                    'task',
+                    parent.uid,
+                    withUser(outsider)
+                );
+                await collabAgent
+                    .patch(`/api/task/${parent.uid}`)
+                    .send({ project_id: null })
+                    .expect(200);
+                expect(await renameBy(outsiderAgent)).toBe(200);
+
+                await unshareProject();
+
+                expect(await statusOf(outsiderAgent, task)).toBe(200);
+                expect(await renameBy(outsiderAgent)).toBe(403);
+            });
+
+            it('opens the task when the share taking over is accepted and the sharer’s is not', async () => {
+                await share(
+                    ownerAgent,
+                    'project',
+                    shared.uid,
+                    withUser(fourth)
+                );
+                const above = await Task.create({
+                    name: 'Above',
+                    user_id: fourth.id,
+                    project_id: shared.id,
+                });
+                await share(fourthAgent, 'task', above.uid, withUser(outsider));
+                await collabAgent
+                    .post('/api/shares')
+                    .send({
+                        resource_type: 'task',
+                        resource_uid: parent.uid,
+                        access_level: 'rw',
+                        ...withUser(outsider),
+                    })
+                    .expect(204);
+                await nest(parent, above);
+                expect((await rowOf(outsider)).status).toBe('pending');
+
+                await unshareProject();
+
+                expect((await rowOf(outsider)).granted_by_user_id).toBe(
+                    fourth.id
+                );
+                await acceptAllInvitations(outsiderAgent);
+                expect(await statusOf(outsiderAgent, task)).toBe(200);
+            });
+
             it('keeps the tasks assigned to the collaborator', async () => {
                 const person = await peopleService.createSelfPerson(collab);
                 await task.update({ assigned_to: person.uid });

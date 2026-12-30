@@ -352,11 +352,15 @@ async function rowAfterMove(row, task, counts) {
     };
 }
 
-// The values for a direct write row that a share the task has been moved away
-// from had raised, or null if it stays as it is. It goes back to what the owner
-// last shared the task itself with, unless a share that still counts gives
-// write access. `transaction` is the one of a move that is not committed yet.
-// Nothing can be read about other shares then, so `counts` is left out.
+// The values for a direct write row that a share which no longer backs it had
+// raised, or null if the owner last gave write access. It goes back to what the
+// owner last shared the task itself with, unless a share that still counts
+// gives write access.
+//
+// A move passes `counts`, or, while it is not committed yet, its `transaction`:
+// nothing can be read about other shares then. lowerUnbackedWrites passes
+// neither, having looked for another share already, and on null only makes the
+// task owner the sharer.
 async function directRowAfterMove(row, task, { counts, transaction } = {}) {
     const { RW } = permissionsService.ACCESS;
     const grant = await latestGrant('task', task.uid, row.user_id, transaction);
@@ -478,8 +482,7 @@ async function dropUnbackedRows(task, rows, projectShares) {
 // task stands behind them, so nobody passes on more than they hold. As in
 // dropUnbackedRows, a sharer's own write row has to be traced to its source, and
 // a row can move to another share further up, here only to an accepted one that
-// gives write access. Runs after dropUnbackedRows, so whoever a row names can
-// still open the task.
+// gives write access. Where dropUnbackedRows runs, it runs first.
 async function lowerUnbackedWrites(task, rows, projectShares) {
     const { RO, RW } = permissionsService.ACCESS;
     // A direct write row naming someone else than the owner was raised by them.
@@ -519,6 +522,10 @@ async function lowerUnbackedWrites(task, rows, projectShares) {
         );
         if (best?.level !== RW) return false;
         await row.update({
+            // An inherited row stands for the share it now names, so it takes
+            // that share's status too. A waiting one would be missed by
+            // accepting, which finds rows by source.
+            ...(row.propagation !== 'direct' && { status: best.share.status }),
             granted_by_user_id: best.sharerId,
             source_action_id: best.sourceActionId,
         });
@@ -611,8 +618,14 @@ async function passedOnTasksThatLeft(userId, project, tasks) {
 // Only the owner of a task can share it directly, so direct rows stay, at the
 // level the owner or a remaining share further up gives. Rows that stay give
 // write access only if someone who can edit the task stands behind them.
-async function dropOnwardShares(tasks, projectShares = new Set()) {
-    for (const settle of [dropUnbackedRows, lowerUnbackedWrites]) {
+async function dropOnwardShares(
+    tasks,
+    { projectShares = new Set(), writesOnly = false } = {}
+) {
+    const steps = writesOnly
+        ? [lowerUnbackedWrites]
+        : [dropUnbackedRows, lowerUnbackedWrites];
+    for (const settle of steps) {
         // Read again for the second step: the first one changes rows.
         const rowsByUid = await shareRowsByTask(tasks);
         for (const task of tasks) {
@@ -666,11 +679,18 @@ async function cleanupUserProject(user, personUids, project) {
     if (access === permissionsService.ACCESS.RW) return;
 
     const tasks = await projectTasks(project.id);
-    await dropOnwardShares(tasks, await sharesOfProject(project));
+    // Someone who can still view the project only loses what they passed on to
+    // edit: no row is removed, also on tasks that left the project.
+    const writesOnly = access !== permissionsService.ACCESS.NONE;
+    await dropOnwardShares(tasks, {
+        projectShares: await sharesOfProject(project),
+        writesOnly,
+    });
     // Whoever holds the project such a task is in now opens it through that
     // project, so its shares need no exception here.
     await dropOnwardShares(
-        await passedOnTasksThatLeft(user.id, project, tasks)
+        await passedOnTasksThatLeft(user.id, project, tasks),
+        { writesOnly }
     );
     // Someone who can still view the project keeps the tasks assigned to them.
     if (access !== permissionsService.ACCESS.NONE) return;
