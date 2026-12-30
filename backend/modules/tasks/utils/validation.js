@@ -70,13 +70,23 @@ async function validateProjectAccess(projectIdOrUid, userId) {
 // `taskId` is the task being re-parented, when it already exists. A task may
 // not become its own parent, nor a subtask of one of its own subtasks: every
 // list filters on parent_task_id IS NULL, so a cycle hides all of its tasks.
-async function validateParentTaskAccess(parentTaskId, userId, taskId = null) {
+// `allowShared` also accepts another user's task the caller can write to: who
+// can add a step to it with PATCH can add one with POST /api/task. Moving an
+// existing task under a parent stays limited to the caller's own.
+async function validateParentTaskAccess(
+    parentTaskId,
+    userId,
+    taskId = null,
+    { allowShared = false } = {}
+) {
     if (!parentTaskId || !parentTaskId.toString().trim()) {
         return null;
     }
 
     const parentTask = await Task.findOne({
-        where: { id: parentTaskId, user_id: userId },
+        where: allowShared
+            ? { id: parentTaskId }
+            : { id: parentTaskId, user_id: userId },
     });
     // One answer whether the id is unused or another user's task: telling
     // the two apart, or naming the owner, lets any user map task ids to
@@ -95,9 +105,7 @@ async function validateParentTaskAccess(parentTaskId, userId, taskId = null) {
         isOwner || parentAccess === 'rw' || parentAccess === 'admin';
 
     if (!canWrite) {
-        throw new ValidationError(
-            'Invalid parent task. Insufficient permissions.'
-        );
+        throw new ValidationError('Invalid parent task.');
     }
 
     if (taskId !== null && taskId !== undefined) {

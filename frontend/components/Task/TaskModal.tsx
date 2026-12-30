@@ -7,6 +7,7 @@ import { Person } from '../../entities/Person';
 import {
     updateTask,
     fetchTaskByUid,
+    createTask,
     fetchSubtasks,
     deleteTask,
 } from '../../utils/tasksService';
@@ -430,19 +431,15 @@ const TaskModal: React.FC<TaskModalProps> = ({
 
     const handleQuickAddSubtask = async (name: string) => {
         if (!task.uid || !task.id) return;
-        const newSubtask = {
-            name,
-            status: 'not_started',
-            today: false,
-            parent_task_id: task.id,
-            _isNew: true,
-            isNew: true,
-            completed_at: null,
-        } as unknown as Task;
         try {
-            await updateTask(task.uid, {
-                subtasks: [...subtasks, newSubtask],
-            } as Partial<Task>);
+            // Not a PATCH with the whole list: the server deletes subtasks
+            // missing from it, and this list may be stale or not loaded.
+            await createTask({
+                name,
+                status: 'not_started',
+                completed_at: null,
+                parent_task_id: task.id,
+            } as Task);
             setSubtasks(await fetchSubtasks(task.uid));
             void refreshParent();
         } catch {

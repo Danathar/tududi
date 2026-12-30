@@ -107,6 +107,7 @@ const dailyPlanService = require('../daily-plan/service');
 
 const {
     getSubtasks,
+    nextSubtaskOrder,
     hideUnreadableSubtasks,
 } = require('./operations/subtasks');
 
@@ -572,7 +573,9 @@ router.post(
             try {
                 const validParentId = await validateParentTaskAccess(
                     parent_task_id,
-                    req.currentUser.id
+                    req.currentUser.id,
+                    null,
+                    { allowShared: true }
                 );
                 if (validParentId)
                     taskAttributes.parent_task_id = validParentId;
@@ -591,12 +594,27 @@ router.post(
             }
 
             // A subtask lives where its parent lives (upstream #2152).
+            let parent = null;
             if (taskAttributes.parent_task_id) {
-                const parent = await taskRepository.findById(
+                parent = await taskRepository.findById(
                     taskAttributes.parent_task_id,
-                    { attributes: ['id', 'project_id', 'area_id', 'goal_id'] }
+                    {
+                        attributes: [
+                            'id',
+                            'project_id',
+                            'area_id',
+                            'goal_id',
+                            'priority',
+                            'example_of',
+                        ],
+                    }
                 );
                 Object.assign(taskAttributes, placementOf(parent));
+                // Same as subtasks added with PATCH /api/task/:uid.
+                taskAttributes.order = await nextSubtaskOrder(parent.id);
+                if (req.body.priority === undefined) {
+                    taskAttributes.priority = parent.priority;
+                }
             }
 
             try {
@@ -622,6 +640,9 @@ router.post(
                 // The task is saved even if its tags are not.
                 await emitCreated(task);
             }
+            // Adding a subtask edits the parent, so an example parent becomes
+            // the user's own task.
+            if (parent?.example_of) await parent.update({ example_of: null });
             await openNewStepsToOwnersAbove(
                 task.parent_task_id,
                 [task],
