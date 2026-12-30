@@ -70,6 +70,11 @@ Notable changes to tududi. Versions match the git tags and the
   at that interval. "Every 2nd day" made a task that repeated on the 2nd of
   each month, and "every 4th of July" one that repeated on the 4th of each
   month; that one now only sets the date.
+- Adding a subtask in the task window or on the task page no longer deletes
+  subtasks that screen had not loaded, such as ones added on another device.
+  New subtasks go to the end of the list and take the parent's priority, and
+  people who can edit a shared task can add subtasks to it. Reload open tabs
+  to get the fix.
 
 ## 2.1.11
 

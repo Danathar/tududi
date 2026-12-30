@@ -8,6 +8,7 @@ const {
     revokeTaskSharesForMove,
 } = require('../../../services/containerShareSync');
 const { logError } = require('../../../services/logService');
+const { deleteTask } = require('./deletion');
 const { serializeTask } = require('../core/serializers');
 const { parsePriority, parseStatus } = require('../core/parsers');
 const { ValidationError } = require('../../../shared/errors');
@@ -242,10 +243,8 @@ async function moveSubtasksWithParent(
     });
 }
 
-async function createSubtasks(parentTaskId, subtasks, userId) {
-    if (!subtasks || !Array.isArray(subtasks)) return;
-
-    // Get the highest order value for existing subtasks
+// A new subtask goes after the ones already under the parent.
+async function nextSubtaskOrder(parentTaskId) {
     const existingSubtasks = await taskRepository.findAll(
         { parent_task_id: parentTaskId },
         {
@@ -254,7 +253,13 @@ async function createSubtasks(parentTaskId, subtasks, userId) {
             limit: 1,
         }
     );
-    const maxOrder = existingSubtasks[0]?.order ?? 0;
+    return (existingSubtasks[0]?.order ?? 0) + 1;
+}
+
+async function createSubtasks(parentTaskId, subtasks, userId) {
+    if (!subtasks || !Array.isArray(subtasks)) return;
+
+    const firstOrder = await nextSubtaskOrder(parentTaskId);
 
     const parent = await taskRepository.findById(parentTaskId, {
         attributes: ['id', 'project_id', 'area_id', 'goal_id', 'priority'],
@@ -280,7 +285,7 @@ async function createSubtasks(parentTaskId, subtasks, userId) {
                     : null,
             recurrence_type: 'none',
             completion_based: false,
-            order: maxOrder + index + 1, // Assign sequential order values
+            order: firstOrder + index, // Assign sequential order values
         }));
 
     const created = await taskRepository.createMany(subtasksData);
@@ -318,12 +323,9 @@ async function updateSubtasks(taskId, subtasks, userId) {
             );
         }
 
-        await taskRepository.destroyMany({
-            where: {
-                id: subtasksToDelete.map((s) => s.id),
-                user_id: userId,
-            },
-        });
+        for (const subtask of subtasksToDelete) {
+            await deleteTask(subtask);
+        }
     }
 
     // Update order for all subtasks to reflect their position in the array
@@ -388,6 +390,7 @@ module.exports = {
     getSubtasks,
     readableSubtasks,
     hideUnreadableSubtasks,
+    nextSubtaskOrder,
     createSubtasks,
     updateSubtasks,
 };
