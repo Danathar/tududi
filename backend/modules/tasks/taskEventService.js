@@ -1,4 +1,4 @@
-const { TaskEvent, sequelize } = require('../../models');
+const { Task, TaskEvent, sequelize } = require('../../models');
 
 // Helper function to create value object. Keeps falsy values such as
 // status 0 (not started) and priority 0 (low); only a missing value is null.
@@ -293,14 +293,19 @@ const getTaskCompletionTime = async (taskId) => {
         order: [['created_at', 'ASC']],
     });
 
-    if (events.length === 0) return null;
-
-    const startEvent = findStartEvent(events);
     const completedEvent = findCompletedEvent(events);
 
-    if (!startEvent || !completedEvent) return null;
+    if (!completedEvent) return null;
 
-    const startTime = new Date(startEvent.created_at);
+    // A task completed without going through in progress has no start event,
+    // so it started when it was created.
+    const start =
+        findStartEvent(events) ??
+        (await Task.findByPk(taskId, { attributes: ['created_at'] }));
+
+    if (!start) return null;
+
+    const startTime = new Date(start.created_at);
     const endTime = new Date(completedEvent.created_at);
 
     return calculateDurationMetrics(taskId, startTime, endTime);
@@ -319,10 +324,10 @@ const buildDateWhereClause = (userId, startDate, endDate) => {
     return whereClause;
 };
 
-// Helper function to calculate basic metrics from events
-const calculateBasicMetrics = (events) => ({
+// Helper function to calculate basic metrics
+const calculateBasicMetrics = (events, tasksCreated) => ({
     total_events: events.length,
-    tasks_created: events.filter((e) => e.event_type === 'created').length,
+    tasks_created: tasksCreated,
     tasks_completed: events.filter((e) => e.event_type === 'completed').length,
     status_changes: events.filter((e) => e.event_type === 'status_changed')
         .length,
@@ -356,7 +361,10 @@ const getUserProductivityMetrics = async (
         order: [['created_at', 'ASC']],
     });
 
-    const metrics = calculateBasicMetrics(events);
+    // Creation writes no event, so count the tasks themselves.
+    const tasksCreated = await Task.count({ where: whereClause });
+
+    const metrics = calculateBasicMetrics(events, tasksCreated);
 
     // Calculate completion times for all completed tasks
     const completedTasks = events.filter((e) => e.event_type === 'completed');

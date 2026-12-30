@@ -13,6 +13,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- The API's completion time numbers include tasks you tick off without first
+  marking them in progress, timed from when they were created. They reported
+  no completion data for such a task and left it out of the averages. The
+  productivity metrics also count the tasks you created, which always showed
+  as 0.
 - You can check habits on and off from the Today page. A planned habit's row
   has the same check-in control as the Habits page, and clicking the tick of a
   done habit takes back the day's latest check-in. Ported from upstream
