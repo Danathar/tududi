@@ -357,5 +357,32 @@ describe('Sharing access control', () => {
             expect(tags[0].id).toBe(ownerTag.id);
             expect(tags[0].user_id).toBe(owner.id);
         });
+
+        it("keeps the owner's tags on a shared task", async () => {
+            const task = await Task.create({
+                name: 'Shared task',
+                user_id: owner.id,
+            });
+            const ownerTag = await Tag.create({
+                name: 'errands',
+                user_id: owner.id,
+            });
+            await task.setTags([ownerTag]);
+            await share('task', task.uid);
+
+            const res = await mateAgent
+                .patch(`/api/task/${task.uid}`)
+                .send({ status: 1, tags: [{ name: 'errands' }] });
+            expect(res.status).toBe(200);
+
+            const tags = await task.getTags();
+            expect(tags).toHaveLength(1);
+            expect(tags[0].id).toBe(ownerTag.id);
+            expect(
+                await Tag.count({
+                    where: { user_id: mate.id, name: 'errands' },
+                })
+            ).toBe(0);
+        });
     });
 });

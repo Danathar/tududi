@@ -1068,7 +1068,8 @@ router.patch('/task/:uid', requireTaskWriteAccess, async (req, res, next) => {
             );
         }
 
-        await updateTaskTags(task, tagsData, req.currentUser.id);
+        // Tags belong to the task's owner, whoever saves it.
+        await updateTaskTags(task, tagsData, task.user_id);
         await updateSubtasks(task.id, subtasks, req.currentUser.id);
 
         // Moving the task out of a shared project takes away the access that

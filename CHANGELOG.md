@@ -22,6 +22,9 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Saving someone else's task that you have edit rights on keeps the owner's
+  tags. They were replaced by copies in your own tag list, including when you
+  only changed the status. AI assistants connected over MCP had the same fault.
 - The next dates listed on a task that repeats monthly now start from its due
   date, so they match where the task moves when you complete it. A task due
   every 3 months could list the wrong months, and one due this month could
