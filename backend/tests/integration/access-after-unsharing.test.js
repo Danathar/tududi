@@ -525,9 +525,12 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
                 }
             });
 
-            it.each(['the move', 'the unshare'])(
+            it.each([
+                ['the move', () => collab],
+                ['the unshare', () => fourth],
+            ])(
                 'ends edit rights two members gave when %s comes first',
-                async (first) => {
+                async (first, stillGiving) => {
                     await share(
                         ownerAgent,
                         'project',
@@ -563,7 +566,13 @@ describe('Access to the owner’s tasks after unsharing a project (#916)', () =>
 
                     const steps = [moveOut, unshareProject];
                     if (first === 'the unshare') steps.reverse();
-                    for (const step of steps) await step();
+                    await steps[0]();
+                    // The other member's share still gives edit rights.
+                    expect(await rename(outsiderAgent, task)).toBe(200);
+                    expect((await rowOf(task)).granted_by_user_id).toBe(
+                        stillGiving().id
+                    );
+                    await steps[1]();
 
                     expect(await statusOf(outsiderAgent, task)).toBe(200);
                     expect(await rename(outsiderAgent, task)).toBe(403);
