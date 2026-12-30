@@ -84,6 +84,11 @@ Notable changes to tududi. Versions match the git tags and the
   skip a month or stay put when you are on the 29th to 31st.
 - Asking an AI assistant connected over MCP for habit check-ins or statistics
   by date now covers whole days in your timezone, including the end day.
+- Adding a subtask in the task window or on the task page no longer deletes
+  subtasks that screen had not loaded, such as ones added on another device.
+  New subtasks go to the end of the list and take the parent's priority, and
+  people who can edit a shared task can add subtasks to it. Reload open tabs
+  to get the fix.
 
 ## 2.1.11
 

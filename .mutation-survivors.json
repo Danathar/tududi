@@ -336,6 +336,13 @@
             "original": "key + 1",
             "replacement": "key - 1",
             "reason": "Equivalent: reloadKey is only watched for changing, so counting down reloads the day the same way."
+        },
+        {
+            "file": "frontend/components/Task/TaskDetails.tsx",
+            "mutator": "OptionalChaining",
+            "original": "task?.id",
+            "replacement": "task.id",
+            "reason": "Equivalent in handleQuickAddSubtask: its only caller is the subtasks card, which the page renders only after returning early when there is no task, so task is always defined there."
         }
     ]
 }

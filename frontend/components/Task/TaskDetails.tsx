@@ -11,6 +11,7 @@ import {
     deleteTask,
     fetchTaskByUid,
     fetchTaskNextIterations,
+    createTask,
     fetchSubtasks,
     TaskIteration,
     toggleTaskCompletion,
@@ -970,62 +971,35 @@ const TaskDetails: React.FC = () => {
         }
     };
 
-    const handleQuickAddSubtask = (name: string) => {
-        if (!task?.id) return;
-        const newSubtask = {
-            name,
-            status: 'not_started',
-            today: false,
-            parent_task_id: task.id,
-            _isNew: true,
-            isNew: true,
-            completed_at: null,
-        } as unknown as Task;
-        handleSaveSubtasks([...subtasks, newSubtask]);
-    };
-
-    const handleSaveSubtasks = async (subtasksToSave: Task[]) => {
-        if (!task?.uid) {
-            return;
-        }
-
-        const hasChanges =
-            subtasksToSave.length !== subtasks.length ||
-            subtasksToSave.some(
-                (ps, i) =>
-                    !subtasks[i] ||
-                    ps.name !== subtasks[i].name ||
-                    ps.status !== subtasks[i].status ||
-                    (ps as any)._isNew ||
-                    (ps as any)._isEdited ||
-                    (ps as any)._statusChanged
-            );
-
-        if (!hasChanges) {
-            return;
-        }
-
+    const handleQuickAddSubtask = async (name: string) => {
+        if (!task?.id || !uid) return;
         try {
             taskModifiedRef.current = true;
-            await updateTask(task.uid, { subtasks: subtasksToSave });
+            // Not a PATCH with the whole list: the server deletes subtasks
+            // missing from it, and this list may be stale or not loaded.
+            await createTask({
+                name,
+                status: 'not_started',
+                completed_at: null,
+                parent_task_id: task.id,
+            } as Task);
 
-            if (uid) {
-                const updatedTask = await fetchTaskByUid(uid);
-                lastKnownSubtaskCount.current =
-                    updatedTask.subtasks?.length || 0;
-                const existingIndex = tasksStore.tasks.findIndex(
-                    (t: Task) => t.uid === uid
-                );
-                if (existingIndex >= 0) {
-                    const updatedTasks = [...tasksStore.tasks];
-                    updatedTasks[existingIndex] = updatedTask;
-                    tasksStore.setTasks(updatedTasks);
-                }
+            const updatedTask = await fetchTaskByUid(uid);
+            lastKnownSubtaskCount.current = updatedTask.subtasks?.length || 0;
+            // Read again: the list captured at render predates the awaits.
+            const latest = useStore.getState().tasksStore;
+            const existingIndex = latest.tasks.findIndex(
+                (t: Task) => t.uid === uid
+            );
+            if (existingIndex >= 0) {
+                const updatedTasks = [...latest.tasks];
+                updatedTasks[existingIndex] = updatedTask;
+                latest.setTasks(updatedTasks);
             }
 
             setTimelineRefreshKey((prev) => prev + 1);
         } catch (error) {
-            console.error('Error updating subtasks:', error);
+            console.error('Error adding subtask:', error);
             showErrorToast(
                 t('task.subtasksUpdateError', 'Failed to update subtasks')
             );
