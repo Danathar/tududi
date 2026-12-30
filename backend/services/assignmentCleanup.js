@@ -27,7 +27,8 @@ const { logError } = require('./logService');
 //
 // The same people may have passed the project's tasks on, by sharing a task of
 // their own that had them as subtasks. That access ends with theirs, also on
-// tasks that had left the project by then.
+// tasks that had left the project by then. When they only drop to view only,
+// edit rights they passed on end in the same way.
 
 const TASK_ATTRIBUTES = [
     'id',
@@ -473,6 +474,79 @@ async function dropUnbackedRows(task, rows, projectShares) {
     }
 }
 
+// Lowers the write rows on one task to view only when nobody who can edit the
+// task stands behind them, so nobody passes on more than they hold. As in
+// dropUnbackedRows, a sharer's own write row has to be traced to its source, and
+// a row can move to another share further up, here only to an accepted one that
+// gives write access. Runs after dropUnbackedRows, so whoever a row names can
+// still open the task.
+async function lowerUnbackedWrites(task, rows, projectShares) {
+    const { RO, RW } = permissionsService.ACCESS;
+    // A direct write row naming someone else than the owner was raised by them.
+    const isBacked = (row) =>
+        row.granted_by_user_id === task.user_id ||
+        projectShares.has(holderAndSharer(row));
+    const writes = rows.filter((row) => row.access_level === RW);
+    let open = writes.filter((row) => !isBacked(row));
+    if (open.length === 0) return;
+
+    const writers = new Set();
+    const addWriter = (row) => {
+        if (row.status === 'accepted') writers.add(row.user_id);
+    };
+    writes.filter(isBacked).forEach(addWriter);
+
+    const ownAccess = new Map();
+    const canEdit = async (userId) => {
+        if (writers.has(userId)) return true;
+        if (!ownAccess.has(userId)) {
+            ownAccess.set(
+                userId,
+                await permissionsService.taskAccessWithoutShares(
+                    userId,
+                    task.uid
+                )
+            );
+        }
+        return ownAccess.get(userId) === RW;
+    };
+    const handToWriter = async (row) => {
+        const best = await bestShareAbove(
+            row,
+            task,
+            canEdit,
+            (share) => share.status === 'accepted' && share.access_level === RW
+        );
+        if (best?.level !== RW) return false;
+        await row.update({
+            granted_by_user_id: best.sharerId,
+            source_action_id: best.sourceActionId,
+        });
+        return true;
+    };
+
+    while (open.length > 0) {
+        const backed =
+            (await findAsync(open, (row) => canEdit(row.granted_by_user_id))) ||
+            (await findAsync(
+                open,
+                (row) => row instanceof Permission && handToWriter(row)
+            ));
+        if (!backed) break;
+        addWriter(backed);
+        open = open.filter((row) => row !== backed);
+    }
+    for (const row of open) {
+        if (row.propagation !== 'direct') {
+            await row.update({ access_level: RO });
+            continue;
+        }
+        // Back to what the owner last gave, which can be write access.
+        const given = await directRowAfterMove(row, task);
+        await row.update(given || { granted_by_user_id: task.user_id });
+    }
+}
+
 // Who holds a share of the project, and from whom.
 async function sharesOfProject(project) {
     const shares = new Set();
@@ -535,8 +609,20 @@ async function passedOnTasksThatLeft(userId, project, tasks) {
 // behind them. Every such row is checked, not only those the user who lost the
 // project granted, since a later share by someone else replaces the sharer.
 // Only the owner of a task can share it directly, so direct rows stay, at the
-// level the owner or a remaining share further up gives.
+// level the owner or a remaining share further up gives. Rows that stay give
+// write access only if someone who can edit the task stands behind them.
 async function dropOnwardShares(tasks, projectShares = new Set()) {
+    for (const settle of [dropUnbackedRows, lowerUnbackedWrites]) {
+        // Read again for the second step: the first one changes rows.
+        const rowsByUid = await shareRowsByTask(tasks);
+        for (const task of tasks) {
+            await settle(task, rowsByUid.get(task.uid), projectShares);
+        }
+    }
+}
+
+// Every share row on the tasks, by task uid.
+async function shareRowsByTask(tasks) {
     const rowsByUid = new Map(tasks.map((t) => [t.uid, []]));
     for (const Model of [Permission, GroupPermission]) {
         const onTasks = await Model.findAll({
@@ -547,9 +633,7 @@ async function dropOnwardShares(tasks, projectShares = new Set()) {
         });
         onTasks.forEach((row) => rowsByUid.get(row.resource_uid).push(row));
     }
-    for (const task of tasks) {
-        await dropUnbackedRows(task, rowsByUid.get(task.uid), projectShares);
-    }
+    return rowsByUid;
 }
 
 async function notifyProjectOwner(project, user, taskUids) {
@@ -579,7 +663,7 @@ async function cleanupUserProject(user, personUids, project) {
         'project',
         project.uid
     );
-    if (access !== 'none') return;
+    if (access === permissionsService.ACCESS.RW) return;
 
     const tasks = await projectTasks(project.id);
     await dropOnwardShares(tasks, await sharesOfProject(project));
@@ -588,6 +672,8 @@ async function cleanupUserProject(user, personUids, project) {
     await dropOnwardShares(
         await passedOnTasksThatLeft(user.id, project, tasks)
     );
+    // Someone who can still view the project keeps the tasks assigned to them.
+    if (access !== permissionsService.ACCESS.NONE) return;
     if (personUids.length === 0) return;
 
     const assigned = tasks.filter(
