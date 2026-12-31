@@ -317,6 +317,51 @@ describe('InboxItems - dropping an item on a sidebar area', () => {
         expect(mockToast.showSuccessToast).not.toHaveBeenCalled();
     });
 
+    it('lifts the row under the pointer while it is dragged', async () => {
+        await renderInbox();
+        const dragged = row().closest('[role="button"]')!
+            .parentElement as HTMLElement;
+
+        pickUp();
+        moveOver(null, 60);
+
+        expect(dragged.style.transform).toContain('translate3d(55px');
+        expect(dragged).toHaveClass('relative', 'z-20', 'ring-2');
+        expect(document.body.style.cursor).toBe('grabbing');
+
+        release();
+
+        expect(dragged).not.toHaveClass('ring-2');
+        expect(document.body.style.cursor).toBe('');
+    });
+
+    it('swallows the click that ends a drag', async () => {
+        await renderInbox();
+
+        pickUp();
+        release();
+
+        // fireEvent returns false when the default action was prevented.
+        expect(fireEvent.click(document.body)).toBe(false);
+    });
+
+    it('can be dropped again after the task was not saved', async () => {
+        replyToCreate = () => ({
+            status: 400,
+            body: { error: 'Invalid area.' },
+        });
+        await renderInbox();
+
+        dropOn('area-work');
+        await waitFor(() =>
+            expect(mockToast.showErrorToast).toHaveBeenCalledTimes(1)
+        );
+        await act(async () => undefined);
+        dropOn('area-home');
+
+        await waitFor(() => expect(sent('POST', '/task')).toHaveLength(2));
+    });
+
     it('makes one task when the item is dropped again before it is saved', async () => {
         let save: (value: Reply) => void = () => undefined;
         replyToCreate = () =>
