@@ -328,6 +328,8 @@ describe('InboxItems - dropping an item on a sidebar area', () => {
         expect(dragged.style.transform).toContain('translate3d(55px');
         expect(dragged).toHaveClass('relative', 'z-20', 'ring-2');
         expect(document.body.style.cursor).toBe('grabbing');
+        // What a screen reader hears names the item.
+        expect(document.body).toHaveTextContent(/draggable item inbox-1/i);
 
         release();
 
