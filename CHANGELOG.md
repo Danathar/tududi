@@ -5,6 +5,18 @@ Notable changes to tududi. Versions match the git tags and the
 
 ## Unreleased
 
+### Added
+
+- Marketing hosts (`TUDUDI_LANDING_HOSTS`) serve `/.well-known/security.txt`,
+  which points to private vulnerability reporting on this fork's GitHub
+  repository. `SECURITY.md` points there too. Ported from upstream
+  chrisvel/tududi#2236.
+
+### Security
+
+- Require js-yaml 4.3.3 or newer for the nested 4.x copies
+  (GHSA-2xrw-5p2q-h55j).
+
 ### Fixed
 
 - The API's completion time numbers include tasks you tick off without first
