@@ -1,11 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { InboxItem } from '../../entities/InboxItem';
 import { useTranslation } from 'react-i18next';
+import {
+    DndContext,
+    MouseSensor,
+    useDraggable,
+    useSensor,
+    useSensors,
+} from '@dnd-kit/core';
+import { CSS } from '@dnd-kit/utilities';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import { Task } from '../../entities/Task';
 import { Project } from '../../entities/Project';
 import { Note } from '../../entities/Note';
 import ConfirmDialog from '../Shared/ConfirmDialog';
+import { useAreaDrop } from '../Shared/areaDrop';
+import { resetSortableCursor, swallowNextClick } from '../Shared/sortableList';
 import InboxItemAttachments from './InboxItemAttachments';
 import { useStore } from '../../store/useStore';
 import {
@@ -34,13 +44,40 @@ interface InboxItemDetailProps {
     item: InboxItem;
     onDelete: (uid: string) => void;
     onUpdate?: (uid: string, newContent: string) => Promise<void>;
-    openTaskModal: (task: Task, inboxItemUid?: string) => void;
+    openTaskModal: (task: Task, inboxItemUid?: string) => void | Promise<void>;
     openProjectModal: (project: Project | null, inboxItemUid?: string) => void;
     openNoteModal: (note: Note | null, inboxItemUid?: string) => void;
     projects: Project[];
     isNew?: boolean;
     onEditingChange?: (editing: boolean) => void;
 }
+
+// Makes the closed row draggable with the mouse. It has no list to reorder,
+// so it goes back to its place unless a sidebar area takes it.
+const DraggableRow: React.FC<{ uid?: string; children: React.ReactNode }> = ({
+    uid,
+    children,
+}) => {
+    const { listeners, setNodeRef, transform, isDragging } = useDraggable({
+        id: uid ?? '',
+        disabled: !uid,
+    });
+
+    return (
+        <div
+            ref={setNodeRef}
+            style={{ transform: CSS.Translate.toString(transform) }}
+            {...listeners}
+            className={
+                isDragging
+                    ? 'relative z-20 rounded-lg shadow-2xl ring-2 ring-blue-500'
+                    : undefined
+            }
+        >
+            {children}
+        </div>
+    );
+};
 
 const InboxItemDetail: React.FC<InboxItemDetailProps> = ({
     item,
@@ -67,6 +104,12 @@ const InboxItemDetail: React.FC<InboxItemDetailProps> = ({
     const [carriedEditText, setCarriedEditText] = useState('');
     const containerRef = useRef<HTMLDivElement>(null);
     const composerRef = useRef<QuickCaptureInputHandle>(null);
+    const isFiling = useRef(false);
+    // A few pixels of travel start a drag, so a plain click still opens the
+    // item.
+    const sensors = useSensors(
+        useSensor(MouseSensor, { activationConstraint: { distance: 6 } })
+    );
 
     useEffect(() => {
         onEditingChange?.(isEditing);
@@ -414,8 +457,11 @@ const InboxItemDetail: React.FC<InboxItemDetailProps> = ({
         };
     };
 
+    // droppedAreaUid is the sidebar area the item was dropped on. It wins over
+    // a ~area in the text and over the Focus area.
     const handleConvertToTask = async (
-        context?: InboxComposerFooterContext
+        context?: InboxComposerFooterContext,
+        droppedAreaUid?: string
     ) => {
         const payload = buildConversionPayload(
             context?.text,
@@ -434,7 +480,9 @@ const InboxItemDetail: React.FC<InboxItemDetailProps> = ({
                     ? !!context.analysis.parsed_due_date
                     : true,
             });
-            analysis = await ensureAnalysisArea(analysis);
+            if (!droppedAreaUid) {
+                analysis = await ensureAnalysisArea(analysis);
+            }
         } catch (error) {
             console.error('Failed to analyze inbox item:', error);
         }
@@ -473,7 +521,29 @@ const InboxItemDetail: React.FC<InboxItemDetailProps> = ({
             },
             analysis
         );
-        void openTaskModal(newTask, item.uid);
+        if (droppedAreaUid) {
+            newTask.area_uid = droppedAreaUid;
+            delete newTask.area_id;
+        }
+        await openTaskModal(newTask, item.uid);
+    };
+
+    // The item stays in the list until the task is saved, so a second drop in
+    // the meantime must not make a second task.
+    const areaDrop = useAreaDrop(async (_itemUid, areaUid) => {
+        if (isFiling.current) return;
+        isFiling.current = true;
+        try {
+            await handleConvertToTask(undefined, areaUid);
+        } finally {
+            isFiling.current = false;
+        }
+    });
+
+    const handleDragEnd = () => {
+        resetSortableCursor();
+        areaDrop.finish(item.uid as string);
+        swallowNextClick();
     };
 
     const handleConvertToProject = (context?: InboxComposerFooterContext) => {
@@ -643,58 +713,69 @@ const InboxItemDetail: React.FC<InboxItemDetailProps> = ({
                 />
             ) : (
                 /* ── Flat row (no card, no shadow) ─────────────────────────── */
-                <div
-                    className={`group flex items-start gap-2.5 px-4 py-3 cursor-pointer${isNew ? ' animate-inbox-row-in' : ''}`}
-                    onClick={startEditing}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            startEditing();
-                        }
-                    }}
+                <DndContext
+                    sensors={sensors}
+                    {...areaDrop.handlers}
+                    onDragEnd={handleDragEnd}
                 >
-                    {/* Text content */}
-                    <div className="flex-1 min-w-0">
-                        <p className="text-[15px] font-normal tracking-tight text-gray-900 dark:text-gray-100 leading-snug break-words">
-                            {isBlank ? (
-                                <span className="italic text-gray-400 dark:text-gray-500">
-                                    {t('inbox.emptyItem', '(Empty item)')}
-                                </span>
-                            ) : (
-                                renderInlineSegments(displayText)
-                            )}
-                            {extraLineCount > 0 && (
-                                <span className="ml-2 text-xs font-normal text-gray-400 dark:text-gray-500">
-                                    +{extraLineCount}{' '}
-                                    {extraLineCount === 1
-                                        ? t('inbox.line', 'line')
-                                        : t('inbox.lines', 'lines')}
-                                </span>
-                            )}
-                        </p>
-                        {item.uid && item.attachments && (
-                            <InboxItemAttachments
-                                itemUid={item.uid}
-                                attachments={item.attachments}
-                            />
-                        )}
-                    </div>
+                    <DraggableRow uid={item.uid}>
+                        <div
+                            className={`group flex items-start gap-2.5 px-4 py-3 cursor-pointer${isNew ? ' animate-inbox-row-in' : ''}`}
+                            onClick={startEditing}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    startEditing();
+                                }
+                            }}
+                        >
+                            {/* Text content */}
+                            <div className="flex-1 min-w-0">
+                                <p className="text-[15px] font-normal tracking-tight text-gray-900 dark:text-gray-100 leading-snug break-words">
+                                    {isBlank ? (
+                                        <span className="italic text-gray-400 dark:text-gray-500">
+                                            {t(
+                                                'inbox.emptyItem',
+                                                '(Empty item)'
+                                            )}
+                                        </span>
+                                    ) : (
+                                        renderInlineSegments(displayText)
+                                    )}
+                                    {extraLineCount > 0 && (
+                                        <span className="ml-2 text-xs font-normal text-gray-400 dark:text-gray-500">
+                                            +{extraLineCount}{' '}
+                                            {extraLineCount === 1
+                                                ? t('inbox.line', 'line')
+                                                : t('inbox.lines', 'lines')}
+                                        </span>
+                                    )}
+                                </p>
+                                {item.uid && item.attachments && (
+                                    <InboxItemAttachments
+                                        itemUid={item.uid}
+                                        attachments={item.attachments}
+                                    />
+                                )}
+                            </div>
 
-                    {/* Delete button – visible only on hover */}
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            handleDelete();
-                        }}
-                        className="flex-shrink-0 mt-0.5 flex items-center justify-center w-5 h-5 rounded text-gray-300 dark:text-gray-600 hover:text-red-400 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 opacity-0 group-hover:opacity-100 transition-all"
-                        aria-label={t('common.delete', 'Delete')}
-                    >
-                        <XMarkIcon className="h-3.5 w-3.5" />
-                    </button>
-                </div>
+                            {/* Delete button: visible only on hover */}
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDelete();
+                                }}
+                                className="flex-shrink-0 mt-0.5 flex items-center justify-center w-5 h-5 rounded text-gray-300 dark:text-gray-600 hover:text-red-400 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 opacity-0 group-hover:opacity-100 transition-all"
+                                aria-label={t('common.delete', 'Delete')}
+                            >
+                                <XMarkIcon className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+                    </DraggableRow>
+                </DndContext>
             )}
 
             {showConfirmDialog && (

@@ -362,6 +362,15 @@ Each inbox item can be converted to three types:
 **Keyboard shortcut in quick capture:**
 - `Ctrl+P` (Windows/Linux) or `Cmd+P` (Mac) to convert to project directly
 
+### Drag onto a sidebar area
+
+With the mouse, drag a closed item from "Recently captured" onto an area in the sidebar to file it there as a task. The area under the pointer is highlighted, as it is when you drag a task from All Tasks.
+
+- The task is the one **Convert to Task** makes: same name, tags, project, dates, repeat, person and files.
+- The area you drop it on wins over a `~Area` in the text and over the Focus area. A `~Area` that does not exist yet is not created.
+- You stay on the Inbox page, a message confirms the new task, and the item leaves the Inbox. If the task cannot be created, an error is shown and the item stays.
+- Dropping the item anywhere else does nothing. An item that is open for editing cannot be dragged.
+
 ### Direct Creation vs. Modal Editing
 
 **For tasks:** System immediately navigates to task detail page for editing

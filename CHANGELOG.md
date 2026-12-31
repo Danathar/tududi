@@ -7,6 +7,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Added
 
+- Drag an Inbox item onto an area in the sidebar to file it there. It becomes
+  a task in that area, with the tags, project, dates, repeat, person and files
+  it would get from "Save as Task", and leaves the Inbox. The area you drop it
+  on wins over a `~Area` in its text.
 - Marketing hosts (`TUDUDI_LANDING_HOSTS`) serve `/.well-known/security.txt`,
   which points to private vulnerability reporting on this fork's GitHub
   repository. `SECURITY.md` points there too. Ported from upstream
