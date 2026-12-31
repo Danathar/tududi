@@ -1,6 +1,9 @@
-// Tests for .claude/hooks/guard-bash.mjs. Each case spawns the hook exactly
-// as Claude Code does: JSON on stdin, decision from the exit code (0 allow,
-// 2 block) and stderr.
+// Tests for .claude/hooks/guard-bash.mjs. Most cases call decide(),
+// everything the hook does with its input, in this process (run()): starting
+// node once per case took most of the suite's time, and the mutation check runs
+// the suite once per mutant. The cases about the hook as a program spawn it as
+// Claude Code does (runHook()): JSON on stdin, decision from the exit code
+// (0 allow, 2 block) and stderr.
 import { test } from 'node:test';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -11,8 +14,18 @@ import { decide } from '../guard-bash.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 
+const payload = (command, toolName) => JSON.stringify({ tool_name: toolName, tool_input: { command } });
+
+/** Decide on one command in this process. An internal error fails the test; the hook would refuse on it. */
 function run(command, toolName = 'Bash') {
-    const input = JSON.stringify({ tool_name: toolName, tool_input: { command } });
+    const { code, stderr } = decide(payload(command, toolName));
+    assert.doesNotMatch(stderr, /internal error/);
+    return { status: code, stderr };
+}
+
+/** Run the hook as Claude Code does. */
+function runHook(command, toolName = 'Bash') {
+    const input = payload(command, toolName);
     return spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8' });
 }
 
@@ -1631,12 +1644,21 @@ for (const stall of ['*'.repeat(200) + 'Z', '/usr/bin/' + '*?'.repeat(200) + 'Z'
     });
 }
 
+test('the hook program answers as decide() does: exit code and stderr', () => {
+    for (const [command, status] of [['git status', 0], ['gh pr merge 1', 2], ['git push --force origin main', 2]]) {
+        const hook = runHook(command);
+        assert.equal(hook.status, status, `${command}: ${hook.stderr}`);
+        assert.equal(hook.stdout, '', command);
+        assert.deepEqual({ status: hook.status, stderr: hook.stderr }, run(command), command);
+    }
+});
+
 test('ignores non-Bash tools', () => {
-    assert.equal(run('gh pr create', 'Edit').status, 0);
+    assert.equal(runHook('gh pr create', 'Edit').status, 0);
 });
 
 test('empty command is allowed', () => {
-    assert.equal(run('').status, 0);
+    assert.equal(runHook('').status, 0);
 });
 
 test('malformed hook input fails closed', () => {
