@@ -19,7 +19,7 @@ If you discover a security vulnerability in tududi, please report it privately t
 
 ### How to Report
 
-1. **Email:** Send details to the repository owner via GitHub or open a [Security Advisory](https://github.com/chrisvel/tududi/security/advisories/new)
+1. **Email:** Send details to the repository owner via GitHub or open a [Security Advisory](https://github.com/Danathar/tududi/security/advisories/new)
 
 2. **Include in your report:**
    - Description of the vulnerability
