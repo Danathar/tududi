@@ -2,14 +2,7 @@
 
 ## Supported Versions
 
-We release security updates for the following versions of tududi:
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.85.x  | :white_check_mark: |
-| < 0.85  | :x:                |
-
-We recommend always running the latest version to ensure you have the latest security patches.
+Security fixes are merged to `main` and published in the next `ghcr.io/danathar/tududi:latest` image. Only the newest image is supported; this fork does not patch older builds.
 
 ## Reporting a Vulnerability
 
@@ -89,9 +82,7 @@ chmod 700 ~/tududi_uploads
 
 ## Security Updates
 
-Security updates are released as patch versions (e.g., 0.85.1 → 0.85.2). Critical vulnerabilities may warrant immediate releases.
-
-Subscribe to [GitHub Releases](https://github.com/chrisvel/tududi/releases) or watch the repository to be notified of security updates.
+A fix made in this fork does not change the version number, which is upstream's. The About page shows which build you are running, as `v<version>-<short commit>`. To hear about fixes, watch this repository or read [CHANGELOG.md](CHANGELOG.md), then pull the newest image.
 
 ---
 
