@@ -28,7 +28,8 @@ type ChoiceMap = Record<number, Choice>;
 
 interface FieldResolution {
     field: string;
-    choice: Choice;
+    // Unset until the user picks a version.
+    choice?: Choice;
 }
 
 // The server refused a save and its version has not been downloaded yet.
@@ -96,7 +97,6 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
             const changedFields = getChangedFields(conflict);
             initialResolutions[conflict.id] = changedFields.map((field) => ({
                 field,
-                choice: 'remote',
             }));
         });
         setResolutions(initialResolutions);
@@ -147,6 +147,9 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
         const resolution = resolutions[conflict.id] || [];
         if (resolution.length === 0) {
             return wholeChoices[conflict.id];
+        }
+        if (resolution.some((r) => !r.choice)) {
+            return undefined;
         }
         const { choice } = resolution[0];
         return resolution.every((r) => r.choice === choice) ? choice : 'mixed';
