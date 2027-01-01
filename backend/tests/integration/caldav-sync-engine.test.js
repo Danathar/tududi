@@ -1017,7 +1017,7 @@ ${token}
 
                 await task.reload();
                 expect(task.name).toBe('Local edit');
-                const puts = requestsBy('PUT');
+                const puts = requestsBy('PUT').map(([config]) => config);
                 expect(puts).toHaveLength(1);
                 expect(puts[0].headers['If-Match']).toBe('"etag-remote"');
                 expect(puts[0].data).toContain('SUMMARY:Local edit');
