@@ -563,7 +563,8 @@ class MergePhase {
                     existingTask.id,
                     calendar.id,
                     existingTask.toJSON(),
-                    remoteTask
+                    // The etag of this remote version, for resolveConflict.
+                    { ...remoteTask, etag }
                 );
             }
 
@@ -661,14 +662,21 @@ class MergePhase {
             );
         }
 
-        const taskData =
+        // Conflicts recorded before the etag was saved with them have none.
+        const { etag, ...remoteVersion } = conflict.conflict_remote_version;
+
+        await task.update(
             resolution === 'local'
                 ? conflict.conflict_local_version
-                : conflict.conflict_remote_version;
+                : remoteVersion
+        );
 
-        await task.update(taskData);
-
-        await SyncStateRepository.resolveConflict(taskId, calendarId);
+        await SyncStateRepository.resolveConflict(
+            taskId,
+            calendarId,
+            resolution,
+            etag
+        );
 
         logger.logInfo(
             `Conflict resolved for task ${taskId} using ${resolution} version`

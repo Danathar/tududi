@@ -126,7 +126,13 @@ class SyncStateRepository extends BaseRepository {
         );
     }
 
-    async resolveConflict(taskId, calendarId, resolution, options = {}) {
+    async resolveConflict(
+        taskId,
+        calendarId,
+        resolution,
+        etag,
+        options = {}
+    ) {
         const syncState = await this.findByTaskAndCalendar(taskId, calendarId);
         if (!syncState) {
             throw new Error(
@@ -134,14 +140,26 @@ class SyncStateRepository extends BaseRepository {
             );
         }
 
+        // A kept local version still has to be pushed, with an If-Match for
+        // the remote version it replaces (none if that etag is unknown).
+        // last_synced_at stays, so a remote copy that changed again is seen as
+        // a new conflict and does not overwrite the local one.
+        const outcome =
+            resolution === 'local'
+                ? { sync_status: 'pending', etag: etag || '' }
+                : {
+                      sync_status: 'synced',
+                      last_synced_at: new Date(),
+                      ...(etag ? { etag } : {}),
+                  };
+
         return this.update(
             syncState,
             {
-                sync_status: 'synced',
+                ...outcome,
                 conflict_local_version: null,
                 conflict_remote_version: null,
                 conflict_detected_at: null,
-                last_synced_at: new Date(),
             },
             options
         );

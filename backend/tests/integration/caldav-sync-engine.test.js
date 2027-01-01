@@ -744,6 +744,26 @@ ${token}
         const requestsBy = (method) =>
             axios.mock.calls.filter(([config]) => config.method === method);
 
+        const mockRemote = (reportData = multistatus([])) =>
+            axios.mockImplementation((config) => {
+                if (config.method === 'REPORT') {
+                    return Promise.resolve({
+                        status: 207,
+                        headers: {},
+                        data: reportData,
+                    });
+                }
+                if (config.method === 'PUT') {
+                    return Promise.resolve({
+                        status: 201,
+                        headers: { etag: '"pushed-etag"' },
+                    });
+                }
+                return Promise.reject(
+                    new Error(`Unexpected ${config.method}`)
+                );
+            });
+
         describe('pull: 404 propstats (#223)', () => {
             test('a 404 propstat for one unsupported property does not delete the task', async () => {
                 await remoteCalendar.update({ server_sync_token: 'token-1' });
@@ -819,26 +839,6 @@ ${token}
         });
 
         describe('sync direction and dry run (#224)', () => {
-            const mockRemote = (reportData = multistatus([])) =>
-                axios.mockImplementation((config) => {
-                    if (config.method === 'REPORT') {
-                        return Promise.resolve({
-                            status: 207,
-                            headers: {},
-                            data: reportData,
-                        });
-                    }
-                    if (config.method === 'PUT') {
-                        return Promise.resolve({
-                            status: 201,
-                            headers: { etag: '"pushed-etag"' },
-                        });
-                    }
-                    return Promise.reject(
-                        new Error(`Unexpected ${config.method}`)
-                    );
-                });
-
             const createLocalTask = () =>
                 Task.create({
                     uid: 'local-only',
@@ -974,6 +974,95 @@ ${token}
                     where: { task_id: task.id },
                 });
                 expect(states).toBe(0);
+            });
+        });
+
+        describe('resolving a both-modified conflict (#1026)', () => {
+            const uid = 'both-modified';
+            const listing = () =>
+                multistatus([
+                    taskResponse(uid, 'etag-remote', [
+                        'SUMMARY:Remote edit',
+                        'STATUS:NEEDS-ACTION',
+                    ]),
+                ]);
+
+            const manualConflict = async () => {
+                await calendar.update({ conflict_resolution: 'manual' });
+                const task = await syncedTask(uid, {}, LONG_AGO());
+                await task.update({ name: 'Local edit' });
+                mockRemote(listing());
+
+                const result = await syncEngine.syncCalendar(
+                    calendar.id,
+                    testUser.id
+                );
+                expect(result.stats.conflicts).toBe(1);
+
+                return task;
+            };
+
+            const stateOf = (task) =>
+                CalDAVSyncState.findOne({
+                    where: { task_id: task.id, calendar_id: calendar.id },
+                });
+
+            test('keep local survives the next sync and is pushed', async () => {
+                const task = await manualConflict();
+
+                await new MergePhase().resolveConflict(
+                    task.id,
+                    calendar.id,
+                    'local'
+                );
+                await syncEngine.syncCalendar(calendar.id, testUser.id);
+
+                await task.reload();
+                expect(task.name).toBe('Local edit');
+                const puts = requestsBy('PUT');
+                expect(puts).toHaveLength(1);
+                expect(puts[0].headers['If-Match']).toBe('"etag-remote"');
+                expect(puts[0].data).toContain('SUMMARY:Local edit');
+                expect((await stateOf(task)).sync_status).toBe('synced');
+            });
+
+            test('keep remote records the etag and pushes nothing', async () => {
+                const task = await manualConflict();
+
+                await new MergePhase().resolveConflict(
+                    task.id,
+                    calendar.id,
+                    'remote'
+                );
+                await syncEngine.syncCalendar(calendar.id, testUser.id);
+
+                await task.reload();
+                expect(task.name).toBe('Remote edit');
+                expect((await stateOf(task)).etag).toBe('etag-remote');
+                expect(requestsBy('PUT')).toHaveLength(0);
+            });
+
+            test('keep local on a conflict saved without an etag is not overwritten', async () => {
+                const task = await manualConflict();
+                const state = await stateOf(task);
+                const { etag: _etag, ...withoutEtag } =
+                    state.conflict_remote_version;
+                await state.update({ conflict_remote_version: withoutEtag });
+
+                await new MergePhase().resolveConflict(
+                    task.id,
+                    calendar.id,
+                    'local'
+                );
+                expect((await stateOf(task)).etag).toBeFalsy();
+                await syncEngine.syncCalendar(calendar.id, testUser.id);
+
+                // The remote etag is unknown, so the user is asked once more.
+                await task.reload();
+                expect(task.name).toBe('Local edit');
+                const asked = await stateOf(task);
+                expect(asked.sync_status).toBe('conflict');
+                expect(asked.conflict_remote_version.etag).toBe('etag-remote');
             });
         });
 
