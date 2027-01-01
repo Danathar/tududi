@@ -240,7 +240,12 @@ class PushPhase {
                     await SyncStateRepository.createOrUpdate(
                         task.id,
                         calendar.id,
-                        { sync_status: 'conflict' }
+                        {
+                            sync_status: 'conflict',
+                            conflict_local_version: null,
+                            conflict_remote_version: null,
+                            conflict_detected_at: null,
+                        }
                     );
                 }
 

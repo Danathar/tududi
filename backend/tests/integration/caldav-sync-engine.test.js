@@ -1062,6 +1062,160 @@ ${token}
                 expect(asked.sync_status).toBe('conflict');
                 expect(asked.conflict_remote_version.etag).toBe('etag-remote');
             });
+
+            test('keep local keeps edits made while the conflict was waiting', async () => {
+                const task = await manualConflict();
+                await task.update({ name: 'Later edit' });
+
+                await new MergePhase().resolveConflict(
+                    task.id,
+                    calendar.id,
+                    'local'
+                );
+                await task.reload();
+                expect(task.name).toBe('Later edit');
+
+                await syncEngine.syncCalendar(calendar.id, testUser.id);
+                const puts = requestsBy('PUT').map(([config]) => config);
+                expect(puts).toHaveLength(1);
+                expect(puts[0].data).toContain('SUMMARY:Later edit');
+            });
+        });
+
+        describe('resolving a conflict from a refused push (#1028)', () => {
+            const uid = 'refused-push';
+
+            // The server refuses the push and, asked with its sync token, has
+            // nothing new to report. Only a full listing shows its version.
+            const refusedPush = async (listing, direction) => {
+                await calendar.update({
+                    conflict_resolution: 'manual',
+                    sync_direction: direction,
+                });
+                await remoteCalendar.update({ server_sync_token: 'token-1' });
+                const task = await syncedTask(uid, {}, LONG_AGO());
+                await task.update({ name: 'Local edit' });
+
+                axios.mockImplementation((config) => {
+                    if (config.method === 'PUT') {
+                        return config.headers['If-Match']
+                            ? Promise.reject({ response: { status: 412 } })
+                            : Promise.resolve({
+                                  status: 204,
+                                  headers: { etag: '"pushed-etag"' },
+                              });
+                    }
+                    return Promise.resolve({
+                        status: 207,
+                        headers: {},
+                        data: config.data.includes('sync-collection')
+                            ? multistatus([], 'token-1')
+                            : multistatus(listing),
+                    });
+                });
+                await sync(direction);
+
+                const state = await stateOf(task);
+                expect(state.sync_status).toBe('conflict');
+                expect(state.conflict_local_version).toBeNull();
+                expect(state.conflict_remote_version).toBeNull();
+                return task;
+            };
+
+            const remoteEdit = (etag) =>
+                taskResponse(uid, etag, [
+                    'SUMMARY:Remote edit',
+                    'STATUS:NEEDS-ACTION',
+                ]);
+
+            const sync = (direction) =>
+                syncEngine.syncCalendar(calendar.id, testUser.id, {
+                    direction,
+                });
+
+            const stateOf = (task) =>
+                CalDAVSyncState.findOne({
+                    where: { task_id: task.id, calendar_id: calendar.id },
+                });
+
+            const resolve = (task, resolution) =>
+                new MergePhase().resolveConflict(
+                    task.id,
+                    calendar.id,
+                    resolution
+                );
+
+            test.each(['local', 'remote'])(
+                'keep %s is refused until the server version is known',
+                async (resolution) => {
+                    const task = await refusedPush(
+                        [remoteEdit('etag-remote')],
+                        'bidirectional'
+                    );
+
+                    await expect(
+                        resolve(task, resolution)
+                    ).rejects.toMatchObject({ statusCode: 409 });
+
+                    expect(await Task.findByPk(task.id)).not.toBeNull();
+                    const state = await stateOf(task);
+                    expect(state.sync_status).toBe('conflict');
+                    expect(state.etag).toBe(`etag-${uid}`);
+                }
+            );
+
+            // The second etag is the one already on record: a server may
+            // refuse a push without showing a different etag.
+            test.each(['etag-remote', `etag-${uid}`])(
+                'the next sync fetches the server version (%s), which can then be kept',
+                async (etag) => {
+                    const task = await refusedPush(
+                        [remoteEdit(etag)],
+                        'bidirectional'
+                    );
+
+                    const result = await sync('bidirectional');
+                    expect(result.stats.conflicts).toBe(1);
+                    const state = await stateOf(task);
+                    expect(state.conflict_local_version.name).toBe(
+                        'Local edit'
+                    );
+                    expect(state.conflict_remote_version.name).toBe(
+                        'Remote edit'
+                    );
+
+                    await resolve(task, 'remote');
+                    await task.reload();
+                    expect(task.name).toBe('Remote edit');
+                }
+            );
+
+            test('the next sync notices that the server copy was deleted', async () => {
+                const task = await refusedPush([], 'bidirectional');
+
+                await sync('bidirectional');
+
+                const state = await stateOf(task);
+                expect(state.sync_status).toBe('conflict');
+                expect(state.conflict_local_version.name).toBe('Local edit');
+                expect(state.conflict_remote_version).toBeNull();
+            });
+
+            test('a push-only calendar can keep local but not remote', async () => {
+                const task = await refusedPush([], 'push_only');
+
+                await expect(resolve(task, 'remote')).rejects.toMatchObject({
+                    statusCode: 409,
+                });
+                await resolve(task, 'local');
+                await sync('push_only');
+
+                await task.reload();
+                expect(task.name).toBe('Local edit');
+                const state = await stateOf(task);
+                expect(state.sync_status).toBe('synced');
+                expect(state.etag).toBe('pushed-etag');
+            });
         });
 
         describe('remote calendar location and sync token (#227)', () => {

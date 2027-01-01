@@ -566,7 +566,13 @@
       "noConflictsDescription": "There are no conflicts to resolve for this calendar.",
       "loadError": "Failed to load conflicts",
       "resolveSuccess": "All conflicts resolved successfully",
+      "resolvePartial": "Conflicts resolved, except those still waiting for a sync",
       "resolveError": "Failed to resolve conflicts",
+      "choiceRequired": "Please choose \"Use all local\" or \"Use all remote\" for this conflict.",
+      "pushOnlyNotice": "The server refused this task because its copy changed. This calendar only sends changes, so that copy is not downloaded. \"Use all local\" replaces it with your version.",
+      "awaitingSyncNotice": "The server's version of this task has not been downloaded yet. Sync this calendar, then choose which version to keep.",
+      "deletedRemotelyNotice": "This task was deleted on the server. \"Use all local\" keeps it and sends it again. \"Use all remote\" deletes it here too.",
+      "noVisibleDifferences": "The two versions differ only in details not shown here. Choose which version to keep.",
       "nextConflict": "Next",
       "prevConflict": "Previous"
     },

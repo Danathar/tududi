@@ -207,6 +207,12 @@ const CalDAVTab: React.FC<CalDAVTabProps> = ({ isActive }) => {
                 <ConflictResolver
                     isOpen={true}
                     calendarId={selectedCalendarForConflicts}
+                    pushOnly={
+                        calendars.find(
+                            (calendar) =>
+                                calendar.id === selectedCalendarForConflicts
+                        )?.sync_direction === 'push_only'
+                    }
                     onClose={() => setSelectedCalendarForConflicts(null)}
                     onResolved={handleConflictsResolved}
                 />

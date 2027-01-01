@@ -810,6 +810,11 @@ If conflict strategy is set to `manual`:
    - **Merge:** (not yet implemented)
 5. Click **Resolve**
 
+**Keep Local** keeps the task as it is now, including edits made after the
+conflict was found. If the server refused a save, its version is not known
+until the next sync. Until then the conflict cannot be resolved, except on a
+push-only calendar, which never downloads and can only keep the local version.
+
 **Conflict Indicators:**
 
 - Red badge on CalDAV settings tab

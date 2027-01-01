@@ -44,6 +44,17 @@ class SyncStateRepository extends BaseRepository {
         return this.findAll(where, options);
     }
 
+    // A push the server refused (412) marks the conflict before either version
+    // is known; the next pull fills them in. A remote deletion stores the local
+    // version, so it does not match.
+    isAwaitingVersions(syncState) {
+        return (
+            syncState.sync_status === 'conflict' &&
+            !syncState.conflict_local_version &&
+            !syncState.conflict_remote_version
+        );
+    }
+
     async createOrUpdate(taskId, calendarId, data, options = {}) {
         const existing = await this.findByTaskAndCalendar(taskId, calendarId);
 
