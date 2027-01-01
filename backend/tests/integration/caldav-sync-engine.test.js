@@ -1091,7 +1091,10 @@ ${token}
             // A server that hands out token-2 after one edit. Asked with
             // token-2 it has nothing new to report, so an edit that was
             // skipped once is never offered again.
-            const mockTokenServer = ({ firstGetError = null } = {}) => {
+            const mockTokenServer = ({
+                firstGetError = null,
+                everyGetError = null,
+            } = {}) => {
                 let failNext = firstGetError;
                 const edited = `<d:response>
   <d:href>${HREF_BASE}edited.ics</d:href>
@@ -1111,6 +1114,9 @@ ${token}
                                 'token-2'
                             ),
                         });
+                    }
+                    if (config.method === 'GET' && everyGetError) {
+                        return Promise.reject(everyGetError);
                     }
                     if (config.method === 'GET' && failNext) {
                         const error = failNext;
@@ -1176,6 +1182,59 @@ ${token}
                 await task.reload();
                 expect(task.name).toBe('New name');
             });
+
+            test('an edit that failed to save is picked up by the next sync', async () => {
+                await remoteCalendar.update({ server_sync_token: 'token-1' });
+                const task = await syncedTask('edited');
+                mockTokenServer();
+                const save = jest
+                    .spyOn(Task.prototype, 'update')
+                    .mockRejectedValueOnce(new Error('database is locked'));
+
+                await pull();
+                await remoteCalendar.reload();
+                expect(remoteCalendar.server_sync_token).toBe('token-1');
+
+                await pull();
+                save.mockRestore();
+
+                await task.reload();
+                expect(task.name).toBe('New name');
+                await remoteCalendar.reload();
+                expect(remoteCalendar.server_sync_token).toBe('token-2');
+            });
+
+            test.each(['save', 'download'])(
+                'a %s that always fails holds the token back for a limited number of syncs',
+                async (step) => {
+                    await remoteCalendar.update({
+                        server_sync_token: 'token-1',
+                    });
+                    await syncedTask('edited');
+                    mockTokenServer(
+                        step === 'download'
+                            ? { everyGetError: new Error('socket hang up') }
+                            : {}
+                    );
+                    const save = jest.spyOn(Task.prototype, 'update');
+                    if (step === 'save') {
+                        save.mockRejectedValue(new Error('invalid value'));
+                    }
+
+                    for (let attempt = 1; attempt < 5; attempt++) {
+                        await pull();
+                        await remoteCalendar.reload();
+                        expect(remoteCalendar.server_sync_token).toBe(
+                            'token-1'
+                        );
+                    }
+                    await pull();
+                    save.mockRestore();
+
+                    await remoteCalendar.reload();
+                    expect(remoteCalendar.server_sync_token).toBe('token-2');
+                }
+            );
 
             test.each([404, 410])(
                 'a task that is gone (%i) does not hold the token back',

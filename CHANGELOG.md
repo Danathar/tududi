@@ -24,8 +24,9 @@ Notable changes to tududi. Versions match the git tags and the
 ### Fixed
 
 - Calendar sync no longer loses an edit made on the other server when the
-  download of that task fails, or after a dry run. The next sync asks for it
-  again. Only servers that use sync tokens were affected.
+  download or saving of that task fails, or after a dry run. The next sync
+  asks for it again, and stops after five failed syncs in a row. Only servers
+  that use sync tokens were affected.
 - The card at the top of Today asks how much you did for a habit that counts
   an amount, where "Mark done" only showed an error. For a quit habit it shows
   "Slipped", where "Mark done" recorded a slip. The "Add" button of the amount
