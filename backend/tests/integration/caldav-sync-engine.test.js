@@ -1087,6 +1087,117 @@ ${token}
             });
         });
 
+        describe('pull: the sync token only moves past changes that were applied', () => {
+            // A server that hands out token-2 after one edit. Asked with
+            // token-2 it has nothing new to report, so an edit that was
+            // skipped once is never offered again.
+            const mockTokenServer = ({ firstGetError = null } = {}) => {
+                let failNext = firstGetError;
+                const edited = `<d:response>
+  <d:href>${HREF_BASE}edited.ics</d:href>
+  <d:propstat>
+    <d:prop><d:getetag>"etag-new"</d:getetag></d:prop>
+    <d:status>HTTP/1.1 200 OK</d:status>
+  </d:propstat>
+</d:response>`;
+                axios.mockImplementation((config) => {
+                    if (config.method === 'REPORT') {
+                        const upToDate = config.data.includes('token-2');
+                        return Promise.resolve({
+                            status: 207,
+                            headers: {},
+                            data: multistatus(
+                                upToDate ? [] : [edited],
+                                'token-2'
+                            ),
+                        });
+                    }
+                    if (config.method === 'GET' && failNext) {
+                        const error = failNext;
+                        failNext = null;
+                        return Promise.reject(error);
+                    }
+                    if (config.method === 'GET') {
+                        return Promise.resolve({
+                            status: 200,
+                            headers: { etag: '"etag-new"' },
+                            data: vcalendar('edited', ['SUMMARY:New name']),
+                        });
+                    }
+                    return Promise.reject(
+                        new Error(`Unexpected ${config.method}`)
+                    );
+                });
+            };
+
+            const pull = (options = {}) =>
+                syncEngine.syncCalendar(calendar.id, testUser.id, {
+                    direction: 'pull',
+                    ...options,
+                });
+
+            test('control: a plain sync applies the edit and stores the token', async () => {
+                await remoteCalendar.update({ server_sync_token: 'token-1' });
+                const task = await syncedTask('edited');
+                mockTokenServer();
+
+                await pull();
+
+                await task.reload();
+                expect(task.name).toBe('New name');
+                await remoteCalendar.reload();
+                expect(remoteCalendar.server_sync_token).toBe('token-2');
+            });
+
+            test('a dry run leaves the edit for the next real sync', async () => {
+                await remoteCalendar.update({ server_sync_token: 'token-1' });
+                const task = await syncedTask('edited');
+                mockTokenServer();
+
+                await pull({ dryRun: true });
+                await remoteCalendar.reload();
+                expect(remoteCalendar.server_sync_token).toBe('token-1');
+
+                await pull();
+                await task.reload();
+                expect(task.name).toBe('New name');
+            });
+
+            test('an edit whose download failed is picked up by the next sync', async () => {
+                await remoteCalendar.update({ server_sync_token: 'token-1' });
+                const task = await syncedTask('edited');
+                mockTokenServer({
+                    firstGetError: new Error('socket hang up'),
+                });
+
+                await pull();
+                await pull();
+
+                await task.reload();
+                expect(task.name).toBe('New name');
+            });
+
+            test.each([404, 410])(
+                'a task that is gone (%i) does not hold the token back',
+                async (status) => {
+                    await remoteCalendar.update({
+                        server_sync_token: 'token-1',
+                    });
+                    await syncedTask('edited');
+                    mockTokenServer({
+                        firstGetError: Object.assign(new Error('Gone'), {
+                            response: { status },
+                        }),
+                    });
+
+                    await pull();
+
+                    await remoteCalendar.reload();
+                    expect(remoteCalendar.server_sync_token).toBe('token-2');
+                }
+            );
+        });
+
         describe('statuses iCalendar cannot express (#228)', () => {
             const pullUpdate = async (uid, lines) => {
                 axios.mockResolvedValue({
