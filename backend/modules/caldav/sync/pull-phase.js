@@ -17,9 +17,7 @@ const { escapeXml } = require('../webdav/utils');
 const INVALID_SYNC_TOKEN_STATUSES = [403, 409, 412];
 
 class PullPhase {
-    async execute(calendar, userId, options = {}) {
-        const { dryRun = false } = options;
-
+    async execute(calendar, userId) {
         logger.logInfo(
             `Pull phase starting for calendar ${calendar.id} (user: ${userId})`
         );
@@ -52,10 +50,11 @@ class PullPhase {
         }
 
         try {
+            const outcome = { failedHrefs: [] };
             const changedTasks = await this._fetchChangesFromRemote(
                 remoteCalendar,
                 calendar,
-                { dryRun }
+                { outcome }
             );
 
             logger.logInfo(
@@ -66,6 +65,9 @@ class PullPhase {
                 success: true,
                 changedTasks,
                 fetchedCount: changedTasks.length,
+                remoteCalendarId: remoteCalendar.id,
+                syncToken: outcome.syncToken,
+                failedHrefs: outcome.failedHrefs,
             };
         } catch (error) {
             logger.logError(
@@ -82,7 +84,7 @@ class PullPhase {
     async _fetchChangesFromRemote(
         remoteCalendar,
         calendar,
-        { ignoreSyncToken = false, dryRun = false } = {}
+        { ignoreSyncToken = false, outcome } = {}
     ) {
         const password = encryptionService.decrypt(
             remoteCalendar.password_encrypted
@@ -139,7 +141,7 @@ class PullPhase {
                 remoteCalendar,
                 calendar,
                 userTimezone,
-                { fullListing: !syncToken, dryRun }
+                { fullListing: !syncToken, outcome }
             );
         } catch (error) {
             if (error.response?.status === 401) {
@@ -164,7 +166,7 @@ class PullPhase {
                 );
                 return this._fetchChangesFromRemote(remoteCalendar, calendar, {
                     ignoreSyncToken: true,
-                    dryRun,
+                    outcome,
                 });
             }
 
@@ -208,7 +210,7 @@ class PullPhase {
         remoteCalendar,
         calendar,
         userTimezone,
-        { fullListing = false, dryRun = false } = {}
+        { fullListing = false, outcome = { failedHrefs: [] } } = {}
     ) {
         const parsed = await parseStringPromise(xmlData, {
             explicitArray: false,
@@ -217,7 +219,6 @@ class PullPhase {
 
         const changedTasks = [];
         const listedHrefs = [];
-        let downloadFailed = false;
 
         const responses =
             parsed?.multistatus?.response ||
@@ -299,7 +300,7 @@ class PullPhase {
                         userTimezone
                     );
                     if (taskData.downloadFailed) {
-                        downloadFailed = true;
+                        outcome.failedHrefs.push(href);
                     } else if (taskData.task) {
                         changedTasks.push(taskData);
                     }
@@ -332,18 +333,10 @@ class PullPhase {
             );
         }
 
-        const newSyncToken =
+        // Stored by the sync engine once the changes have been applied.
+        outcome.syncToken =
             parsed?.multistatus?.['sync-token'] ||
             parsed?.['sync-collection']?.['sync-token'];
-
-        // The server never reports a change again once its token is stored, so
-        // keep the old one when a change was only previewed or not downloaded.
-        if (newSyncToken && !dryRun && !downloadFailed) {
-            await RemoteCalendarRepository.updateServerSyncToken(
-                remoteCalendar.id,
-                newSyncToken
-            );
-        }
 
         return changedTasks;
     }

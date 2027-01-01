@@ -5,6 +5,11 @@ const MergePhase = require('./merge-phase');
 const PushPhase = require('./push-phase');
 const SyncStateRepository = require('../repositories/sync-state-repository');
 const CalendarRepository = require('../repositories/calendar-repository');
+const RemoteCalendarRepository = require('../repositories/remote-calendar-repository');
+
+// How many syncs in a row a change may fail before the sync token moves past
+// it, so that one broken task cannot hold the token back for good.
+const MAX_PULL_ATTEMPTS = 5;
 
 // Calendars store their setting as bidirectional / pull_only / push_only, and
 // callers have also passed pull / push. Anything else used to run no phase at
@@ -33,6 +38,43 @@ class SyncEngine {
         this.pullPhase = new PullPhase();
         this.mergePhase = new MergePhase();
         this.pushPhase = new PushPhase();
+        // Failed attempts per remote calendar and href. Kept in memory: a
+        // restart only means more retries.
+        this.failedPulls = new Map();
+    }
+
+    // The server never reports a change again once its token is stored, so
+    // this runs after the merge and keeps the old token while a change that
+    // could not be downloaded or saved still has attempts left.
+    async _storeSyncToken(pull, merge) {
+        const { remoteCalendarId, syncToken, failedHrefs = [] } = pull;
+        if (!syncToken) {
+            return;
+        }
+
+        const previous = this.failedPulls.get(remoteCalendarId);
+        const attempts = new Map(
+            [...failedHrefs, ...merge.errors.map(({ href }) => href)].map(
+                (href) => [href, (previous?.get(href) || 0) + 1]
+            )
+        );
+
+        if ([...attempts.values()].some((n) => n < MAX_PULL_ATTEMPTS)) {
+            this.failedPulls.set(remoteCalendarId, attempts);
+            return;
+        }
+
+        if (attempts.size > 0) {
+            logger.logError(
+                `Giving up on ${[...attempts.keys()].join(', ')} after ${MAX_PULL_ATTEMPTS} failed syncs`
+            );
+        }
+
+        await RemoteCalendarRepository.updateServerSyncToken(
+            remoteCalendarId,
+            syncToken
+        );
+        this.failedPulls.delete(remoteCalendarId);
     }
 
     async syncCalendar(calendarId, userId, options = {}) {
@@ -85,8 +127,7 @@ class SyncEngine {
                 );
                 const pullResult = await this.pullPhase.execute(
                     calendar,
-                    userId,
-                    { dryRun }
+                    userId
                 );
                 syncResult.phases.pull = pullResult;
                 syncResult.stats.pulled = pullResult.changedTasks?.length || 0;
@@ -103,6 +144,14 @@ class SyncEngine {
                 );
                 syncResult.phases.merge = mergeResult;
                 syncResult.stats.conflicts = mergeResult.conflicts?.length || 0;
+
+                // A dry run applies nothing, so it must not move the token.
+                if (!dryRun) {
+                    await this._storeSyncToken(
+                        syncResult.phases.pull,
+                        mergeResult
+                    );
+                }
             }
 
             if (direction === 'push' || direction === 'bidirectional') {
