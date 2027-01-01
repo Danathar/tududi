@@ -93,6 +93,7 @@ const TodayPlanned: React.FC<TodayPlannedProps> = ({
                 events={events}
                 now={now}
                 onDone={onToggleDone}
+                onHabitCheckIn={onHabitCheckIn}
                 onPushLater={onPushLater}
                 busyUid={busyUid}
             />

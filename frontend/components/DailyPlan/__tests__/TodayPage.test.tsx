@@ -4,6 +4,7 @@ import {
     screen,
     fireEvent,
     waitFor,
+    within,
     act,
 } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -564,6 +565,68 @@ describe('TodayPage', () => {
         expect(
             screen.queryByTestId('occurrence-done-h1')
         ).not.toBeInTheDocument();
+    });
+
+    it('asks for the amount of a measured habit on the now card', async () => {
+        const habit = {
+            uid: 'h1',
+            name: 'Read',
+            status: 0,
+            habit_mode: true,
+            habit_target_value: 20,
+            habit_unit: 'pages',
+        };
+        (fetchDailyPlan as jest.Mock).mockResolvedValue(
+            startedPlan([{ task_uid: 'h1', task: habit }])
+        );
+        (logHabitCompletion as jest.Mock).mockResolvedValue({
+            task: {
+                ...habit,
+                habit_progress: { progress: 20, today_check_ins: 1, met: true },
+            },
+        });
+
+        render(<TodayPage />);
+
+        const card = within(await screen.findByTestId('now-card'));
+        expect(card.queryByTestId('now-card-done')).not.toBeInTheDocument();
+        fireEvent.click(card.getByTitle('Log an amount'));
+        fireEvent.change(card.getByLabelText('Amount'), {
+            target: { value: '20' },
+        });
+        const add = card.getByRole('button', { name: 'Add' });
+        expect(add).toHaveClass('text-white');
+        fireEvent.click(add);
+
+        expect(
+            await screen.findByTestId('occurrence-done-h1')
+        ).toBeInTheDocument();
+        expect(logHabitCompletion).toHaveBeenCalledWith('h1', undefined, {
+            value: 20,
+        });
+    });
+
+    it('offers no "Mark done" for a quit habit on the now card', async () => {
+        (fetchDailyPlan as jest.Mock).mockResolvedValue(
+            startedPlan([
+                {
+                    task_uid: 'h1',
+                    task: {
+                        uid: 'h1',
+                        name: 'No sugar',
+                        status: 0,
+                        habit_mode: true,
+                        habit_polarity: 'quit',
+                    },
+                },
+            ])
+        );
+
+        render(<TodayPage />);
+
+        const card = within(await screen.findByTestId('now-card'));
+        expect(card.queryByTestId('now-card-done')).not.toBeInTheDocument();
+        expect(card.getByText('Slipped')).toBeInTheDocument();
     });
 
     it('takes a task off the plan when its due date moves later', async () => {
