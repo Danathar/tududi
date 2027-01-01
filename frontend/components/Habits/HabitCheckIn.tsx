@@ -154,7 +154,7 @@ const HabitCheckIn: React.FC<HabitCheckInProps> = ({
                         <button
                             type="submit"
                             disabled={busy || !(parseFloat(amount) > 0)}
-                            className="px-2.5 py-1 text-xs rounded-lg ${ACCENT.solid} disabled:opacity-40"
+                            className={`px-2.5 py-1 text-xs rounded-lg ${ACCENT.solid} disabled:opacity-40`}
                         >
                             {t('habits.add', 'Add')}
                         </button>

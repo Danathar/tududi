@@ -23,6 +23,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- The card at the top of Today asks how much you did for a habit that counts
+  an amount, where "Mark done" only showed an error. For a quit habit it shows
+  "Slipped", where "Mark done" recorded a slip. The "Add" button of the amount
+  field has its colours again.
 - The API's completion time numbers include tasks you tick off without first
   marking them in progress, timed from when they were created. They reported
   no completion data for such a task and left it out of the averages. The

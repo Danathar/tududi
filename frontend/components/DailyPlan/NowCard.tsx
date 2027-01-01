@@ -4,12 +4,22 @@ import { CheckCircleIcon } from '@heroicons/react/24/outline';
 import { DailyPlanItem } from '../../utils/dailyPlanService';
 import { CalendarEvent } from '../../utils/calendarFeedsService';
 import { formatMinute, itemEnd, pickCurrentItem } from './planUtils';
+import HabitCheckIn from '../Habits/HabitCheckIn';
+import {
+    habitAccentStyle,
+    isMeasurableHabit,
+    isQuitHabit,
+} from '../../utils/habitUtils';
 
 interface NowCardProps {
     items: DailyPlanItem[];
     events: CalendarEvent[];
     now: number;
     onDone: (item: DailyPlanItem) => void;
+    onHabitCheckIn: (
+        item: DailyPlanItem,
+        options?: { value?: number }
+    ) => Promise<void>;
     onPushLater: (item: DailyPlanItem) => void;
     busyUid: string | null;
 }
@@ -19,6 +29,7 @@ const NowCard: React.FC<NowCardProps> = ({
     events,
     now,
     onDone,
+    onHabitCheckIn,
     onPushLater,
     busyUid,
 }) => {
@@ -81,6 +92,11 @@ const NowCard: React.FC<NowCardProps> = ({
     }
 
     const isBusy = busyUid === item.task_uid;
+    // A measured habit needs an amount and a quit habit records a slip, so
+    // neither can be marked done with one click.
+    const needsCheckInControl =
+        !!item.task.habit_mode &&
+        (isMeasurableHabit(item.task) || isQuitHabit(item.task));
 
     return (
         <section
@@ -110,15 +126,28 @@ const NowCard: React.FC<NowCardProps> = ({
                 >
                     {t('dailyPlan.pushLater', 'Push to later')}
                 </button>
-                <button
-                    type="button"
-                    onClick={() => onDone(item)}
-                    disabled={isBusy}
-                    className="min-h-[34px] rounded-lg px-3.5 text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-                    data-testid="now-card-done"
-                >
-                    {t('dailyPlan.markDone', 'Mark done')}
-                </button>
+                {needsCheckInControl ? (
+                    <div style={habitAccentStyle(item.task)}>
+                        <HabitCheckIn
+                            key={item.task_uid}
+                            habit={item.task}
+                            done={false}
+                            onCheckIn={(options) =>
+                                onHabitCheckIn(item, options)
+                            }
+                        />
+                    </div>
+                ) : (
+                    <button
+                        type="button"
+                        onClick={() => onDone(item)}
+                        disabled={isBusy}
+                        className="min-h-[34px] rounded-lg px-3.5 text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                        data-testid="now-card-done"
+                    >
+                        {t('dailyPlan.markDone', 'Mark done')}
+                    </button>
+                )}
             </div>
         </section>
     );
