@@ -54,7 +54,8 @@ class PullPhase {
         try {
             const changedTasks = await this._fetchChangesFromRemote(
                 remoteCalendar,
-                calendar
+                calendar,
+                { dryRun }
             );
 
             logger.logInfo(
@@ -81,7 +82,7 @@ class PullPhase {
     async _fetchChangesFromRemote(
         remoteCalendar,
         calendar,
-        { ignoreSyncToken = false } = {}
+        { ignoreSyncToken = false, dryRun = false } = {}
     ) {
         const password = encryptionService.decrypt(
             remoteCalendar.password_encrypted
@@ -138,7 +139,7 @@ class PullPhase {
                 remoteCalendar,
                 calendar,
                 userTimezone,
-                { fullListing: !syncToken }
+                { fullListing: !syncToken, dryRun }
             );
         } catch (error) {
             if (error.response?.status === 401) {
@@ -163,6 +164,7 @@ class PullPhase {
                 );
                 return this._fetchChangesFromRemote(remoteCalendar, calendar, {
                     ignoreSyncToken: true,
+                    dryRun,
                 });
             }
 
@@ -206,7 +208,7 @@ class PullPhase {
         remoteCalendar,
         calendar,
         userTimezone,
-        { fullListing = false } = {}
+        { fullListing = false, dryRun = false } = {}
     ) {
         const parsed = await parseStringPromise(xmlData, {
             explicitArray: false,
@@ -215,6 +217,7 @@ class PullPhase {
 
         const changedTasks = [];
         const listedHrefs = [];
+        let downloadFailed = false;
 
         const responses =
             parsed?.multistatus?.response ||
@@ -295,7 +298,9 @@ class PullPhase {
                         remoteCalendar,
                         userTimezone
                     );
-                    if (taskData) {
+                    if (taskData.downloadFailed) {
+                        downloadFailed = true;
+                    } else if (taskData.task) {
                         changedTasks.push(taskData);
                     }
                     continue;
@@ -331,7 +336,9 @@ class PullPhase {
             parsed?.multistatus?.['sync-token'] ||
             parsed?.['sync-collection']?.['sync-token'];
 
-        if (newSyncToken) {
+        // The server never reports a change again once its token is stored, so
+        // keep the old one when a change was only previewed or not downloaded.
+        if (newSyncToken && !dryRun && !downloadFailed) {
             await RemoteCalendarRepository.updateServerSyncToken(
                 remoteCalendar.id,
                 newSyncToken
@@ -342,12 +349,13 @@ class PullPhase {
     }
 
     async _fetchTaskData(taskUrl, remoteCalendar, userTimezone) {
+        let response;
         try {
             const password = encryptionService.decrypt(
                 remoteCalendar.password_encrypted
             );
 
-            const response = await safeRequest(
+            response = await safeRequest(
                 withRemoteAuth(
                     {
                         method: 'GET',
@@ -379,7 +387,11 @@ class PullPhase {
                 `Failed to fetch task data from ${taskUrl}: ${error.message}`,
                 error
             );
-            return null;
+            // Only a failed request is worth another try: a task that is gone
+            // is reported as deleted later, and one that does not parse would
+            // hold the token back for good.
+            const gone = [404, 410].includes(error.response?.status);
+            return { downloadFailed: !response && !gone };
         }
     }
 
