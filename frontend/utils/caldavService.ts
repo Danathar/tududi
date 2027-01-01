@@ -21,8 +21,10 @@ export interface CalDAVCalendar {
     stats?: {
         total: number;
         synced: number;
-        conflicts: number;
+        conflict: number;
         pending: number;
+        error: number;
+        lastSyncedAt: string | null;
     };
 }
 
