@@ -23,6 +23,10 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Choosing to keep the local version of a calendar sync conflict now sticks.
+  A later sync could silently replace it with the other server's version, and
+  the local version was never sent there. For a conflict that was already
+  waiting when you updated, you may be asked to choose once more.
 - Calendar sync no longer loses an edit made on the other server when the
   download or saving of that task fails, or after a dry run. The next sync
   asks for it again, and stops after five failed syncs in a row. Only servers
