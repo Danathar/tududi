@@ -23,6 +23,8 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- The calendar sync card now warns you when a conflict needs your choice, and
+  gives you a button to open it. The warning never appeared before.
 - Resolving a calendar sync conflict right after the server refused a save no
   longer deletes the task. The conflict now waits until a sync has fetched the
   server's version. Keeping the local version also keeps edits you made while
