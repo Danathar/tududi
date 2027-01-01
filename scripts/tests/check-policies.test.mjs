@@ -501,6 +501,87 @@ test('workflows: event expressions in run scripts are rejected, env use is not',
     assert.deepEqual(run({ '.github/workflows/a.yml': safe }), []);
 });
 
+test('workflows: a blank line does not end the permissions block or a run script', () => {
+    const perms = GOOD_WF.replace('contents: read', 'contents: read\n\n  issues: write');
+    const v = run({ '.github/workflows/a.yml': perms });
+    assert.equal(v.length, 1);
+    assert.match(v[0], /a\.yml:7: top-level permissions grant write \("issues: write"\)/);
+
+    const script =
+        GOOD_WF + '      - run: |\n          echo ok\n\n          echo "${{ github.head_ref }}"\n';
+    const vs = run({ '.github/workflows/a.yml': script });
+    assert.equal(vs.length, 1);
+    assert.match(vs[0], /a\.yml:14: .*in a run script/);
+});
+
+test('workflows: write permissions on the permissions line itself are rejected', () => {
+    const inline = GOOD_WF.replace('permissions:\n  contents: read', 'permissions: { contents: write }');
+    assert.deepEqual(run({ '.github/workflows/a.yml': inline }), [
+        '.github/workflows/a.yml:4: top-level permissions grant write',
+    ]);
+    const all = GOOD_WF.replace('permissions:\n  contents: read', 'permissions: write-all');
+    assert.deepEqual(run({ '.github/workflows/a.yml': all }), [
+        '.github/workflows/a.yml:4: top-level permissions: write-all',
+    ]);
+});
+
+test('workflows: a run script ends where the next key starts', () => {
+    const wf =
+        GOOD_WF + '      - run: |\n          echo "$TITLE"\n        env:\n          TITLE: ${{ github.event.issue.title }}\n';
+    assert.deepEqual(run({ '.github/workflows/a.yml': wf }), []);
+});
+
+test('workflows: GH_REPO in a later job or step does not scope an earlier write', () => {
+    const laterJob = wfWith(`  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh pr close 1
+  b:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: \${{ github.repository }}
+    steps:
+      - run: gh pr view 1
+`);
+    const laterStep = wfWith(`  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh pr close 1
+      - name: scoped
+        env:
+          GH_REPO: \${{ github.repository }}
+        run: gh pr view 1
+`);
+    for (const wf of [laterJob, laterStep]) {
+        const v = run({ '.github/workflows/a.yml': wf });
+        assert.equal(v.length, 1);
+        assert.match(v[0], /a\.yml:10: "gh pr close" has no --repo/);
+    }
+});
+
+test('workflows: GH_REPO counts only as a direct child of env:', () => {
+    const wf = wfWith(`  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./local
+        with:
+          GH_REPO: \${{ github.repository }}
+        run: gh pr close 1
+`);
+    const v = run({ '.github/workflows/a.yml': wf });
+    assert.equal(v.length, 1);
+    assert.match(v[0], /"gh pr close" has no --repo/);
+});
+
+test('workflows: a --repo on a later command does not cover an earlier one', () => {
+    const v = run({
+        '.github/workflows/a.yml':
+            GOOD_WF + '      - run: gh issue comment 1 && gh pr merge 2 --repo Danathar/tududi\n',
+    });
+    assert.equal(v.length, 1);
+    assert.match(v[0], /"gh issue comment" has no --repo/);
+});
+
 // ---- risk tiers
 
 test('risk tiers: matching table and JSON pass', () => {
@@ -556,6 +637,49 @@ test('risk tiers: default_tier must exist and rows need five columns', () => {
     assert.match(checkRiskTiers(cfg, TABLE).join('\n'), /default_tier 9/);
     const v = checkRiskTiers(RISK_FIXTURE, TABLE + '| 3 | short | `a` |\n');
     assert.match(v.join('\n'), /malformed tier row/);
+});
+
+test('risk tiers: drift, a missing table and a broken JSON file reach checkAll', () => {
+    const drift = run({ 'docs/risk-tiers.md': TABLE.replace('`docs/**`', '`doc/**`') }, { risk: true });
+    assert.deepEqual(drift, [
+        'docs/risk-tiers.md: tier 2 paths: "docs/**" is in risk-config.json but not in the table',
+        'docs/risk-tiers.md: tier 2 paths: "doc/**" is in the table but not in risk-config.json',
+    ]);
+
+    const dir = fixture({ 'policies/fork-target.json': '{' });
+    fs.rmSync(path.join(dir, 'docs/risk-tiers.md'));
+    try {
+        const v = checkAll(dir);
+        assert.equal(v.length, 2);
+        assert.match(v[0], /^policies\/fork-target\.json: invalid JSON \(.+\)$/);
+        assert.equal(v[1], 'docs/risk-tiers.md: missing');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('risk tiers: no tiers, or one number used twice, is reported', () => {
+    for (const tiers of [undefined, []]) {
+        assert.deepEqual(checkRiskTiers({ default_tier: 1, tiers }, TABLE), [
+            'risk-config.json: "tiers" must be a non-empty array',
+        ]);
+    }
+    const cfg = structuredClone(RISK_FIXTURE);
+    cfg.tiers.push(structuredClone(cfg.tiers[1]));
+    assert.deepEqual(checkRiskTiers(cfg, TABLE), ['risk-config.json: duplicate tier numbers']);
+});
+
+test('risk tiers: the lowest tier number wins in any order', () => {
+    const cfg = {
+        default_tier: 2,
+        tiers: [
+            { tier: 2, paths: ['**'] },
+            { tier: 1, paths: ['backend/**'] },
+        ],
+    };
+    assert.equal(classify(cfg, 'backend/a.js').tier, 1);
+    cfg.tiers.reverse();
+    assert.equal(classify(cfg, 'backend/a.js').tier, 1);
 });
 
 test('missing policy files are violations', () => {
