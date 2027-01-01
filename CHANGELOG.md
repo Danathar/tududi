@@ -23,6 +23,9 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- The calendar sync conflict screen no longer picks the server's version for
+  you. Each conflict needs your choice before anything is applied, so a task
+  you never looked at is not overwritten.
 - The calendar sync card now warns you when a conflict needs your choice, and
   gives you a button to open it. The warning never appeared before.
 - Resolving a calendar sync conflict right after the server refused a save no

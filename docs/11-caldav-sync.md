@@ -810,6 +810,9 @@ If conflict strategy is set to `manual`:
    - **Merge:** (not yet implemented)
 5. Click **Resolve**
 
+No version is chosen in advance. Every conflict that can be resolved needs your
+choice before any of them is applied.
+
 **Keep Local** keeps the task as it is now, including edits made after the
 conflict was found. If the server refused a save, its version is not known
 until the next sync. Until then the conflict cannot be resolved, except on a

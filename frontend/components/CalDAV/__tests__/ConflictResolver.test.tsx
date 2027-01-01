@@ -82,6 +82,27 @@ describe('ConflictResolver', () => {
         expect(screen.getByText('March 20th, 2027')).toBeInTheDocument();
     });
 
+    it('submits nothing until every conflict has an explicit choice', async () => {
+        await open([
+            conflict(version(), version({ name: 'Pay the rent' })),
+            conflict(version(), version({ name: 'Pay rent today' }), 2),
+        ]);
+
+        fireEvent.click(button('Use all local'));
+        fireEvent.click(button('Apply Resolutions'));
+        expect(resolveConflict).not.toHaveBeenCalled();
+        expect(showErrorToast).toHaveBeenCalledTimes(1);
+        expect(screen.getByText('Pay rent today')).toBeInTheDocument();
+
+        fireEvent.click(button('Use all remote'));
+        fireEvent.click(button('Apply Resolutions'));
+        await waitFor(() => expect(onResolved).toHaveBeenCalled());
+        expect(resolveConflict.mock.calls).toEqual([
+            [101, CALENDAR_ID, 'local'],
+            [102, CALENDAR_ID, 'remote'],
+        ]);
+    });
+
     it('submits nothing until a version is chosen when no field differs', async () => {
         await open([conflict(version(), version({ order: 2 }))]);
 
@@ -132,6 +153,7 @@ describe('ConflictResolver', () => {
             conflict(null, null, 2),
         ]);
 
+        fireEvent.click(button('Use all remote'));
         fireEvent.click(button('Apply Resolutions'));
         await waitFor(() => expect(onResolved).toHaveBeenCalled());
         expect(resolveConflict).toHaveBeenCalledTimes(1);
