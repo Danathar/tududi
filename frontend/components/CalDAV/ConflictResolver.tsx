@@ -18,20 +18,28 @@ import { format } from 'date-fns';
 interface ConflictResolverProps {
     isOpen: boolean;
     calendarId: number;
+    pushOnly?: boolean;
     onClose: () => void;
     onResolved: () => void;
 }
 
+type Choice = 'local' | 'remote';
+type ChoiceMap = Record<number, Choice>;
+
 interface FieldResolution {
     field: string;
-    choice: 'local' | 'remote';
+    choice: Choice;
 }
+
+// The server refused a save and its version has not been downloaded yet.
+const isAwaitingVersions = (conflict: ConflictDetail): boolean =>
+    !conflict.conflict_local_version && !conflict.conflict_remote_version;
 
 const CONFLICT_FIELDS = [
     'name',
     'status',
     'priority',
-    'due_date_at',
+    'due_date',
     'note',
     'completed_at',
 ];
@@ -39,6 +47,7 @@ const CONFLICT_FIELDS = [
 const ConflictResolver: React.FC<ConflictResolverProps> = ({
     isOpen,
     calendarId,
+    pushOnly = false,
     onClose,
     onResolved,
 }) => {
@@ -50,6 +59,8 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
     const [resolutions, setResolutions] = useState<
         Record<number, FieldResolution[]>
     >({});
+    // The choice for a conflict that has no fields to choose between.
+    const [wholeChoices, setWholeChoices] = useState<ChoiceMap>({});
     const [isLoading, setIsLoading] = useState(false);
     const [isResolving, setIsResolving] = useState(false);
 
@@ -89,12 +100,17 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
             }));
         });
         setResolutions(initialResolutions);
+        setWholeChoices({});
     };
 
     const getChangedFields = (conflict: ConflictDetail): string[] => {
         const local = conflict.conflict_local_version;
         const remote = conflict.conflict_remote_version;
         const changed: string[] = [];
+
+        if (!local || !remote) {
+            return changed;
+        }
 
         for (const field of CONFLICT_FIELDS) {
             if (
@@ -120,8 +136,29 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
         }));
     };
 
+    // A push-only calendar never downloads the server's version, so there only
+    // the local one can be kept.
+    const canChoose = (conflict: ConflictDetail, choice: Choice): boolean =>
+        !isAwaitingVersions(conflict) || (pushOnly && choice === 'local');
+
+    const getChoice = (
+        conflict: ConflictDetail
+    ): Choice | 'mixed' | undefined => {
+        const resolution = resolutions[conflict.id] || [];
+        if (resolution.length === 0) {
+            return wholeChoices[conflict.id];
+        }
+        const { choice } = resolution[0];
+        return resolution.every((r) => r.choice === choice) ? choice : 'mixed';
+    };
+
+    const resolvableConflicts = conflicts.filter((conflict) =>
+        canChoose(conflict, 'local')
+    );
+
     const handleUseAllLocal = () => {
         const conflict = conflicts[currentIndex];
+        setWholeChoices((prev) => ({ ...prev, [conflict.id]: 'local' }));
         setResolutions((prev) => ({
             ...prev,
             [conflict.id]: prev[conflict.id].map((res) => ({
@@ -133,6 +170,7 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
 
     const handleUseAllRemote = () => {
         const conflict = conflicts[currentIndex];
+        setWholeChoices((prev) => ({ ...prev, [conflict.id]: 'remote' }));
         setResolutions((prev) => ({
             ...prev,
             [conflict.id]: prev[conflict.id].map((res) => ({
@@ -143,12 +181,21 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
     };
 
     const handleResolveAll = async () => {
-        for (const conflict of conflicts) {
-            const resolution = resolutions[conflict.id];
-            const allLocal = resolution.every((r) => r.choice === 'local');
-            const allRemote = resolution.every((r) => r.choice === 'remote');
+        for (const conflict of resolvableConflicts) {
+            const choice = getChoice(conflict);
 
-            if (!allLocal && !allRemote) {
+            if (!choice) {
+                setCurrentIndex(conflicts.indexOf(conflict));
+                showErrorToast(
+                    t(
+                        'profile.conflictResolver.choiceRequired',
+                        'Please choose "Use all local" or "Use all remote" for this conflict.'
+                    )
+                );
+                return;
+            }
+
+            if (choice === 'mixed') {
                 showErrorToast(
                     t(
                         'profile.conflictResolver.mixedResolutionError',
@@ -162,20 +209,24 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
         setIsResolving(true);
 
         try {
-            for (const conflict of conflicts) {
-                const resolution = resolutions[conflict.id];
-                const choice = resolution.every((r) => r.choice === 'local')
-                    ? 'local'
-                    : 'remote';
-
-                await resolveConflict(conflict.task_id, calendarId, choice);
+            for (const conflict of resolvableConflicts) {
+                await resolveConflict(
+                    conflict.task_id,
+                    calendarId,
+                    getChoice(conflict) as Choice
+                );
             }
 
             showSuccessToast(
-                t(
-                    'profile.conflictResolver.resolveSuccess',
-                    'All conflicts resolved successfully'
-                )
+                resolvableConflicts.length === conflicts.length
+                    ? t(
+                          'profile.conflictResolver.resolveSuccess',
+                          'All conflicts resolved successfully'
+                      )
+                    : t(
+                          'profile.conflictResolver.resolvePartial',
+                          'Conflicts resolved, except those still waiting for a sync'
+                      )
             );
             onResolved();
         } catch {
@@ -190,14 +241,19 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
         }
     };
 
-    const formatFieldValue = (field: string, value: any): string => {
+    const formatFieldValue = (
+        field: string,
+        value: any,
+        version: any
+    ): string => {
         if (value === null || value === undefined) {
             return t('common.none', 'None');
         }
 
-        if (field === 'due_date_at' || field === 'completed_at') {
+        if (field === 'due_date' || field === 'completed_at') {
+            const hasTime = field === 'due_date' && version.due_has_time;
             try {
-                return format(new Date(value), 'PPP');
+                return format(new Date(value), hasTime ? 'PPp' : 'PPP');
             } catch {
                 return String(value);
             }
@@ -215,10 +271,7 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
             name: t('profile.conflictResolver.fields.name', 'Name'),
             status: t('profile.conflictResolver.fields.status', 'Status'),
             priority: t('profile.conflictResolver.fields.priority', 'Priority'),
-            due_date_at: t(
-                'profile.conflictResolver.fields.dueDate',
-                'Due Date'
-            ),
+            due_date: t('profile.conflictResolver.fields.dueDate', 'Due Date'),
             note: t('profile.conflictResolver.fields.note', 'Note'),
             completed_at: t(
                 'profile.conflictResolver.fields.completedAt',
@@ -226,6 +279,30 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
             ),
         };
         return labels[field] || field;
+    };
+
+    const getNotice = (conflict: ConflictDetail): string => {
+        if (isAwaitingVersions(conflict)) {
+            return pushOnly
+                ? t(
+                      'profile.conflictResolver.pushOnlyNotice',
+                      'The server refused this task because its copy changed. This calendar only sends changes, so that copy is not downloaded. "Use all local" replaces it with your version.'
+                  )
+                : t(
+                      'profile.conflictResolver.awaitingSyncNotice',
+                      "The server's version of this task has not been downloaded yet. Sync this calendar, then choose which version to keep."
+                  );
+        }
+        if (!conflict.conflict_remote_version) {
+            return t(
+                'profile.conflictResolver.deletedRemotelyNotice',
+                'This task was deleted on the server. "Use all local" keeps it and sends it again. "Use all remote" deletes it here too.'
+            );
+        }
+        return t(
+            'profile.conflictResolver.noVisibleDifferences',
+            'The two versions differ only in details not shown here. Choose which version to keep.'
+        );
     };
 
     if (!isOpen) return null;
@@ -276,6 +353,10 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
     const currentConflict = conflicts[currentIndex];
     const currentResolution = resolutions[currentConflict.id] || [];
     const changedFields = getChangedFields(currentConflict);
+    const wholeChoice =
+        changedFields.length === 0
+            ? wholeChoices[currentConflict.id]
+            : undefined;
 
     return createPortal(
         <div className="fixed inset-0 bg-gray-900 bg-opacity-80 z-50 flex items-center justify-center p-4">
@@ -315,27 +396,31 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
                             {currentConflict.conflict_local_version?.name ||
                                 t('common.untitled', 'Untitled')}
                         </h3>
-                        <p className="text-sm text-gray-500 dark:text-gray-400">
-                            {t(
-                                'profile.conflictResolver.detectedAt',
-                                'Detected: {{time}}',
-                                {
-                                    time: format(
-                                        new Date(
-                                            currentConflict.conflict_detected_at
+                        {currentConflict.conflict_detected_at && (
+                            <p className="text-sm text-gray-500 dark:text-gray-400">
+                                {t(
+                                    'profile.conflictResolver.detectedAt',
+                                    'Detected: {{time}}',
+                                    {
+                                        time: format(
+                                            new Date(
+                                                currentConflict.conflict_detected_at
+                                            ),
+                                            'PPpp'
                                         ),
-                                        'PPpp'
-                                    ),
-                                }
-                            )}
-                        </p>
+                                    }
+                                )}
+                            </p>
+                        )}
                     </div>
 
                     <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-                        {t(
-                            'profile.conflictResolver.chooseVersion',
-                            'Choose which version to keep for each field:'
-                        )}
+                        {changedFields.length > 0
+                            ? t(
+                                  'profile.conflictResolver.chooseVersion',
+                                  'Choose which version to keep for each field:'
+                              )
+                            : getNotice(currentConflict)}
                     </p>
 
                     <div className="space-y-4">
@@ -387,7 +472,8 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
                                             <p className="text-sm text-gray-900 dark:text-white break-words">
                                                 {formatFieldValue(
                                                     field,
-                                                    localValue
+                                                    localValue,
+                                                    currentConflict.conflict_local_version
                                                 )}
                                             </p>
                                         </button>
@@ -422,7 +508,8 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
                                             <p className="text-sm text-gray-900 dark:text-white break-words">
                                                 {formatFieldValue(
                                                     field,
-                                                    remoteValue
+                                                    remoteValue,
+                                                    currentConflict.conflict_remote_version
                                                 )}
                                             </p>
                                         </button>
@@ -436,7 +523,13 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
                         <button
                             type="button"
                             onClick={handleUseAllLocal}
-                            className="flex-1 px-4 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-md hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-colors text-sm font-medium"
+                            disabled={!canChoose(currentConflict, 'local')}
+                            aria-pressed={wholeChoice === 'local'}
+                            className={`flex-1 px-4 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-md hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed ${
+                                wholeChoice === 'local'
+                                    ? 'ring-2 ring-blue-500'
+                                    : ''
+                            }`}
                         >
                             {t(
                                 'profile.conflictResolver.useAllLocal',
@@ -446,7 +539,13 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
                         <button
                             type="button"
                             onClick={handleUseAllRemote}
-                            className="flex-1 px-4 py-2 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 rounded-md hover:bg-amber-200 dark:hover:bg-amber-900/50 transition-colors text-sm font-medium"
+                            disabled={!canChoose(currentConflict, 'remote')}
+                            aria-pressed={wholeChoice === 'remote'}
+                            className={`flex-1 px-4 py-2 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 rounded-md hover:bg-amber-200 dark:hover:bg-amber-900/50 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed ${
+                                wholeChoice === 'remote'
+                                    ? 'ring-2 ring-amber-500'
+                                    : ''
+                            }`}
                         >
                             {t(
                                 'profile.conflictResolver.useAllRemote',
@@ -514,9 +613,11 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({
                         <button
                             type="button"
                             onClick={handleResolveAll}
-                            disabled={isResolving}
+                            disabled={
+                                isResolving || resolvableConflicts.length === 0
+                            }
                             className={`px-4 py-2 rounded-md text-white ${
-                                isResolving
+                                isResolving || resolvableConflicts.length === 0
                                     ? 'bg-gray-400 cursor-not-allowed'
                                     : 'bg-green-600 hover:bg-green-500'
                             }`}

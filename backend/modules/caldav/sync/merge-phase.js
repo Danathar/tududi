@@ -287,10 +287,12 @@ class MergePhase {
         // A push that failed its If-Match leaves the state in 'conflict', and
         // the push phase skips it from then on. Unless the user asked to settle
         // conflicts by hand, resolve it here on the next pull, whether or not
-        // the remote copy changed again, so the task does not stay stuck.
+        // the remote copy changed again, so the task does not stay stuck. With
+        // 'manual', this records the two versions the user has to choose from.
         if (
             syncState.sync_status === 'conflict' &&
-            calendar.conflict_resolution !== 'manual'
+            (calendar.conflict_resolution !== 'manual' ||
+                SyncStateRepository.isAwaitingVersions(syncState))
         ) {
             await this._handleConflict(
                 existingTask,
@@ -652,9 +654,24 @@ class MergePhase {
             throw new AppError('Invalid resolution strategy', 400);
         }
 
-        // A conflict with no remote version is one where the remote copy was
-        // deleted while the task was edited locally (_handleDeletion).
-        if (!conflict.conflict_remote_version) {
+        if (SyncStateRepository.isAwaitingVersions(conflict)) {
+            // The server refused a push and no pull has fetched its version
+            // yet, so it is not known whether that copy was changed or deleted.
+            // A push-only calendar never pulls: there the local version can
+            // still be kept, and replaces whatever the server has.
+            const calendar = await CalendarRepository.findById(calendarId);
+            if (
+                resolution !== 'local' ||
+                calendar?.sync_direction !== 'push_only'
+            ) {
+                throw new AppError(
+                    "The server's version of this task has not been downloaded yet. Sync the calendar, then resolve the conflict.",
+                    409
+                );
+            }
+        } else if (!conflict.conflict_remote_version) {
+            // A conflict with only a local version is one where the remote copy
+            // was deleted while the task was edited locally (_handleDeletion).
             return this._resolveDeletedRemotelyConflict(
                 task,
                 calendarId,
@@ -663,13 +680,14 @@ class MergePhase {
         }
 
         // Conflicts recorded before the etag was saved with them have none.
-        const { etag, ...remoteVersion } = conflict.conflict_remote_version;
+        const { etag, ...remoteVersion } =
+            conflict.conflict_remote_version || {};
 
-        await task.update(
-            resolution === 'local'
-                ? conflict.conflict_local_version
-                : remoteVersion
-        );
+        // The task itself is the local version. The stored copy is older when
+        // the task was edited while the conflict was waiting.
+        if (resolution === 'remote') {
+            await task.update(remoteVersion);
+        }
 
         await SyncStateRepository.resolveConflict(
             taskId,

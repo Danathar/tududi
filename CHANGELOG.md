@@ -23,6 +23,11 @@ Notable changes to tududi. Versions match the git tags and the
 
 ### Fixed
 
+- Resolving a calendar sync conflict right after the server refused a save no
+  longer deletes the task. The conflict now waits until a sync has fetched the
+  server's version. Keeping the local version also keeps edits you made while
+  the conflict was waiting. The conflict screen shows due date differences, and
+  asks you to choose when it has no differences to show.
 - Choosing to keep the local version of a calendar sync conflict now sticks.
   A later sync could silently replace it with the other server's version, and
   the local version was never sent there. For a conflict that was already

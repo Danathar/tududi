@@ -50,11 +50,21 @@ class PullPhase {
         }
 
         try {
+            // A sync token only brings what changed since the last pull, and the
+            // change behind a refused push may be older than that. List
+            // everything until such a conflict has its versions.
+            const conflicts = await SyncStateRepository.findConflicts(
+                calendar.id
+            );
+            const ignoreSyncToken = conflicts.some((state) =>
+                SyncStateRepository.isAwaitingVersions(state)
+            );
+
             const outcome = { failedHrefs: [] };
             const changedTasks = await this._fetchChangesFromRemote(
                 remoteCalendar,
                 calendar,
-                { outcome }
+                { ignoreSyncToken, outcome }
             );
 
             logger.logInfo(
