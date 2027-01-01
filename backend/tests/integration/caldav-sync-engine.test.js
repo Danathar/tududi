@@ -759,9 +759,7 @@ ${token}
                         headers: { etag: '"pushed-etag"' },
                     });
                 }
-                return Promise.reject(
-                    new Error(`Unexpected ${config.method}`)
-                );
+                return Promise.reject(new Error(`Unexpected ${config.method}`));
             });
 
         describe('pull: 404 propstats (#223)', () => {

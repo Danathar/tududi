@@ -126,13 +126,7 @@ class SyncStateRepository extends BaseRepository {
         );
     }
 
-    async resolveConflict(
-        taskId,
-        calendarId,
-        resolution,
-        etag,
-        options = {}
-    ) {
+    async resolveConflict(taskId, calendarId, resolution, etag, options = {}) {
         const syncState = await this.findByTaskAndCalendar(taskId, calendarId);
         if (!syncState) {
             throw new Error(
